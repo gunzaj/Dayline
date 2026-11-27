@@ -22,7 +22,7 @@ struct SessionView: View {
                 content(session)
             } else {
                 VStack(spacing: 10) {
-                    Image(systemName: "checkmark.circle").font(.system(size: 32)).foregroundStyle(DL.accent)
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 36)).foregroundStyle(DL.calm)
                     Text("Break finished").font(.system(size: 16, weight: .semibold))
                     Text("You can close this window.").font(.system(size: 12)).foregroundStyle(DL.muted)
                 }
@@ -48,9 +48,10 @@ struct SessionView: View {
         return VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Eyebrow(text: session.isLunch ? "Lunch away from desk" : "Guided break")
+                    Kicker(text: session.isLunch ? "Lunch away from desk" : "Guided break")
                     Text(session.exercise.name)
-                        .font(.system(size: 26, weight: .semibold, design: .rounded))
+                        .font(.system(size: 26, weight: .bold))
+                        .tracking(-0.4)
                         .foregroundStyle(DL.ink)
                     Text("\(session.minutes) min · \(session.kind.title)\(session.meetingTitle.map { " · during \($0)" } ?? "")")
                         .font(.system(size: 12))
@@ -70,8 +71,7 @@ struct SessionView: View {
                     Circle().stroke(DL.line, lineWidth: 8)
                     Circle()
                         .trim(from: 0, to: min(1, max(0, 1 - remaining / total)))
-                        .stroke(session.kind == .boxBreathing ? DL.calm : DL.accent,
-                                style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                        .stroke(DL.calm, style: StrokeStyle(lineWidth: 8, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                     VStack(spacing: 1) {
                         Text(clockString(remaining))
@@ -121,7 +121,7 @@ struct SessionView: View {
 
             HStack {
                 Button("Skip this break") { model.abandonSession() }
-                    .buttonStyle(SecondaryButtonStyle())
+                    .buttonStyle(GhostDestructiveButtonStyle())
                 Spacer()
                 Button(session.isLunch ? "I'm back" : "Done") { model.endSession(early: true) }
                     .buttonStyle(PrimaryButtonStyle())
@@ -131,7 +131,7 @@ struct SessionView: View {
                 .font(.system(size: 10))
                 .foregroundStyle(DL.muted)
         }
-        .padding(22)
+        .padding(24)
     }
 
     // MARK: Guidance
@@ -162,12 +162,12 @@ struct SessionView: View {
                 Text("\(ui.reps)")
                     .font(.system(size: 58, weight: .semibold, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(ui.reps >= target ? DL.accent : DL.ink)
+                    .foregroundStyle(ui.reps >= target ? DL.calm : DL.ink)
                 Text("of \(target) reps")
                     .font(.system(size: 14))
                     .foregroundStyle(DL.muted)
             }
-            Meter(progress: Double(ui.reps) / Double(max(1, target)), tint: DL.accent, height: 8)
+            Meter(progress: Double(ui.reps) / Double(max(1, target)), tint: ui.reps >= target ? DL.calm : DL.accent, height: 8)
                 .frame(width: 260)
             HStack(spacing: 10) {
                 Button("＋ One rep") {
@@ -184,8 +184,8 @@ struct SessionView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(16)
-        .background(RoundedRectangle(cornerRadius: 12).fill(DL.panel))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(DL.line, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
     }
 
     private func stepsContent(_ session: BreakSession) -> some View {
@@ -207,18 +207,18 @@ struct SessionView: View {
                 .font(.system(size: 22, weight: .semibold, design: .rounded))
                 .foregroundStyle(DL.ink)
                 .fixedSize(horizontal: false, vertical: true)
-            Meter(progress: stepElapsed / max(1, perStep), tint: DL.accent, height: 7)
+            Meter(progress: stepElapsed / max(1, perStep), tint: DL.calm, height: 7)
             HStack(spacing: 5) {
                 ForEach(0..<steps.count, id: \.self) { i in
                     Capsule()
-                        .fill(i <= index ? DL.accent : DL.line)
+                        .fill(i <= index ? DL.calm : DL.line)
                         .frame(height: 4)
                 }
             }
         }
         .padding(16)
-        .background(RoundedRectangle(cornerRadius: 12).fill(DL.panel))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(DL.line, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
     }
 
     private func countdownContent(_ session: BreakSession) -> some View {
@@ -229,7 +229,7 @@ struct SessionView: View {
                     .foregroundStyle(DL.accent)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(countdownHeadline(session))
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                     Text(countdownDetail(session))
                         .font(.system(size: 11.5))
                         .foregroundStyle(DL.muted)
@@ -238,10 +238,10 @@ struct SessionView: View {
                 Spacer()
             }
             ProgressView(value: min(1, ui.elapsed / max(1, session.endsAt.timeIntervalSince(session.startedAt))))
-                .tint(DL.accent)
+                .tint(DL.calm)
         }
         .padding(16)
-        .background(RoundedRectangle(cornerRadius: 12).fill(DL.accentSoft.opacity(0.45)))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.accentSoft))
     }
 
     private func countdownHeadline(_ session: BreakSession) -> String {
@@ -288,8 +288,8 @@ struct SessionView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity)
-        .background(RoundedRectangle(cornerRadius: 12).fill(DL.panel))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(DL.line, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
     }
 
     private func gripsContent() -> some View {
@@ -300,7 +300,7 @@ struct SessionView: View {
                 ForEach(1...3, id: \.self) { set in
                     HStack(spacing: 4) {
                         Circle()
-                            .fill(set < ui.sets ? DL.accent : (set == ui.sets ? DL.accentSoft : DL.line))
+                            .fill(set < ui.sets ? DL.calm : (set == ui.sets ? DL.accentSoft : DL.line))
                             .frame(width: 9, height: 9)
                         Text("Set \(set)")
                             .font(.system(size: 11, weight: set == ui.sets ? .semibold : .regular))
@@ -320,7 +320,7 @@ struct SessionView: View {
                     .font(.system(size: 13))
                     .foregroundStyle(DL.muted)
             }
-            Meter(progress: Double(ui.reps) / Double(target), tint: DL.accent, height: 7)
+            Meter(progress: Double(ui.reps) / Double(target), tint: ui.reps >= target ? DL.calm : DL.accent, height: 7)
             HStack(spacing: 8) {
                 Button("＋ Rep") {
                     guard !resting else { return }
@@ -348,8 +348,8 @@ struct SessionView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity)
-        .background(RoundedRectangle(cornerRadius: 12).fill(DL.panel))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(DL.line, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
     }
 
     // MARK: Copy
@@ -425,8 +425,8 @@ struct BreathingSquare: View {
         }
         .frame(maxWidth: .infinity)
         .padding(12)
-        .background(RoundedRectangle(cornerRadius: 12).fill(DL.panel))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(DL.line, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
     }
 
     private var perimeterProgress: Double {

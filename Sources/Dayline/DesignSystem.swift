@@ -1,91 +1,89 @@
-import SwiftUI
 import AppKit
 import DaylineCore
+import SwiftUI
 
 // MARK: - Palette
 
-extension NSColor {
-    static func dynamic(light: NSColor, dark: NSColor) -> NSColor {
-        NSColor(name: nil) { appearance in
-            let match = appearance.bestMatch(from: [.darkAqua, .aqua])
-            return match == .darkAqua ? dark : light
-        }
-    }
-
-    static let dlAccent = NSColor.dynamic(light: NSColor(srgbRed: 0.173, green: 0.416, blue: 0.337, alpha: 1),
-                                          dark: NSColor(srgbRed: 0.435, green: 0.749, blue: 0.624, alpha: 1))
-    static let dlAccentInk = NSColor.dynamic(light: .white, dark: NSColor(srgbRed: 0.051, green: 0.102, blue: 0.078, alpha: 1))
-    static let dlAccentSoft = NSColor.dynamic(light: NSColor(srgbRed: 0.862, green: 0.925, blue: 0.898, alpha: 1),
-                                              dark: NSColor(srgbRed: 0.114, green: 0.227, blue: 0.184, alpha: 1))
-    static let dlInk = NSColor.dynamic(light: NSColor(srgbRed: 0.090, green: 0.125, blue: 0.106, alpha: 1),
-                                       dark: NSColor(srgbRed: 0.898, green: 0.925, blue: 0.910, alpha: 1))
-    static let dlMuted = NSColor.dynamic(light: NSColor(srgbRed: 0.353, green: 0.412, blue: 0.384, alpha: 1),
-                                         dark: NSColor(srgbRed: 0.596, green: 0.659, blue: 0.627, alpha: 1))
-    static let dlLine = NSColor.dynamic(light: NSColor(srgbRed: 0.831, green: 0.867, blue: 0.847, alpha: 1),
-                                        dark: NSColor(srgbRed: 0.169, green: 0.208, blue: 0.192, alpha: 1))
-    static let dlPanel = NSColor.dynamic(light: .white, dark: NSColor(srgbRed: 0.102, green: 0.125, blue: 0.114, alpha: 1))
-    static let dlWarn = NSColor.dynamic(light: NSColor(srgbRed: 0.663, green: 0.404, blue: 0.102, alpha: 1),
-                                        dark: NSColor(srgbRed: 0.890, green: 0.663, blue: 0.306, alpha: 1))
-    static let dlWarnSoft = NSColor.dynamic(light: NSColor(srgbRed: 0.976, green: 0.918, blue: 0.831, alpha: 1),
-                                            dark: NSColor(srgbRed: 0.227, green: 0.176, blue: 0.082, alpha: 1))
-    static let dlCalm = NSColor.dynamic(light: NSColor(srgbRed: 0.184, green: 0.388, blue: 0.627, alpha: 1),
-                                        dark: NSColor(srgbRed: 0.525, green: 0.694, blue: 0.902, alpha: 1))
-    static let dlCalmSoft = NSColor.dynamic(light: NSColor(srgbRed: 0.867, green: 0.910, blue: 0.961, alpha: 1),
-                                            dark: NSColor(srgbRed: 0.110, green: 0.169, blue: 0.239, alpha: 1))
-    static let dlCrit = NSColor.dynamic(light: NSColor(srgbRed: 0.690, green: 0.255, blue: 0.227, alpha: 1),
-                                        dark: NSColor(srgbRed: 0.886, green: 0.471, blue: 0.427, alpha: 1))
-    static let dlWindow = NSColor.dynamic(light: NSColor(srgbRed: 0.976, green: 0.984, blue: 0.980, alpha: 1),
-                                          dark: NSColor(srgbRed: 0.086, green: 0.102, blue: 0.094, alpha: 1))
-    static let dlField = NSColor.dynamic(light: NSColor(srgbRed: 0.973, green: 0.980, blue: 0.976, alpha: 1),
-                                        dark: NSColor(srgbRed: 0.118, green: 0.141, blue: 0.129, alpha: 1))
-}
-
+/// Design-system aliases. Every value comes from Theme.swift; views never
+/// spell a hex. `warn` is the text-safe amber, `warnFill` the dot/fill amber.
 enum DL {
-    static let accent = Color(nsColor: .dlAccent)
-    static let accentInk = Color(nsColor: .dlAccentInk)
-    static let accentSoft = Color(nsColor: .dlAccentSoft)
-    static let ink = Color(nsColor: .dlInk)
-    static let muted = Color(nsColor: .dlMuted)
-    static let line = Color(nsColor: .dlLine)
-    static let panel = Color(nsColor: .dlPanel)
-    static let warn = Color(nsColor: .dlWarn)
-    static let warnSoft = Color(nsColor: .dlWarnSoft)
-    static let calm = Color(nsColor: .dlCalm)
-    static let calmSoft = Color(nsColor: .dlCalmSoft)
-    static let crit = Color(nsColor: .dlCrit)
-    static let window = Color(nsColor: .dlWindow)
-    static let field = Color(nsColor: .dlField)
+    static let ink = Color.textPrimary
+    static let muted = Color.textSecondary
+    static let faint = Color.textMuted
+    static let line = Color.borderHairline
+    static let lineStrong = Color.borderStrong
+    static let panel = Color.bgCard
+    static let window = Color.bgCanvas
+    static let sidebar = Color.bgSidebar
+    static let titlebar = Color.bgTitlebar
+    static let field = Color.bgInput
+
+    static let accent = Color.accentPrimary
+    static let accentHover = Color.accentPrimaryHover
+    static let accentInk = Color.textOnAccent
+    static let accentSoft = Color.accentPrimaryTint
+    static let accentBorder = Color.accentPrimaryBorder
+
+    static let calm = Color.semanticCalm
+    static let calmText = Color.semanticCalmText
+    static let calmSoft = Color.semanticCalmTint
+    static let calmBorder = Color.semanticCalmBorder
+
+    static let warn = Color.semanticWarmText
+    static let warnFill = Color.semanticWarm
+    static let warnSoft = Color.semanticWarmTint
+    static let warnBorder = Color.semanticWarmBorder
+
+    static let crit = Color.semanticAlert
+    static let critSoft = Color.semanticAlertTint
+    static let critBorder = Color.semanticAlertBorder
+
+    static let cool = Color.semanticCool
+    static let coolSoft = Color.semanticCoolTint
 
     static func quadrant(_ q: MoodQuadrant) -> Color {
         switch q {
-        case .tenseWired: return warn
-        case .energizedFocused: return accent
-        case .drainedFlat: return crit
-        case .calmContent: return calm
+        case .tenseWired: return Color.semanticAlert
+        case .energizedFocused: return Color.accentPrimary
+        case .drainedFlat: return Color.semanticCool
+        case .calmContent: return Color.semanticCalm
         }
     }
 
     static func quadrantSoft(_ q: MoodQuadrant) -> Color {
         switch q {
-        case .tenseWired: return warnSoft
-        case .energizedFocused: return accentSoft
-        case .drainedFlat: return crit.opacity(0.14)
-        case .calmContent: return calmSoft
+        case .tenseWired: return Color.semanticAlertTint
+        case .energizedFocused: return Color.accentPrimaryTint
+        case .drainedFlat: return Color.semanticCoolTint
+        case .calmContent: return Color.semanticCalmTint
         }
     }
 }
 
 // MARK: - Building blocks
 
+/// Card header: "AT YOUR DESK".
 struct Eyebrow: View {
     var text: String
-    var color: Color = DL.muted
+    var color: Color = .textSecondary
 
     var body: some View {
         Text(text.uppercased())
-            .font(.system(size: 10.5, weight: .semibold))
-            .tracking(0.8)
+            .font(.system(size: 11, weight: .semibold))
+            .tracking(0.6)
             .foregroundStyle(color)
+    }
+}
+
+/// Page kicker: "EQUIPMENT". One per screen, in Sun Orange.
+struct Kicker: View {
+    var text: String
+
+    var body: some View {
+        Text(text.uppercased())
+            .font(.system(size: 11, weight: .bold))
+            .tracking(0.8)
+            .foregroundStyle(Color.accentPrimary)
     }
 }
 
@@ -94,21 +92,31 @@ enum ChipStyle {
 
     var background: Color {
         switch self {
-        case .accent: return DL.accentSoft
-        case .warn: return DL.warnSoft
-        case .calm: return DL.calmSoft
-        case .plain: return .clear
-        case .crit: return DL.crit.opacity(0.14)
+        case .accent: return Color.accentPrimaryTint
+        case .warn: return Color.semanticWarmTint
+        case .calm: return Color.semanticCalmTint
+        case .plain: return Color.bgCard
+        case .crit: return Color.semanticAlertTint
         }
     }
 
     var foreground: Color {
         switch self {
-        case .accent: return DL.accent
-        case .warn: return DL.warn
-        case .calm: return DL.calm
-        case .plain: return DL.muted
-        case .crit: return DL.crit
+        case .accent: return Color.accentPrimary
+        case .warn: return Color.semanticWarmText
+        case .calm: return Color.semanticCalmText
+        case .plain: return Color.textSecondary
+        case .crit: return Color.semanticAlert
+        }
+    }
+
+    var border: Color {
+        switch self {
+        case .accent: return Color.accentPrimaryBorder
+        case .warn: return Color.semanticWarmBorder
+        case .calm: return Color.semanticCalmBorder
+        case .plain: return Color.borderHairline
+        case .crit: return Color.semanticAlertBorder
         }
     }
 }
@@ -127,92 +135,58 @@ struct Chip: View {
         }
         .font(.system(size: 11.5, weight: .semibold))
         .foregroundStyle(style.foreground)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 2.5)
-        .background(
-            Capsule().fill(style.background)
-        )
-        .overlay(
-            Capsule().strokeBorder(style == .plain ? DL.line : .clear, lineWidth: 1)
-        )
+        .padding(.horizontal, 10)
+        .padding(.vertical, 3)
+        .background(Capsule().fill(style.background))
+        .overlay(Capsule().strokeBorder(style.border, lineWidth: 1))
         .fixedSize()
     }
 }
 
 struct DlCard<Content: View>: View {
-    var padding: CGFloat = 12
+    var padding: CGFloat = 16
     @ViewBuilder var content: Content
 
     var body: some View {
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DL.panel))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+            .daylineCard()
     }
 }
 
 struct StatCard: View {
     var value: String
     var label: String
-    var tint: Color = DL.ink
+    var tint: Color = Color.textPrimary
     var mono: Bool = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(value)
-                .font(.system(size: 20, weight: .semibold, design: .rounded))
+                .font(.system(size: 20, weight: .semibold))
                 .monospacedDigit()
                 .foregroundStyle(tint)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             Text(label)
                 .font(.system(size: 11.5))
-                .foregroundStyle(DL.muted)
+                .foregroundStyle(Color.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(11)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DL.panel))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
-    }
-}
-
-struct PrimaryButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(DL.accentInk)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.accent.opacity(configuration.isPressed ? 0.82 : 1)))
-            .contentShape(Rectangle())
-    }
-}
-
-struct SecondaryButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(DL.ink)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(DL.panel)
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
-                .opacity(configuration.isPressed ? 0.7 : 1))
-            .contentShape(Rectangle())
+        .padding(12)
+        .daylineCard()
     }
 }
 
 struct LinkButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 12.5, weight: .medium))
-            .foregroundStyle(DL.accent)
+            .font(.system(size: 12.5, weight: .semibold))
+            .foregroundStyle(configuration.isPressed ? Color.accentPrimaryHover : Color.textPrimary)
             .padding(.horizontal, 4)
             .padding(.vertical, 2)
-            .opacity(configuration.isPressed ? 0.6 : 1)
             .contentShape(Rectangle())
     }
 }
@@ -221,14 +195,14 @@ struct Ring: View {
     var progress: Double
     var value: String
     var label: String
-    var tint: Color = DL.accent
+    var tint: Color = Color.accentPrimary
     var size: CGFloat = 46
 
     var body: some View {
         VStack(spacing: 4) {
             ZStack {
                 Circle()
-                    .stroke(DL.line, lineWidth: 4)
+                    .stroke(Color.borderHairline, lineWidth: 4)
                 Circle()
                     .trim(from: 0, to: max(0.001, min(1, progress)))
                     .stroke(tint, style: StrokeStyle(lineWidth: 4, lineCap: .round))
@@ -236,12 +210,12 @@ struct Ring: View {
                 Text(value)
                     .font(.system(size: 10.5, weight: .semibold))
                     .monospacedDigit()
-                    .foregroundStyle(DL.ink)
+                    .foregroundStyle(Color.textPrimary)
             }
             .frame(width: size, height: size)
             Text(label)
                 .font(.system(size: 10.5))
-                .foregroundStyle(DL.muted)
+                .foregroundStyle(Color.textSecondary)
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity)
@@ -250,13 +224,13 @@ struct Ring: View {
 
 struct Meter: View {
     var progress: Double
-    var tint: Color = DL.accent
+    var tint: Color = Color.accentPrimary
     var height: CGFloat = 6
 
     var body: some View {
         GeometryReader { proxy in
             ZStack(alignment: .leading) {
-                Capsule().fill(DL.line)
+                Capsule().fill(Color.borderHairline)
                 Capsule().fill(tint)
                     .frame(width: max(0, min(1, progress)) * proxy.size.width)
             }
@@ -275,7 +249,7 @@ struct ToggleRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.system(size: 13))
                 if let subtitle {
-                    Text(subtitle).font(.system(size: 11.5)).foregroundStyle(DL.muted)
+                    Text(subtitle).font(.system(size: 12.5)).foregroundStyle(Color.textSecondary)
                 }
             }
             Spacer(minLength: 8)
@@ -283,8 +257,10 @@ struct ToggleRow: View {
                 .toggleStyle(.switch)
                 .labelsHidden()
                 .controlSize(.small)
-                .tint(DL.accent)
+                .tint(Color.semanticCalm)
         }
+        .padding(.vertical, 6)
+        .overlay(alignment: .bottom) { Rectangle().fill(Color.borderHairline).frame(height: 1) }
     }
 }
 
@@ -304,14 +280,14 @@ struct SettingRow<Trailing: View>: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.system(size: 13))
                 if let subtitle {
-                    Text(subtitle).font(.system(size: 11.5)).foregroundStyle(DL.muted)
+                    Text(subtitle).font(.system(size: 12.5)).foregroundStyle(Color.textSecondary)
                 }
             }
             Spacer(minLength: 8)
             trailing
         }
-        .padding(.vertical, 8)
-        .overlay(alignment: .bottom) { Rectangle().fill(DL.line.opacity(0.7)).frame(height: 1) }
+        .padding(.vertical, 9)
+        .overlay(alignment: .bottom) { Rectangle().fill(Color.borderHairline).frame(height: 1) }
     }
 }
 
@@ -327,19 +303,20 @@ struct SegmentedPicker<T: Hashable>: View {
                 } label: {
                     Text(option.1)
                         .font(.system(size: 12.5, weight: selection == option.0 ? .semibold : .regular))
-                        .foregroundStyle(selection == option.0 ? DL.accentInk : DL.ink)
+                        .foregroundStyle(selection == option.0 ? Color.textOnAccent : Color.textPrimary)
                         .padding(.horizontal, 11)
                         .padding(.vertical, 5)
                         .frame(maxWidth: .infinity)
-                        .background(selection == option.0 ? DL.accent : Color.clear)
+                        .background(selection == option.0 ? Color.semanticCalm : Color.clear)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
         }
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.panel))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(Color.bgCard))
+        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+            .strokeBorder(Color.borderHairline, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
         .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -347,15 +324,23 @@ struct SegmentedPicker<T: Hashable>: View {
 struct NoticeCard: View {
     var title: String
     var message: String
-    var tint: Color = DL.warn
-    var background: Color = DL.warnSoft
+    var tint: Color = Color.semanticWarmText
+    var background: Color = Color.semanticWarmTint
     var action: (String, () -> Void)?
     var secondary: (String, () -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(tint)
-            Text(message).font(.system(size: 11.5)).foregroundStyle(DL.muted).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 6) {
+                Image(systemName: "info.circle")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(tint)
+                Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.textPrimary)
+            }
+            Text(message)
+                .font(.system(size: 12.5))
+                .foregroundStyle(Color.textCallout)
+                .fixedSize(horizontal: false, vertical: true)
             if let action {
                 HStack(spacing: 8) {
                     Button(action.0, action: action.1).buttonStyle(PrimaryButtonStyle())
@@ -366,10 +351,11 @@ struct NoticeCard: View {
                 .padding(.top, 3)
             }
         }
-        .padding(11)
+        .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(background.opacity(0.65)))
-        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(tint.opacity(0.25), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(background))
+        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
+            .strokeBorder(tint.opacity(0.35), lineWidth: 1))
     }
 }
 
@@ -382,110 +368,199 @@ struct MoodSelection: Equatable {
     var quadrant: MoodQuadrant { .quadrant(energy: energy, mood: mood) }
 }
 
+@MainActor
+final class MoodGridUI: ObservableObject {
+    @Published var hover: MoodPoint?
+    @Published var keyboardFocus: MoodPoint?
+    @Published var keyboardActive = false
+}
+
+struct MoodPoint: Equatable {
+    var energy: Int
+    var mood: Int
+}
+
 struct MoodGridView: View {
     @Binding var selection: MoodSelection?
+    var disabled = false
 
-    private let cornerNames: [MoodQuadrant: (String, String)] = [
-        .tenseWired: ("Tense", "Wired"),
-        .energizedFocused: ("Energized", "Focused"),
-        .drainedFlat: ("Drained", "Flat"),
-        .calmContent: ("Calm", "Content"),
-    ]
+    @StateObject private var ui = MoodGridUI()
+
+    private let side = MoodGrid.tileSize * 4 + MoodGrid.tileGap * 2 + MoodGrid.quadrantGap
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Low energy ↑ high energy").font(.system(size: 10.5)).foregroundStyle(DL.muted)
-                Spacer()
-            }
-            HStack(alignment: .top, spacing: 8) {
-                VStack {
-                    Text("High").font(.system(size: 9.5)).foregroundStyle(DL.muted)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .trailing) {
+                    Text("High").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.textPrimary)
                     Spacer()
-                    Text("Low").font(.system(size: 9.5)).foregroundStyle(DL.muted)
+                    Text("Low").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.textPrimary)
                 }
-                .frame(height: 174)
+                .frame(height: side)
 
-                VStack(spacing: 4) {
-                    // 4x4 grid with a visual gap between the middle rows/columns.
-                    VStack(spacing: 4) {
-                        HStack(spacing: 4) { cells(row: 3) }
-                        HStack(spacing: 4) { cells(row: 2) }
-                        Rectangle().fill(.clear).frame(height: 6)
-                        HStack(spacing: 4) { cells(row: 1) }
-                        HStack(spacing: 4) { cells(row: 0) }
-                    }
-                    HStack(spacing: 4) {
-                        Text("Unpleasant").font(.system(size: 9.5)).foregroundStyle(DL.muted)
-                        Spacer()
-                        Text("Pleasant").font(.system(size: 9.5)).foregroundStyle(DL.muted)
-                    }
+                VStack(spacing: MoodGrid.quadrantGap) {
+                    quadrantRow(energies: [4, 3])
+                    quadrantRow(energies: [2, 1])
                 }
             }
+
+            HStack {
+                Text("Unpleasant").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.textPrimary)
+                Spacer()
+                Text("Pleasant").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.textPrimary)
+            }
+            .frame(width: side)
+            .padding(.leading, 36)
 
             if let selection {
-                let q = selection.quadrant
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 6) {
-                        Circle().fill(DL.quadrant(q)).frame(width: 8, height: 8)
-                        Text("\(q.name) · energy \(selection.energy) of 4, pleasantness \(selection.mood) of 4")
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(DL.muted)
-                    }
-                    Text("Which word fits best?").font(.system(size: 11.5, weight: .semibold))
-                    let columns = [GridItem(.adaptive(minimum: 72), spacing: 6)]
-                    LazyVGrid(columns: columns, alignment: .leading, spacing: 6) {
-                        ForEach(q.words, id: \.self) { word in
-                            Button {
-                                self.selection = MoodSelection(energy: selection.energy, mood: selection.mood, word: word)
-                            } label: {
-                                Text(word)
-                                    .font(.system(size: 12, weight: selection.word == word ? .semibold : .regular))
-                                    .foregroundStyle(selection.word == word ? DL.accentInk : DL.ink)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 3)
-                                    .background(Capsule().fill(selection.word == word ? DL.quadrant(q) : DL.panel))
-                                    .overlay(Capsule().strokeBorder(selection.word == word ? .clear : DL.line, lineWidth: 1))
-                            }
-                            .buttonStyle(.plain)
-                        }
+                wordPicker(selection)
+                    .padding(.top, 2)
+                    .transition(.opacity)
+            }
+        }
+        .opacity(disabled ? 0.6 : 1)
+        .allowsHitTesting(!disabled)
+        .focusable(!disabled, onFocusChange: { focused in
+            if !focused { ui.keyboardActive = false }
+        })
+        .onMoveCommand { direction in
+            moveFocus(direction)
+        }
+        .onKeyPress(.space) {
+            selectFocused()
+            return .handled
+        }
+        .onKeyPress(.return) {
+            selectFocused()
+            return .handled
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Mood and energy grid")
+    }
+
+    private func quadrantRow(energies: [Int]) -> some View {
+        HStack(spacing: MoodGrid.quadrantGap) {
+            quadrant(energies: energies, moods: [1, 2])
+            quadrant(energies: energies, moods: [3, 4])
+        }
+    }
+
+    private func quadrant(energies: [Int], moods: [Int]) -> some View {
+        VStack(spacing: MoodGrid.tileGap) {
+            ForEach(energies, id: \.self) { energy in
+                HStack(spacing: MoodGrid.tileGap) {
+                    ForEach(moods, id: \.self) { mood in
+                        tile(energy: energy, mood: mood)
                     }
                 }
-                .padding(.top, 2)
             }
         }
     }
 
-    @ViewBuilder
-    private func cells(row: Int) -> some View {
-        let energy = row + 1
-        ForEach(0..<4, id: \.self) { column in
-            let mood = column + 1
-            let q = MoodQuadrant.quadrant(energy: energy, mood: mood)
-            let cornerDistance = MoodQuadrant.intensity(energy: energy, mood: mood)
-            let opacity = 0.14 + (cornerDistance - 1) * 0.22
-            let selected = selection?.energy == energy && selection?.mood == mood
-            Button {
-                selection = MoodSelection(energy: energy, mood: mood, word: selection?.word ?? "")
-            } label: {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(DL.quadrant(q).opacity(selected ? 1 : opacity))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(selected ? DL.ink.opacity(0.65) : DL.quadrant(q).opacity(0.35),
-                                          lineWidth: selected ? 2 : 1)
-                    )
-                    .frame(width: 64, height: 36)
-                    .overlay {
-                        if selected {
-                            Image(systemName: "checkmark")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(.white)
-                        }
+    private func tile(energy: Int, mood: Int) -> some View {
+        let point = MoodPoint(energy: energy, mood: mood)
+        let selected = selection?.energy == energy && selection?.mood == mood
+        let hovered = ui.hover == point
+        let focused = ui.keyboardActive && ui.keyboardFocus == point
+        return Button {
+            select(point)
+        } label: {
+            RoundedRectangle(cornerRadius: MoodGrid.tileRadius, style: .continuous)
+                .fill(MoodGrid.color(energy: energy, mood: mood))
+                .frame(width: MoodGrid.tileSize, height: MoodGrid.tileSize)
+                .overlay(
+                    RoundedRectangle(cornerRadius: MoodGrid.tileRadius, style: .continuous)
+                        .strokeBorder(Color.textPrimary.opacity(hovered ? 0.20 : 0.08), lineWidth: 1)
+                )
+                .overlay {
+                    if selected || focused {
+                        RoundedRectangle(cornerRadius: MoodGrid.tileRadius + 2, style: .continuous)
+                            .strokeBorder(Color.bgCard, lineWidth: 2)
+                            .padding(-2)
                     }
+                }
+                .overlay {
+                    if selected || focused {
+                        RoundedRectangle(cornerRadius: MoodGrid.tileRadius + 4, style: .continuous)
+                            .strokeBorder(Color.textPrimary.opacity(selected ? 1 : 0.5), lineWidth: 2)
+                            .padding(-4)
+                    }
+                }
+                .scaleEffect(selected ? 1.06 : (hovered ? 1.04 : 1))
+        }
+        .buttonStyle(.plain)
+        .animation(.easeOut(duration: 0.12), value: selected)
+        .animation(.easeOut(duration: 0.12), value: hovered)
+        .onHover { inside in
+            ui.hover = inside ? point : nil
+            if inside {
+                NSCursor.pointingHand.push()
+            } else {
+                NSCursor.pop()
             }
-            .buttonStyle(.plain)
-            .help("Energy \(energy) of 4, pleasantness \(mood) of 4, \(q.name)")
+        }
+        .help("Energy \(energy) of 4, pleasantness \(mood) of 4, \(MoodQuadrant.quadrant(energy: energy, mood: mood).name)")
+    }
+
+    private func select(_ point: MoodPoint) {
+        guard !disabled else { return }
+        let word = selection?.energy == point.energy && selection?.mood == point.mood ? (selection?.word ?? "") : ""
+        selection = MoodSelection(energy: point.energy, mood: point.mood, word: word)
+        ui.keyboardFocus = point
+    }
+
+    private func selectFocused() {
+        guard let point = ui.keyboardFocus else { return }
+        select(point)
+    }
+
+    private func moveFocus(_ direction: MoveCommandDirection) {
+        let current = ui.keyboardFocus ?? MoodPoint(energy: 4, mood: 1)
+        var energy = current.energy
+        var mood = current.mood
+        switch direction {
+        case .up: energy = min(4, energy + 1)
+        case .down: energy = max(1, energy - 1)
+        case .left: mood = max(1, mood - 1)
+        case .right: mood = min(4, mood + 1)
+        default: return
+        }
+        ui.keyboardFocus = MoodPoint(energy: energy, mood: mood)
+        ui.keyboardActive = true
+    }
+
+    private func wordPicker(_ selection: MoodSelection) -> some View {
+        let q = selection.quadrant
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Circle().fill(DL.quadrant(q)).frame(width: 8, height: 8)
+                Text(q.name)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(Color.textPrimary)
+                Text("energy \(selection.energy) of 4 · pleasantness \(selection.mood) of 4")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Color.textSecondary)
+            }
+            Text("Which word fits best?")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color.textPrimary)
+            let columns = [GridItem(.adaptive(minimum: 76), spacing: 6)]
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 6) {
+                ForEach(q.words, id: \.self) { word in
+                    Button {
+                        self.selection = MoodSelection(energy: selection.energy, mood: selection.mood, word: word)
+                    } label: {
+                        Text(word)
+                            .font(.system(size: 12, weight: selection.word == word ? .semibold : .regular))
+                            .foregroundStyle(selection.word == word ? Color.textOnAccent : Color.textPrimary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(selection.word == word ? Color.semanticCalm : Color.bgCard))
+                            .overlay(Capsule().strokeBorder(selection.word == word ? Color.clear : Color.borderHairline, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
         }
     }
 }
@@ -545,13 +620,17 @@ struct PageHeader: View {
     var subtitle: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Eyebrow(text: eyebrow)
+        VStack(alignment: .leading, spacing: 4) {
+            Kicker(text: eyebrow)
             Text(title)
-                .font(.system(size: 22, weight: .semibold, design: .rounded))
-                .foregroundStyle(DL.ink)
+                .font(.system(size: 26, weight: .bold))
+                .tracking(-0.4)
+                .foregroundStyle(Color.textPrimary)
             if let subtitle {
-                Text(subtitle).font(.system(size: 12.5)).foregroundStyle(DL.muted)
+                Text(subtitle)
+                    .font(.system(size: 14))
+                    .foregroundStyle(Color.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -565,9 +644,9 @@ struct EmptyStateView: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            Image(systemName: symbol).font(.system(size: 26)).foregroundStyle(DL.muted.opacity(0.7))
+            Image(systemName: symbol).font(.system(size: 26)).foregroundStyle(Color.textSecondary.opacity(0.7))
             Text(title).font(.system(size: 14, weight: .semibold))
-            Text(message).font(.system(size: 12)).foregroundStyle(DL.muted)
+            Text(message).font(.system(size: 12)).foregroundStyle(Color.textSecondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 320)
         }

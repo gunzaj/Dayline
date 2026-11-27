@@ -31,7 +31,7 @@ struct ReflectionView: View {
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 16) {
                     header
                     if metrics.isOff {
                         NoticeCard(title: "Day off", message: "This day is marked off. A reflection still saves, and streaks stay paused.", tint: DL.calm, background: DL.calmSoft)
@@ -47,7 +47,8 @@ struct ReflectionView: View {
                             .foregroundStyle(DL.muted)
                     }
                 }
-                .padding(20)
+                .padding(.horizontal, 32)
+                .padding(.vertical, 28)
             }
             Divider().overlay(DL.line)
             footer
@@ -64,13 +65,14 @@ struct ReflectionView: View {
     private var header: some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 3) {
-                Eyebrow(text: dayKey == DayKey.make(model.now) ? "End of day" : "Wrap up")
+                Kicker(text: dayKey == DayKey.make(model.now) ? "End of day" : "Wrap up")
                 Text("\(Fmt.weekdayLong.string(from: date)), \(Fmt.dayMonthYear.string(from: date))")
-                    .font(.system(size: 23, weight: .semibold, design: .rounded))
+                    .font(.system(size: 26, weight: .bold))
+                    .tracking(-0.4)
                 Text(dayKey == DayKey.make(model.now)
                      ? "Still at the desk. Two minutes to close the loop."
                      : "The day is over. What stayed with you?")
-                    .font(.system(size: 12.5))
+                    .font(.system(size: 14))
                     .foregroundStyle(DL.muted)
             }
             Spacer()
@@ -109,8 +111,8 @@ struct ReflectionView: View {
             }
             .padding(11)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 10).fill(DL.panel))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(DL.line, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
 
             VStack(alignment: .leading, spacing: 7) {
                 Eyebrow(text: "Goals")
@@ -119,8 +121,8 @@ struct ReflectionView: View {
             }
             .padding(11)
             .frame(width: 240, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 10).fill(DL.panel))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(DL.line, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
         }
     }
 
@@ -135,7 +137,7 @@ struct ReflectionView: View {
                         HStack(spacing: 7) {
                             Image(systemName: brk.outcome == .done ? "checkmark" : (brk.outcome == .skipped ? "arrow.right" : "zzz"))
                                 .font(.system(size: 8.5, weight: .semibold))
-                                .foregroundStyle(brk.outcome == .done ? DL.accent : DL.muted)
+                                .foregroundStyle(brk.outcome == .done ? DL.calm : DL.muted)
                             Text(Fmt.time.string(from: brk.startedAt ?? brk.plannedAt))
                                 .font(.system(size: 10, design: .monospaced))
                                 .foregroundStyle(DL.muted)
@@ -159,8 +161,8 @@ struct ReflectionView: View {
             }
             .padding(11)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 10).fill(DL.panel))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(DL.line, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
 
             VStack(alignment: .leading, spacing: 6) {
                 Eyebrow(text: "Meetings")
@@ -185,8 +187,8 @@ struct ReflectionView: View {
             }
             .padding(11)
             .frame(width: 300, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 10).fill(DL.panel))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(DL.line, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
         }
     }
 
@@ -232,8 +234,8 @@ struct ReflectionView: View {
                             .scrollContentBackground(.hidden)
                             .padding(6)
                             .frame(minHeight: 52, maxHeight: 110)
-                            .background(RoundedRectangle(cornerRadius: 7).fill(DL.field))
-                            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(DL.line, lineWidth: 1))
+                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
                     }
                 }
             }
@@ -260,9 +262,12 @@ struct ReflectionView: View {
                         .foregroundStyle(DL.muted)
                 }
             } else {
-                Text("Pick a square and a word to save.")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(DL.warn)
+                HStack(spacing: 6) {
+                    Circle().fill(DL.warnFill).frame(width: 7, height: 7)
+                    Text("Pick a square and a word to save.")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(DL.warn)
+                }
             }
             Spacer()
             Toggle("Add prompts to journal", isOn: $ui.addToJournal)
@@ -281,9 +286,9 @@ struct ReflectionView: View {
             .buttonStyle(PrimaryButtonStyle())
             .disabled(!canSave)
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 11)
-        .background(DL.panel)
+        .padding(.horizontal, 22)
+        .frame(height: 64)
+        .background(DL.titlebar)
     }
 
     private func close() {

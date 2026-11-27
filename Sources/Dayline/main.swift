@@ -9,6 +9,8 @@ struct DaylineApp {
         let delegate = AppDelegate()
         app.delegate = delegate
         app.setActivationPolicy(.accessory)
+        // Dayline is light mode only.
+        app.appearance = NSAppearance(named: .aqua)
         app.run()
     }
 }
@@ -22,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private var overlayWindows: [NSWindow] = []
     private var sessionWindowEventID: String?
     private var eventMonitor: Any?
+    private var statusDot: NSView?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildStatusItem()
@@ -58,6 +61,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         button.target = self
         button.action = #selector(statusItemClicked(_:))
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        let dot = NSView(frame: .zero)
+        dot.wantsLayer = true
+        dot.layer?.cornerRadius = 2.5
+        dot.isHidden = true
+        button.addSubview(dot)
+        statusDot = dot
         updateStatusItem()
     }
 
@@ -117,7 +126,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         popover.behavior = .transient
         popover.animates = true
         popover.delegate = self
-        let host = NSHostingController(rootView: PopoverView().environmentObject(model))
+        popover.appearance = NSAppearance(named: .aqua)
+        let host = NSHostingController(rootView: PopoverView().environmentObject(model).daylineTheme())
         host.view.frame = NSRect(x: 0, y: 0, width: 392, height: 640)
         popover.contentSize = NSSize(width: 392, height: 640)
         popover.contentViewController = host
@@ -165,30 +175,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         guard let button = statusItem.button else { return }
         let decision = model.decision
         var title = ""
-        var tint: NSColor = .labelColor
+        var dotColor: NSColor?
         if decision.phase == .dayOff {
-            tint = .secondaryLabelColor
-        } else if decision.isDue {
-            title = decision.step == .overlay ? "Break" : (decision.kind?.shortTitle ?? "Break")
-            tint = decision.step == .overlay ? .dlCrit : .dlWarn
+            title = ""
         } else if decision.phase == .inBreak {
             title = "Break"
-            tint = .dlAccent
+            dotColor = NSColor.daylineCalm
+        } else if decision.isDue {
+            title = decision.step == .overlay ? "Break" : (decision.kind?.shortTitle ?? "Break")
+            dotColor = NSColor.daylineAccent
         } else if decision.isPausedByMedia && decision.waitingForMeeting != nil {
             title = "In call"
-            tint = .dlCalm
         } else if let seconds = decision.secondsUntilDue, seconds <= 60 * 60 {
             let minutes = max(1, Int(ceil(Double(seconds) / 60)))
             title = "\(minutes)m"
         } else if decision.isFocusActive {
             title = "Focus"
-            tint = .dlCalm
+        }
+        if dotColor == nil, decision.phase != .dayOff,
+           !model.settings.garmin.connected, !model.state.settings.showDemoData {
+            dotColor = NSColor.daylineWarm
         }
         button.title = title.isEmpty ? "" : " " + title
-        button.contentTintColor = tint
+        button.contentTintColor = .labelColor
         button.toolTip = decision.isDue
             ? "\(decision.exercise?.kind.title ?? "Break") — \(decision.why)"
             : decision.why
+
+        if let dot = statusDot {
+            if let color = dotColor {
+                dot.isHidden = false
+                dot.layer?.backgroundColor = color.cgColor
+                dot.frame = NSRect(x: 12,
+                                   y: max(0, button.bounds.maxY - 8),
+                                   width: 5, height: 5)
+                dot.autoresizingMask = [.maxXMargin, .minYMargin]
+            } else {
+                dot.isHidden = true
+            }
+        }
     }
 
     private func buildMenu() {
@@ -332,25 +357,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         switch route {
         case .journal:
             window = makeWindow(title: "Journal", size: NSSize(width: 860, height: 640), route: route)
-            window.contentView = NSHostingView(rootView: JournalView().environmentObject(model))
+            window.contentView = NSHostingView(rootView: JournalView().environmentObject(model).daylineTheme())
         case .reflection:
             window = makeWindow(title: "End of day", size: NSSize(width: 820, height: 760), route: route)
-            window.contentView = NSHostingView(rootView: ReflectionView().environmentObject(model))
+            window.contentView = NSHostingView(rootView: ReflectionView().environmentObject(model).daylineTheme())
         case .summaries:
             window = makeWindow(title: "Summaries", size: NSSize(width: 1020, height: 760), route: route)
-            window.contentView = NSHostingView(rootView: SummariesView().environmentObject(model))
+            window.contentView = NSHostingView(rootView: SummariesView().environmentObject(model).daylineTheme())
         case .settings:
             window = makeWindow(title: "Dayline Settings", size: NSSize(width: 900, height: 700), route: route)
-            window.contentView = NSHostingView(rootView: SettingsView().environmentObject(model))
+            window.contentView = NSHostingView(rootView: SettingsView().environmentObject(model).daylineTheme())
         case .plan:
             window = makeWindow(title: "Today's plan", size: NSSize(width: 760, height: 720), route: route)
-            window.contentView = NSHostingView(rootView: PlanView().environmentObject(model))
+            window.contentView = NSHostingView(rootView: PlanView().environmentObject(model).daylineTheme())
         case .checkIn:
             window = makeWindow(title: "How are you doing?", size: NSSize(width: 520, height: 680), route: route)
-            window.contentView = NSHostingView(rootView: CheckInView(source: .manual).environmentObject(model))
+            window.contentView = NSHostingView(rootView: CheckInView(source: .manual).environmentObject(model).daylineTheme())
         case .insight:
             window = makeWindow(title: "Insights", size: NSSize(width: 760, height: 600), route: route)
-            window.contentView = NSHostingView(rootView: SummariesView().environmentObject(model))
+            window.contentView = NSHostingView(rootView: SummariesView().environmentObject(model).daylineTheme())
         case .session:
             return
         }
@@ -369,7 +394,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         window.identifier = NSUserInterfaceItemIdentifier("dayline." + route.rawValue)
         window.minSize = NSSize(width: 480, height: 420)
         window.isReleasedWhenClosed = false
-        window.backgroundColor = NSColor.dlWindow
+        window.appearance = NSAppearance(named: .aqua)
+        window.backgroundColor = NSColor.daylineCanvas
         window.titlebarAppearsTransparent = false
         return window
     }
@@ -383,7 +409,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         let window = makeWindow(title: session.exercise.name, size: NSSize(width: 560, height: 660), route: .session)
         window.styleMask = [.titled, .closable]
         window.identifier = NSUserInterfaceItemIdentifier("dayline.session")
-        window.contentView = NSHostingView(rootView: SessionView().environmentObject(model))
+        window.contentView = NSHostingView(rootView: SessionView().environmentObject(model).daylineTheme())
         window.delegate = self
         windows["session"] = window
         window.center()
@@ -420,11 +446,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                                   backing: .buffered, defer: false)
             window.isOpaque = false
             window.isReleasedWhenClosed = false
+            window.appearance = NSAppearance(named: .aqua)
             window.backgroundColor = .clear
             window.level = .screenSaver
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
             window.ignoresMouseEvents = false
-            window.contentView = NSHostingView(rootView: BreakOverlayView().environmentObject(model))
+            window.contentView = NSHostingView(rootView: BreakOverlayView().environmentObject(model).daylineTheme())
             window.setFrame(screen.frame, display: true)
             window.orderFrontRegardless()
             overlayWindows.append(window)

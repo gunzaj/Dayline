@@ -24,7 +24,7 @@ struct SettingsView: View {
                 .frame(width: 210)
             Divider().overlay(DL.line)
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 16) {
                     PageHeader(eyebrow: model.settingsTab.rawValue,
                                title: title,
                                subtitle: subtitle)
@@ -40,13 +40,18 @@ struct SettingsView: View {
                         case .general: generalTab
                         }
                     }
-                    Text("Dayline keeps everything on this Mac. Calendar events and Garmin readings are read-only; nothing is written back.")
-                        .font(.system(size: 10))
-                        .foregroundStyle(DL.muted)
-                        .padding(.top, 6)
+                    HStack(spacing: 6) {
+                        Image(systemName: "lock")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("Dayline keeps everything on this Mac. Calendar events and Garmin readings are read-only; nothing is written back.")
+                            .font(.system(size: 12))
+                    }
+                    .foregroundStyle(DL.muted)
+                    .padding(.top, 8)
                 }
-                .padding(22)
-                .frame(maxWidth: 760, alignment: .leading)
+                .padding(.horizontal, 32)
+                .padding(.vertical, 28)
+                .frame(maxWidth: 780, alignment: .leading)
             }
             .background(DL.window)
         }
@@ -65,44 +70,72 @@ struct SettingsView: View {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("Settings")
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 11, weight: .bold))
                 .foregroundStyle(DL.muted)
-                .padding(.horizontal, 14)
-                .padding(.top, 18)
+                .padding(.horizontal, 10)
+                .padding(.top, 20)
                 .padding(.bottom, 8)
             ForEach(SettingsTab.allCases) { tab in
-                Button {
-                    model.settingsTab = tab
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: tab.symbol)
-                            .font(.system(size: 12))
-                            .frame(width: 16)
-                        Text(tab.rawValue)
-                            .font(.system(size: 12.5, weight: model.settingsTab == tab ? .semibold : .regular))
-                        Spacer()
-                    }
-                    .foregroundStyle(model.settingsTab == tab ? DL.accentInk : DL.ink)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(RoundedRectangle(cornerRadius: 7)
-                        .fill(model.settingsTab == tab ? DL.accent : .clear))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 8)
+                sidebarRow(tab)
             }
             Spacer()
             Button {
                 model.openPlan()
             } label: {
-                Label("Today's plan", systemImage: "calendar.day.timeline.left")
+                HStack(spacing: 10) {
+                    Image(systemName: "calendar.day.timeline.left")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(DL.accent)
+                        .frame(width: 16)
+                    Text("Today's plan")
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(DL.ink)
+                    Spacer()
+                }
+                .padding(.horizontal, 10)
+                .frame(height: 32)
+                .contentShape(Rectangle())
             }
-            .buttonStyle(LinkButtonStyle())
-            .padding(.horizontal, 14)
-            .padding(.bottom, 16)
+            .buttonStyle(.plain)
+            .padding(.horizontal, 10)
+            .padding(.bottom, 14)
         }
-        .background(DL.panel)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(DL.sidebar)
+        .overlay(alignment: .trailing) {
+            Rectangle().fill(DL.line).frame(width: 1)
+        }
+    }
+
+    private func sidebarRow(_ tab: SettingsTab) -> some View {
+        let active = model.settingsTab == tab
+        return Button {
+            model.settingsTab = tab
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: tab.symbol)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(active ? DL.accent : DL.muted)
+                    .frame(width: 16)
+                Text(tab.rawValue)
+                    .font(.system(size: 12.5, weight: active ? .semibold : .regular))
+                    .foregroundStyle(DL.ink)
+                Spacer()
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 32)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(active ? DL.accentSoft : Color.clear)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(active ? DL.accentBorder : Color.clear, lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 10)
     }
 
     private var title: String {
@@ -162,15 +195,15 @@ struct SettingsView: View {
             .font(.system(size: 12.5, design: .monospaced))
             .frame(width: width)
             .padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 6).fill(DL.field))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(DL.line, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
     }
 
 
     // MARK: - Schedule
 
     private var scheduleTab: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             DlCard {
                 VStack(alignment: .leading, spacing: 4) {
                     Eyebrow(text: "Work hours")
@@ -183,7 +216,7 @@ struct SettingsView: View {
                             .toggleStyle(.switch)
                             .labelsHidden()
                             .controlSize(.small)
-                            .tint(DL.accent)
+                            .tint(DL.calm)
                             Text(day.name)
                                 .font(.system(size: 12.5, weight: day.enabled ? .medium : .regular))
                                 .foregroundStyle(day.enabled ? DL.ink : DL.muted)
@@ -227,7 +260,7 @@ struct SettingsView: View {
     // MARK: - Breaks
 
     private var breaksTab: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             DlCard {
                 VStack(alignment: .leading, spacing: 0) {
                     Eyebrow(text: "Movement interval").padding(.bottom, 4)
@@ -354,7 +387,7 @@ struct SettingsView: View {
                             ))
                             .toggleStyle(.checkbox)
                             .labelsHidden()
-                            .tint(DL.accent)
+                            .tint(DL.calm)
                             Text(exercise.name)
                                 .font(.system(size: 12))
                             if let equipment = exercise.equipment {
@@ -388,7 +421,7 @@ struct SettingsView: View {
     // MARK: - Equipment
 
     private var equipmentTab: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             DlCard {
                 VStack(alignment: .leading, spacing: 8) {
                     Eyebrow(text: "At your desk")
@@ -402,7 +435,7 @@ struct SettingsView: View {
                             .toggleStyle(.switch)
                             .labelsHidden()
                             .controlSize(.small)
-                            .tint(DL.accent)
+                            .tint(DL.calm)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(kind.title).font(.system(size: 12.5, weight: .medium))
                                 Text(kind.defaultNote)
@@ -410,30 +443,32 @@ struct SettingsView: View {
                                     .foregroundStyle(DL.muted)
                             }
                             Spacer()
-                            Chip(text: enabled ? kind.breakKind.shortTitle : "Off",
-                                 style: enabled ? .accent : .plain)
+                            if enabled {
+                                CategoryPill(title: kind.breakKind.shortTitle)
+                            } else {
+                                Chip(text: "Off", style: .plain)
+                            }
                         }
                         .padding(.vertical, 5)
                     }
                 }
             }
             NoticeCard(title: "Why this matters",
-                       message: "Disabling a piece of equipment removes every exercise that needs it from the picker. Bodyweight breaks and breathing stay available.",
-                       tint: DL.calm, background: DL.calmSoft)
+                       message: "Disabling a piece of equipment removes every exercise that needs it from the picker. Bodyweight breaks and breathing stay available.")
         }
     }
 
     // MARK: - Calendar
 
     private var calendarTab: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             DlCard {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
                         Eyebrow(text: "Access")
                         Spacer()
                         Chip(text: model.calendarService.authorized ? "Read-only access" : (model.calendarService.accessDenied ? "Denied" : "Not requested"),
-                             style: model.calendarService.authorized ? .accent : .warn)
+                             style: model.calendarService.authorized ? .calm : (model.calendarService.accessDenied ? .crit : .warn))
                     }
                     Text("Dayline reads event times, titles and attendee counts to find gaps. It never creates, edits or deletes an event.")
                         .font(.system(size: 11.5))
@@ -498,7 +533,7 @@ struct SettingsView: View {
                                 ))
                                 .toggleStyle(.checkbox)
                                 .labelsHidden()
-                                .tint(DL.accent)
+                                .tint(DL.calm)
                             }
                             .padding(.vertical, 3)
                         }
@@ -549,14 +584,14 @@ struct SettingsView: View {
                         .toggleStyle(.switch)
                         .labelsHidden()
                         .controlSize(.mini)
-                        .tint(DL.accent)
+                        .tint(DL.calm)
                         Toggle("Exclude", isOn: Binding(
                             get: { rule.isExclude },
                             set: { value in model.updateSettings { $0.standingRules[index].isExclude = value } }
                         ))
                         .toggleStyle(.checkbox)
                         .font(.system(size: 10.5))
-                        .tint(DL.warn)
+                        .tint(DL.calm)
                         Text(rule.kind.title)
                             .font(.system(size: 11.5))
                             .frame(width: 100, alignment: .leading)
@@ -569,7 +604,7 @@ struct SettingsView: View {
                             .font(.system(size: 11.5))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 3)
-                            .background(RoundedRectangle(cornerRadius: 5).fill(DL.field))
+                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
                             .frame(width: 150)
                         } else if rule.kind == .recurring {
                             Text(rule.numberValue == 0 ? "Any recurrence" : "At least \(rule.numberValue)×")
@@ -618,7 +653,7 @@ struct SettingsView: View {
     // MARK: - Garmin
 
     private var garminTab: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             DlCard {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
@@ -653,14 +688,14 @@ struct SettingsView: View {
                             TextField("Garmin email", text: $ui.garminEmail)
                                 .textFieldStyle(.plain)
                                 .padding(.horizontal, 8).padding(.vertical, 5)
-                                .background(RoundedRectangle(cornerRadius: 7).fill(DL.field))
-                                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(DL.line, lineWidth: 1))
+                                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
+                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
                                 .frame(width: 210)
                             SecureField("Password", text: $ui.garminPassword)
                                 .textFieldStyle(.plain)
                                 .padding(.horizontal, 8).padding(.vertical, 5)
-                                .background(RoundedRectangle(cornerRadius: 7).fill(DL.field))
-                                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(DL.line, lineWidth: 1))
+                                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
+                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
                                 .frame(width: 170)
                             Button(model.garminBusy ? "Signing in…" : "Connect") {
                                 model.connectGarmin(email: ui.garminEmail, password: ui.garminPassword)
@@ -675,7 +710,7 @@ struct SettingsView: View {
                                     .textFieldStyle(.plain)
                                     .frame(width: 90)
                                     .padding(.horizontal, 8).padding(.vertical, 5)
-                                    .background(RoundedRectangle(cornerRadius: 7).fill(DL.field))
+                                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
                                 Button("Submit") {
                                     model.submitGarminMFA(code: ui.garminMFA, email: ui.garminEmail, password: ui.garminPassword)
                                     _ = mfa
@@ -712,15 +747,14 @@ struct SettingsView: View {
             }
 
             NoticeCard(title: "Read-only, and optional",
-                       message: "Without Garmin the engine still times breaks from the calendar and Mac activity. Garmin only adds stress, Body Battery and sleep context.",
-                       tint: DL.calm, background: DL.calmSoft)
+                       message: "Without Garmin the engine still times breaks from the calendar and Mac activity. Garmin only adds stress, Body Battery and sleep context.")
         }
     }
 
     // MARK: - Journal
 
     private var journalTab: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             DlCard {
                 VStack(alignment: .leading, spacing: 0) {
                     Eyebrow(text: "Check-ins").padding(.bottom, 4)
@@ -752,8 +786,8 @@ struct SettingsView: View {
                             .textFieldStyle(.plain)
                             .font(.system(size: 12))
                             .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(RoundedRectangle(cornerRadius: 6).fill(DL.field))
-                            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(DL.line, lineWidth: 1))
+                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
                             Button {
                                 model.updateSettings { $0.prompts.remove(at: index) }
                             } label: {
@@ -768,8 +802,8 @@ struct SettingsView: View {
                             .textFieldStyle(.plain)
                             .font(.system(size: 12))
                             .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(RoundedRectangle(cornerRadius: 6).fill(DL.field))
-                            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(DL.line, lineWidth: 1))
+                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
                             .frame(width: 260)
                         Button("Add") {
                             let trimmed = ui.newPrompt.trimmingCharacters(in: .whitespaces)
@@ -806,7 +840,7 @@ struct SettingsView: View {
     // MARK: - AI
 
     private var aiTab: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             DlCard {
                 VStack(alignment: .leading, spacing: 0) {
                     Eyebrow(text: "Provider").padding(.bottom, 4)
@@ -830,8 +864,8 @@ struct SettingsView: View {
                             .textFieldStyle(.plain)
                             .font(.system(size: 12, design: .monospaced))
                             .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(RoundedRectangle(cornerRadius: 6).fill(DL.field))
-                            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(DL.line, lineWidth: 1))
+                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
                             .frame(width: 210)
                     }
                     if model.settings.ai.provider == .custom {
@@ -840,34 +874,36 @@ struct SettingsView: View {
                                 .textFieldStyle(.plain)
                                 .font(.system(size: 11.5, design: .monospaced))
                                 .padding(.horizontal, 8).padding(.vertical, 4)
-                                .background(RoundedRectangle(cornerRadius: 6).fill(DL.field))
-                                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(DL.line, lineWidth: 1))
+                                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
+                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
                                 .frame(width: 240)
                         }
                     }
                     SettingRow("API key", subtitle: "Stored in the macOS Keychain, never in the state file.") {
-                        HStack(spacing: 6) {
-                            if ui.showKey {
-                                TextField("sk-…", text: $ui.apiKeyDraft)
-                                    .textFieldStyle(.plain)
-                                    .font(.system(size: 11.5, design: .monospaced))
-                                    .frame(width: 190)
-                            } else {
-                                SecureField("sk-…", text: $ui.apiKeyDraft)
-                                    .textFieldStyle(.plain)
-                                    .font(.system(size: 11.5, design: .monospaced))
-                                    .frame(width: 190)
+                        HStack(spacing: 8) {
+                            Group {
+                                if ui.showKey {
+                                    TextField("sk-…", text: $ui.apiKeyDraft)
+                                } else {
+                                    SecureField("sk-…", text: $ui.apiKeyDraft)
+                                }
                             }
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .frame(width: 170)
                             Button(ui.showKey ? "Hide" : "Show") { ui.showKey.toggle() }
                                 .buttonStyle(.plain)
-                                .font(.system(size: 10.5))
+                                .font(.system(size: 11.5))
                                 .foregroundStyle(DL.muted)
                             Button("Save") {
                                 model.saveAPIKey(ui.apiKeyDraft)
                                 ui.aiTestResult = "Key saved."
                                 ui.aiTestFailed = false
                             }
-                            .buttonStyle(SecondaryButtonStyle())
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(DL.accent)
+                            .fixedSize()
                         }
                     }
                     HStack(spacing: 8) {
@@ -919,7 +955,7 @@ struct SettingsView: View {
     // MARK: - General
 
     private var generalTab: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             DlCard {
                 VStack(alignment: .leading, spacing: 0) {
                     Eyebrow(text: "Startup").padding(.bottom, 4)
@@ -929,7 +965,7 @@ struct SettingsView: View {
                                 get: { model.settings.launchAtLogin },
                                 set: { model.setLaunchAtLogin($0) }
                               ))
-                    SettingRow("Menu bar", subtitle: "The icon shows a countdown in the last hour and a colour when a break is due.") {
+                    SettingRow("Menu bar", subtitle: "The icon shows a countdown in the last hour and a small dot when a break is due or running.") {
                         Text("Always running")
                             .font(.system(size: 11)).foregroundStyle(DL.muted)
                     }
@@ -939,10 +975,10 @@ struct SettingsView: View {
             DlCard {
                 VStack(alignment: .leading, spacing: 0) {
                     Eyebrow(text: "Appearance").padding(.bottom, 4)
-                    SettingRow("Theme", subtitle: nil) {
-                        SegmentedPicker(options: AppearanceMode.allCases.map { ($0, $0.title) },
-                                        selection: bind(\.appearance))
-                            .frame(width: 230)
+                    SettingRow("Theme", subtitle: "Dayline is light mode only.") {
+                        Text("Light")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(DL.muted)
                     }
                     ToggleRow(title: "Breathing sound",
                               subtitle: "A soft tone at each phase of box breathing.",
@@ -983,7 +1019,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Eyebrow(text: "About")
                     Text("Dayline")
-                        .font(.system(size: 16, weight: .semibold, design: .rounded))
+                        .font(.system(size: 16, weight: .semibold))
                     Text("A workday coach that gets you out of the chair.\nLocal-first. No account. Calendar and Garmin stay read-only.")
                         .font(.system(size: 11.5))
                         .foregroundStyle(DL.muted)
@@ -1021,8 +1057,8 @@ struct TimeField: View {
             .font(.system(size: 12.5, design: .monospaced))
             .frame(width: 56)
             .padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 6).fill(DL.field))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(DL.line, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
             .onAppear { ui.text = value }
             .onChange(of: value) { next in
                 if next != ui.text { ui.text = next }

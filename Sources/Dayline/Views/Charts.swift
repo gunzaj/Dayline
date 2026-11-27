@@ -38,7 +38,7 @@ struct DayCurveChart: View {
                     }
 
                     if samples.count > 1 {
-                        line(value: { $0.stress }, color: DL.warn, s: s, span: span, w: w, h: h)
+                        line(value: { $0.stress }, color: DL.crit, s: s, span: span, w: w, h: h)
                         line(value: { $0.bodyBattery }, color: DL.calm, s: s, span: span, w: w, h: h)
                     } else {
                         Text("No Garmin curve for this day")
@@ -51,7 +51,7 @@ struct DayCurveChart: View {
                         let x = CGFloat(brk.startedAt?.timeIntervalSince(s) ?? brk.plannedAt.timeIntervalSince(s)) / CGFloat(span) * w
                         if x >= 0 && x <= w {
                             Rectangle()
-                                .fill(brk.outcome == .done ? DL.accent.opacity(0.55) : DL.muted.opacity(0.3))
+                                .fill(brk.outcome == .done ? DL.accent.opacity(0.7) : DL.muted.opacity(0.3))
                                 .frame(width: 1, height: h - 14)
                                 .offset(x: x, y: 0)
                         }
@@ -71,7 +71,7 @@ struct DayCurveChart: View {
 
             if showLegend {
                 HStack(spacing: 12) {
-                    legend(color: DL.warn, label: "Stress")
+                    legend(color: DL.crit, label: "Stress")
                     legend(color: DL.calm, label: "Body Battery")
                     HStack(spacing: 4) {
                         Rectangle().fill(DL.accent.opacity(0.6)).frame(width: 2, height: 9)
@@ -135,7 +135,7 @@ struct WeekBars: View {
                                 .font(.system(size: 9, weight: .medium, design: .monospaced))
                                 .foregroundStyle(DL.muted)
                             RoundedRectangle(cornerRadius: 4)
-                                .fill(day.movedMinutes >= target ? DL.accent : DL.accent.opacity(0.35))
+                                .fill(day.movedMinutes >= target ? DL.calm : DL.accent.opacity(0.55))
                                 .frame(width: barWidth * 0.62, height: max(2, CGFloat(day.movedMinutes) / CGFloat(maxValue) * h))
                                 .frame(maxWidth: .infinity)
                             Text(Fmt.weekdayShort.string(from: day.date))
@@ -158,7 +158,7 @@ struct GoalDots: View {
         HStack(spacing: 4) {
             ForEach(metrics.goals) { goal in
                 Circle()
-                    .fill(goal.hit ? DL.accent : DL.line)
+                    .fill(goal.hit ? DL.calm : DL.line)
                     .frame(width: 7, height: 7)
                     .help("\(goal.goal.title): \(goal.hit ? "hit" : "missed")")
             }
@@ -178,7 +178,7 @@ struct GoalRows: View {
                 HStack(spacing: 7) {
                     Image(systemName: goal.hit ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 10))
-                        .foregroundStyle(goal.hit ? DL.accent : DL.muted.opacity(0.6))
+                        .foregroundStyle(goal.hit ? DL.calm : DL.muted.opacity(0.6))
                     Text(goal.goal.shortTitle)
                         .font(.system(size: compact ? 10.5 : 11.5))
                         .foregroundStyle(DL.ink)
@@ -186,7 +186,7 @@ struct GoalRows: View {
                     Text(goal.goal.targetLabel(targets))
                         .font(.system(size: 10))
                         .foregroundStyle(DL.muted)
-                    Meter(progress: goal.progress, tint: goal.hit ? DL.accent : DL.warn, height: 4)
+                    Meter(progress: goal.progress, tint: goal.hit ? DL.calm : DL.accent, height: 4)
                         .frame(width: compact ? 42 : 64)
                 }
             }

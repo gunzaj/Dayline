@@ -26,7 +26,8 @@ struct PlanView: View {
                 }
                 footer
             }
-            .padding(22)
+            .padding(.horizontal, 32)
+            .padding(.vertical, 28)
         }
         .background(DL.window)
         .onAppear { model.evaluate(forceTick: true) }
@@ -35,11 +36,13 @@ struct PlanView: View {
     private var header: some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 3) {
-                Eyebrow(text: "Today's plan")
+                Kicker(text: "Today's plan")
                 Text("\(Fmt.weekdayLong.string(from: model.now)), \(Fmt.dayMonth.string(from: model.now))")
-                    .font(.system(size: 24, weight: .semibold, design: .rounded))
+                    .font(.system(size: 26, weight: .bold))
+                    .tracking(-0.4)
+                    .foregroundStyle(DL.ink)
                 Text(subtitle)
-                    .font(.system(size: 12.5))
+                    .font(.system(size: 14))
                     .foregroundStyle(DL.muted)
             }
             Spacer()
@@ -107,10 +110,10 @@ struct PlanView: View {
                 Eyebrow(text: "The day")
                 Spacer()
                 HStack(spacing: 10) {
-                    legend(DL.accent, "meeting")
-                    legend(DL.calm, "break")
-                    legend(DL.warn, "lunch")
-                    legend(DL.muted, "wind-down")
+                    legend(DL.muted, "meeting")
+                    legend(DL.accent, "break")
+                    legend(DL.warnFill, "lunch")
+                    legend(DL.faint, "wind-down")
                 }
             }
             VStack(spacing: 0) {
@@ -162,8 +165,8 @@ struct PlanView: View {
                 }
             }
             .padding(12)
-            .background(RoundedRectangle(cornerRadius: 11).fill(DL.panel))
-            .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(DL.line, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
         }
     }
 
@@ -173,23 +176,23 @@ struct PlanView: View {
                 Eyebrow(text: "Lunch")
                 if let lunch = plan.lunchGap {
                     Text("Protected · \(lunch.minutes >= 60 ? "\(lunch.minutes / 60) h" : "\(lunch.minutes) min") free")
-                        .font(.system(size: 15, weight: .semibold, design: .rounded))
+                        .font(.system(size: 14, weight: .semibold))
                     Text("Around \(Fmt.time.string(from: max(lunch.start, model.settings.lunchWindowStart.date(on: model.now)))). The engine will not book a break over it.")
-                        .font(.system(size: 11))
+                        .font(.system(size: 12))
                         .foregroundStyle(DL.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
                     Text("No protected gap")
-                        .font(.system(size: 15, weight: .semibold, design: .rounded))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(DL.warn)
                     Text("The calendar has no \(model.settings.lunchTargetMinutes)-minute gap between \(model.settings.lunchWindowStart.display) and \(model.settings.lunchWindowEnd.display). The engine still offers lunch when a gap opens.")
-                        .font(.system(size: 11))
+                        .font(.system(size: 12))
                         .foregroundStyle(DL.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 HStack(spacing: 6) {
                     Chip(text: metrics.lunchMinutes >= model.settings.lunchTargetMinutes ? "Taken" : "Not yet",
-                         style: metrics.lunchMinutes >= model.settings.lunchTargetMinutes ? .accent : .plain)
+                         style: metrics.lunchMinutes >= model.settings.lunchTargetMinutes ? .calm : .plain)
                     if metrics.lunchMinutes > 0 {
                         Text("\(metrics.lunchMinutes) min").font(.system(size: 10.5)).foregroundStyle(DL.muted)
                     }
@@ -197,13 +200,13 @@ struct PlanView: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 10).fill(DL.panel))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(DL.line, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
 
             VStack(alignment: .leading, spacing: 6) {
                 Eyebrow(text: "Long blocks")
                 Text(longBlockText(plan))
-                    .font(.system(size: 15, weight: .semibold, design: .rounded))
+                    .font(.system(size: 14, weight: .semibold))
                 Text("A meeting of \(model.settings.longMeetingMinutes)+ min or \(model.settings.backToBackMinutes)+ min back-to-back asks for a break in the next gap.")
                     .font(.system(size: 11))
                     .foregroundStyle(DL.muted)
@@ -214,8 +217,8 @@ struct PlanView: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 10).fill(DL.panel))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(DL.line, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
         }
     }
 
@@ -265,8 +268,8 @@ struct PlanView: View {
                     }
                 }
                 .padding(12)
-                .background(RoundedRectangle(cornerRadius: 10).fill(DL.panel))
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(DL.line, lineWidth: 1))
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
             }
         }
     }
@@ -293,11 +296,11 @@ struct PlanView: View {
 
     private func color(_ kind: PlanItemKind) -> Color {
         switch kind {
-        case .meeting: return DL.accent
-        case .breakOpportunity: return DL.calm
-        case .lunch: return DL.warn
+        case .meeting: return DL.muted
+        case .breakOpportunity: return DL.accent
+        case .lunch: return DL.warnFill
         case .standingSuggestion: return DL.accent
-        case .windDown: return DL.muted
+        case .windDown: return DL.faint
         }
     }
 

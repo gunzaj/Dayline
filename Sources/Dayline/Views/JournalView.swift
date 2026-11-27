@@ -62,11 +62,13 @@ struct JournalView: View {
     private var header: some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Eyebrow(text: "Journal")
+                Kicker(text: "Journal")
                 Text("How the work felt")
-                    .font(.system(size: 20, weight: .semibold, design: .rounded))
+                    .font(.system(size: 26, weight: .bold))
+                    .tracking(-0.4)
+                    .foregroundStyle(DL.ink)
                 Text("Entries keep the day's context: meetings, stress, Body Battery, breaks.")
-                    .font(.system(size: 11.5))
+                    .font(.system(size: 14))
                     .foregroundStyle(DL.muted)
             }
             Spacer()
@@ -79,8 +81,8 @@ struct JournalView: View {
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
-            .background(RoundedRectangle(cornerRadius: 7).fill(DL.field))
-            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(DL.line, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
             if !model.state.settings.lastExportFolder.isEmpty {
                 Text(model.state.settings.lastExportFolder.split(separator: "/").last.map(String.init) ?? "Exported")
                     .font(.system(size: 10.5))
@@ -89,9 +91,9 @@ struct JournalView: View {
             Button("Export") { model.exportJournal() }
                 .buttonStyle(SecondaryButtonStyle())
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 12)
-        .background(DL.panel)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 16)
+        .background(DL.titlebar)
     }
 
     private var sidebar: some View {
@@ -125,8 +127,10 @@ struct JournalView: View {
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 5)
-                        .background(RoundedRectangle(cornerRadius: 7)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .fill(ui.selectedDay == dayKey ? DL.accentSoft : .clear))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(ui.selectedDay == dayKey ? DL.accentBorder : .clear, lineWidth: 1))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -141,12 +145,12 @@ struct JournalView: View {
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(DL.field.opacity(0.5))
+        .background(DL.sidebar)
     }
 
     private var detail: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 16) {
                 dayHeader
                 if ui.selectedDay == DayKey.make(model.now) {
                     composer
@@ -173,7 +177,7 @@ struct JournalView: View {
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
                 Text(Fmt.weekdayLong.string(from: date))
-                    .font(.system(size: 18, weight: .semibold, design: .rounded))
+                    .font(.system(size: 18, weight: .semibold))
                 Text(Fmt.dayMonthYear.string(from: date))
                     .font(.system(size: 13))
                     .foregroundStyle(DL.muted)
@@ -181,7 +185,7 @@ struct JournalView: View {
                 if metrics.isOff {
                     Chip(text: "Day off", style: .calm)
                 } else if metrics.hasReflection {
-                    Chip(text: "Reflected", style: .accent, symbol: "checkmark")
+                    Chip(text: "Reflected", style: .calm, symbol: "checkmark")
                 }
             }
             HStack(spacing: 6) {
@@ -189,7 +193,7 @@ struct JournalView: View {
                 Chip(text: "\(Fmt.compactDuration(metrics.movedMinutes)) moving", style: .plain)
                 Chip(text: "\(String(format: "%.1f", metrics.meetingHours)) h calls", style: .plain)
                 if let stress = metrics.stressAverage { Chip(text: "stress \(stress)", style: .plain) }
-                if let word = metrics.moodWord { Chip(text: word, style: .accent) }
+                if let word = metrics.moodWord { Chip(text: word, style: .plain) }
             }
         }
     }
@@ -208,8 +212,8 @@ struct JournalView: View {
                 .scrollContentBackground(.hidden)
                 .padding(8)
                 .frame(minHeight: 90, maxHeight: 180)
-                .background(RoundedRectangle(cornerRadius: 8).fill(DL.field))
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(DL.line, lineWidth: 1))
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
             HStack {
                 TextField("Tags, comma separated", text: $ui.tags)
                     .textFieldStyle(.plain)
@@ -217,8 +221,8 @@ struct JournalView: View {
                     .frame(width: 200)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(DL.field))
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(DL.line, lineWidth: 1))
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
                 Spacer()
                 Button("Discard") {
                     ui.draft = ""
@@ -238,9 +242,8 @@ struct JournalView: View {
                 .disabled(ui.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 10).fill(DL.panel))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(DL.line, lineWidth: 1))
+        .padding(14)
+        .daylineCard()
     }
 
     private func entryCard(_ entry: JournalEntry) -> some View {
@@ -287,21 +290,20 @@ struct JournalView: View {
                     }
                     .padding(.leading, 9)
                     .overlay(alignment: .leading) {
-                        Rectangle().fill(DL.accent.opacity(0.5)).frame(width: 2)
+                        Rectangle().fill(DL.lineStrong).frame(width: 2)
                     }
                 }
             }
             contextLine(entry.context)
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 10).fill(DL.panel))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(DL.line, lineWidth: 1))
+        .padding(14)
+        .daylineCard()
     }
 
     private func checkInCard(_ checkIn: CheckIn) -> some View {
         HStack(spacing: 9) {
             ZStack {
-                RoundedRectangle(cornerRadius: 7)
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(DL.quadrantSoft(checkIn.quadrant))
                     .frame(width: 34, height: 34)
                 Text(String(checkIn.word.prefix(1)))
@@ -323,7 +325,7 @@ struct JournalView: View {
             Spacer()
         }
         .padding(10)
-        .background(RoundedRectangle(cornerRadius: 9).fill(DL.quadrantSoft(checkIn.quadrant).opacity(0.5)))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.quadrantSoft(checkIn.quadrant).opacity(0.6)))
     }
 
     private func contextLine(_ context: EntryContext) -> some View {
@@ -364,8 +366,8 @@ struct JournalView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(10)
-                        .background(RoundedRectangle(cornerRadius: 9).fill(DL.panel))
-                        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(DL.line, lineWidth: 1))
+                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                 }

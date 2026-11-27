@@ -16,15 +16,17 @@ struct CheckInView: View {
     @StateObject private var ui = CheckInUI()
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Eyebrow(text: titleEyebrow)
+                    Kicker(text: titleEyebrow)
                     Text(title)
-                        .font(.system(size: 24, weight: .semibold, design: .rounded))
+                        .font(.system(size: 26, weight: .bold))
+                        .tracking(-0.4)
                         .foregroundStyle(DL.ink)
                     Text(subtitle)
-                        .font(.system(size: 12.5))
+                        .font(.system(size: 14))
                         .foregroundStyle(DL.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -51,9 +53,9 @@ struct CheckInView: View {
                 VStack(spacing: 10) {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 40))
-                        .foregroundStyle(DL.accent)
+                        .foregroundStyle(DL.calm)
                     Text("Check-in saved")
-                        .font(.system(size: 18, weight: .semibold, design: .rounded))
+                        .font(.system(size: 18, weight: .semibold))
                     Text("It sits next to today's calendar, breaks and Garmin data.")
                         .font(.system(size: 12))
                         .foregroundStyle(DL.muted)
@@ -74,33 +76,57 @@ struct CheckInView: View {
                         .textFieldStyle(.plain)
                         .lineLimit(2...4)
                         .padding(8)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(DL.field))
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(DL.line, lineWidth: 1))
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
                 }
 
-                HStack {
-                    Text(ui.selection?.word.isEmpty == false
-                         ? "\(ui.selection!.quadrant.name) · \(ui.selection!.word)"
-                         : "Pick a square, then a word.")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(ui.selection?.word.isEmpty == false ? DL.ink : DL.muted)
-                    Spacer()
-                    Button("Skip") { close() }
-                        .buttonStyle(SecondaryButtonStyle())
-                    Button("Save") {
-                        guard let selection = ui.selection, !selection.word.isEmpty else { return }
-                        model.saveCheckIn(selection, note: ui.note, source: source)
-                        ui.saved = true
-                    }
-                    .buttonStyle(PrimaryButtonStyle())
-                    .disabled(ui.selection?.word.isEmpty != false)
-                }
             }
             Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 32)
+            .padding(.top, 28)
+            .padding(.bottom, 16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+
+            if !ui.saved {
+                footer
+            }
         }
-        .padding(22)
-        .frame(minWidth: 480, minHeight: 560)
+        .frame(minWidth: 500, minHeight: 600)
         .background(DL.window)
+    }
+
+    private var footer: some View {
+        HStack(spacing: 10) {
+            if ui.selection?.word.isEmpty == false {
+                Text("\(ui.selection!.quadrant.name) · \(ui.selection!.word)")
+                    .font(.system(size: 13))
+                    .foregroundStyle(DL.ink)
+            } else {
+                HStack(spacing: 6) {
+                    Circle().fill(DL.warnFill).frame(width: 7, height: 7)
+                    Text("Pick a square and a word to save.")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(DL.warn)
+                }
+            }
+            Spacer()
+            Button("Skip") { close() }
+                .buttonStyle(SecondaryButtonStyle())
+            Button("Save") {
+                guard let selection = ui.selection, !selection.word.isEmpty else { return }
+                model.saveCheckIn(selection, note: ui.note, source: source)
+                ui.saved = true
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(ui.selection?.word.isEmpty != false)
+        }
+        .padding(.horizontal, 22)
+        .frame(height: 64)
+        .background(DL.titlebar)
+        .overlay(alignment: .top) {
+            Rectangle().fill(DL.line).frame(height: 1)
+        }
     }
 
     private var titleEyebrow: String {
