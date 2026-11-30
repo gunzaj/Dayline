@@ -261,7 +261,10 @@ public final class AIClient {
 
     public func insights(state: AppState, period: InsightPeriod) async throws -> Insight {
         let settings = state.settings.ai
-        guard let key = apiKey(for: settings.provider), !key.isEmpty else {
+        // A custom endpoint may be a local server with no key at all; the
+        // built-in providers always need one.
+        let key = apiKey(for: settings.provider) ?? ""
+        if key.isEmpty, settings.provider != .custom {
             throw AIError.missingKey
         }
         let request = try Self.buildRequest(settings: settings, apiKey: key,

@@ -1406,9 +1406,10 @@ public struct AppState: Codable, Sendable {
         lastWeeklyInsightAt = try? c.decode(Date.self, forKey: .lastWeeklyInsightAt)
         lastWeeklyInsightWeek = try? c.decode(String.self, forKey: .lastWeeklyInsightWeek)
         lastBackupAt = try? c.decode(Date.self, forKey: .lastBackupAt)
-        // Schema 4 introduced onboarding. Anyone with an older state file had
-        // already set Dayline up and must not be walked through it again.
-        if version < 4, !days.isEmpty || !breaks.isEmpty || !journal.isEmpty {
+        // Schema 4 introduced onboarding. Any older state file was written by
+        // a release that had no onboarding, so its owner is already set up —
+        // even if they only changed settings and never started a day.
+        if version < 4 {
             settings.hasCompletedOnboarding = true
         }
         if version < 2 { version = 2 }

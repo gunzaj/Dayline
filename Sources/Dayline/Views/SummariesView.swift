@@ -636,7 +636,7 @@ struct SummariesView: View {
     private func heatmapGrid(_ heatmap: Heatmap, targets: DayTargets, selectedKey: String?) -> some View {
         HStack(alignment: .top, spacing: 6) {
             VStack(alignment: .trailing, spacing: 2) {
-                ForEach(["Mon", "Tue", "Wed", "Thu", "Fri"], id: \.self) { day in
+                ForEach(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], id: \.self) { day in
                     Text(day)
                         .font(.system(size: 8.5))
                         .foregroundStyle(DL.muted)
@@ -661,7 +661,7 @@ struct SummariesView: View {
                 HStack(alignment: .top, spacing: 2) {
                     ForEach(heatmap.weeks) { week in
                         VStack(spacing: 2) {
-                            ForEach(0..<5, id: \.self) { index in
+                            ForEach(0..<7, id: \.self) { index in
                                 cellView(week.cells[index], metric: ui.heatMetric, targets: targets,
                                          selectedKey: selectedKey)
                             }

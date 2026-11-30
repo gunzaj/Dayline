@@ -44,7 +44,7 @@ Requires macOS 14+ and the Swift toolchain. This project builds with the
 Command Line Tools alone; no Xcode project, no external Swift packages.
 
 ```sh
-make test     # swift build + 203 behavioural checks + release build
+make test     # swift build + 213 behavioural checks + release build
 make build    # dist/Dayline.app, ad-hoc signed
 make install  # copy to /Applications and launch
 make dmg      # dist/Dayline-<version>-<arch>.dmg, drag to Applications

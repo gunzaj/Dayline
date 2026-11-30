@@ -126,6 +126,21 @@ equal(partialSettings.dayHours.count, 7, "settings always has seven workdays")
 equal(partialSettings.dayHours.first { $0.weekday == 2 }?.start,
       TimeOfDay(hour: 8), "a stored workday survives the fill-in")
 
+// The legacy weekend-off list folds into the day rows instead of overriding them.
+let legacyOff = """
+{"dayHours":[{"weekday":7,"enabled":true,"start":{"minutes":540},"end":{"minutes":1020}}],
+ "offWeekdays":[7]}
+""".data(using: .utf8)!
+let legacyOffSettings = try JSONDecoder().decode(AppSettings.self, from: legacyOff)
+equal(legacyOffSettings.dayHours.first { $0.weekday == 7 }?.enabled, false,
+      "a stored weekend-off day stays off")
+var saturdayOn = AppSettings()
+saturdayOn.dayHours[6].enabled = true
+check(saturdayOn.schedule(for: day("2026-11-28"), calendar: cal) != nil,
+      "turning Saturday on makes it a workday")
+check(!saturdayOn.isConfiguredOffDay(day("2026-11-28"), calendar: cal),
+      "an enabled Saturday is not an off day")
+
 // MARK: - Confirmed session windows
 
 let standingBlock = CalendarEvent(id: "standing-block", title: "Standing block",
@@ -375,6 +390,20 @@ let offDecision = BreakEngine.decide(now: at("2026-11-27", 10), day: offDay, set
                                      activeBreak: false, calendar: cal)
 equal(offDecision.phase, .dayOff, "off day has no prompts")
 
+// A weekend start is a deliberate choice, not an off day.
+var saturdayWork = WorkDay(dayKey: "2026-11-28", date: day("2026-11-28"), targets: settings.targets)
+saturdayWork.start = at("2026-11-28", 9)
+let saturdayDecision = BreakEngine.decide(now: at("2026-11-28", 10), day: saturdayWork,
+                                          settings: settings, plan: nil,
+                                          health: HealthSnapshot(), media: .clear,
+                                          activeBreak: false, calendar: cal)
+equal(saturdayDecision.phase, .active, "a started weekend day keeps prompting")
+let unstartedSaturday = BreakEngine.decide(now: at("2026-11-28", 10), day: nil,
+                                           settings: settings, plan: nil,
+                                           health: HealthSnapshot(), media: .clear,
+                                           activeBreak: false, calendar: cal)
+equal(unstartedSaturday.phase, .dayOff, "an unstarted weekend stays off")
+
 // MARK: - Demo data, summaries, heat map
 
 var demo = AppState(settings: settings)
@@ -392,9 +421,9 @@ check(streak.current > 3, "reflection streak builds from demo data", "\(streak.c
 
 let heatmap = Summarizer.heatmap(state: demo, endingAt: at("2026-11-27", 12), calendar: cal)
 equal(heatmap.weeks.count, 52, "52 week columns")
-check(heatmap.weeks.allSatisfy { $0.cells.count == 5 }, "five workday rows per week")
-check(heatmap.allCells.allSatisfy { DayKey.weekday($0.date, calendar: cal) != 1 && DayKey.weekday($0.date, calendar: cal) != 7 },
-      "weekends absent from the heat map")
+check(heatmap.weeks.allSatisfy { $0.cells.count == 7 }, "seven day rows per week")
+check(heatmap.allCells.filter { DayKey.isWeekend($0.date, calendar: cal) }.allSatisfy(\.isOff),
+      "weekends are marked off on a Monday–Friday schedule")
 check(!heatmap.months.isEmpty, "month labels present")
 for metric in HeatmapMetric.allCases {
     equal(heatmap.stats(for: metric).count, 4, "four stats for \(metric.rawValue)")
@@ -405,6 +434,27 @@ check(heatmap.allCells.contains { $0.dayKey == "2026-11-27" }, "today is in the 
 let week = Summarizer.week(containing: at("2026-11-27", 12), state: demo, calendar: cal)
 equal(week.days.count, 5, "week has five days")
 equal(week.days.first.map { DayKey.make($0.date) }, "2026-11-23", "week starts on Monday")
+
+// A custom schedule keeps its weekend day in the week and the heat map.
+var saturdaySettings = settings
+if let index = saturdaySettings.dayHours.firstIndex(where: { $0.weekday == 7 }) {
+    saturdaySettings.dayHours[index].enabled = true
+    saturdaySettings.dayHours[index].start = TimeOfDay(hour: 9)
+    saturdaySettings.dayHours[index].end = TimeOfDay(hour: 17)
+}
+var saturdayState = AppState(settings: saturdaySettings)
+saturdayState.days.append(WorkDay(dayKey: "2026-11-28", date: day("2026-11-28"),
+                                  targets: saturdaySettings.targets))
+let saturdayWeek = Summarizer.week(containing: at("2026-11-27", 12),
+                                   state: saturdayState, calendar: cal)
+check(saturdayWeek.days.contains { DayKey.make($0.date) == "2026-11-28" },
+      "a Saturday workday joins the week")
+let saturdayHeatmap = Summarizer.heatmap(state: saturdayState, endingAt: at("2026-11-30", 12),
+                                         calendar: cal)
+let saturdayCell = saturdayHeatmap.allCells.first { $0.dayKey == "2026-11-28" }
+check(saturdayCell?.isOff == false, "a Saturday workday is not marked off")
+check(!saturdayHeatmap.stats(for: .breaks).isEmpty, "weekend days do not break the stats")
+check(!saturdayHeatmap.pattern(for: .breaks).isEmpty, "weekend days do not break the pattern")
 
 // Streak must skip off days and weekends.
 var streakState = AppState(settings: settings)
@@ -484,6 +534,14 @@ if var oldFile = try JSONSerialization.jsonObject(
     let migrated = try lossyDecoder.decode(AppState.self, from: oldData)
     check(migrated.settings.hasCompletedOnboarding,
           "an existing pre-1.2 state skips onboarding")
+    // Someone who only changed settings in 1.1 still ran a build without
+    // onboarding, so an otherwise empty old file skips it too.
+    let settingsOnly = """
+    {"version":3,"settings":{"hasCompletedOnboarding":false}}
+    """.data(using: .utf8)!
+    let migratedEmpty = try lossyDecoder.decode(AppState.self, from: settingsOnly)
+    check(migratedEmpty.settings.hasCompletedOnboarding,
+          "a settings-only pre-1.2 state skips onboarding")
 } else {
     check(false, "pre-1.2 state fixture encodes")
 }

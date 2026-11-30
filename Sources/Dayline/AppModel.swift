@@ -202,6 +202,7 @@ final class AppModel: ObservableObject {
     private var lastTick = Date()
     private var lastCalendarRefresh: Date = .distantPast
     private var calendarBusy = false
+    private var calendarRefreshPending = false
     private var lastGarminSync: Date = .distantPast
     private var lastPromptedDue: Date?
     private var lastOverlayDue: Date?
@@ -845,19 +846,6 @@ extension AppModel {
         save()
     }
 
-    func markOff(dayKey: String) {
-        if dayKey == todayKey(), session != nil {
-            toast = "Finish or stop the break first."
-            return
-        }
-        var day = state.day(dayKey) ?? WorkDay(dayKey: dayKey, date: DayKey.date(from: dayKey) ?? now,
-                                               targets: state.settings.targets)
-        day.isOff = true
-        updateDay(day)
-        if !state.offDays.contains(dayKey) { state.offDays.append(dayKey) }
-        save()
-    }
-
     func openDay(_ dayKey: String) {
         summaryTab = .day
         requestWindow?(.summaries)
@@ -1282,15 +1270,9 @@ extension AppModel {
         state.breaks[idx].skipReason = skipReason
         state.breaks[idx].pausedSeconds = pausedSeconds
 
-        guard var day = state.day(eventKey) else {
-            state.days.append(WorkDay(dayKey: eventKey,
-                                      date: DayKey.date(from: eventKey) ?? resolvedAt,
-                                      targets: state.settings.targets))
-            state.days.sort { $0.dayKey < $1.dayKey }
-            return resolveBreakAfterDayInsert(eventID: eventID, outcome: outcome,
-                                              minutes: minutes, kind: eventKind,
-                                              resolvedAt: resolvedAt, eventKey: eventKey)
-        }
+        var day = state.day(eventKey) ?? WorkDay(dayKey: eventKey,
+                                                 date: DayKey.date(from: eventKey) ?? resolvedAt,
+                                                 targets: state.settings.targets)
 
         if outcome == .done {
             // Totals always come from the activity list, so an edit or a
@@ -1330,19 +1312,6 @@ extension AppModel {
         invalidateMetricsCache()
         lastPromptedDue = nil
         lastOverlayDue = nil
-    }
-
-    /// A missing day is rare (manual entry on a fresh install). Append, then
-    /// apply the same credit path.
-    private func resolveBreakAfterDayInsert(eventID: String, outcome: BreakOutcome,
-                                            minutes: Int, kind: BreakKind,
-                                            resolvedAt: Date, eventKey: String) {
-        guard outcome == .done, var day = state.day(eventKey) else { return }
-        BreakAccount.rebuild(day: &day, breaks: state.breaks(on: eventKey))
-        day.lastExerciseID = state.breaks.first { $0.id == eventID }?.exerciseID
-        updateDay(day, markDirty: true)
-        save()
-        invalidateMetricsCache()
     }
 
     // MARK: Activities
@@ -1710,7 +1679,12 @@ extension AppModel {
         // would mix real event titles into the samples.
         guard !state.settings.showDemoData else { return }
         if !force && now.timeIntervalSince(lastCalendarRefresh) < 120 { return }
-        guard !calendarBusy else { return }
+        // A fetch may already be reading the old selection. Finish it, then
+        // run once more so the new selection is not delayed until the timer.
+        guard !calendarBusy else {
+            if force { calendarRefreshPending = true }
+            return
+        }
         lastCalendarRefresh = now
         calendarBusy = true
 
@@ -1762,6 +1736,10 @@ extension AppModel {
                 }
                 self.recomputeDecision()
                 self.rebuildMeetingAnalysis()
+                if self.calendarRefreshPending {
+                    self.calendarRefreshPending = false
+                    self.refreshCalendar(force: true)
+                }
             }
         }
     }
@@ -1836,6 +1814,7 @@ extension AppModel {
         guard let tokens = Keychain.get("garmin.tokens") else {
             state.settings.garmin.connected = false
             state.settings.garmin.lastError = "Not signed in. Sign in again in Settings → Garmin."
+            dirty = true
             return
         }
         if !force && now.timeIntervalSince(lastGarminSync) < TimeInterval(max(5, state.settings.garmin.syncMinutes) * 60) { return }
@@ -1852,6 +1831,7 @@ extension AppModel {
                     state.settings.garmin.lastError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                     garminBusy = false
                     health.isOffline = true
+                    dirty = true
                 }
             }
         }
@@ -1919,6 +1899,7 @@ extension AppModel {
                         state.settings.garmin.connected = false
                         garminError = "Garmin signed in, but macOS refused to save the token in the Keychain."
                         state.settings.garmin.lastError = garminError
+                        dirty = true
                         return
                     }
                     state.settings.garmin.email = email
@@ -1939,6 +1920,7 @@ extension AppModel {
                     garminBusy = false
                     garminError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                     state.settings.garmin.lastError = garminError
+                    dirty = true
                 }
             }
         }
@@ -2110,6 +2092,8 @@ extension AppModel {
         guard previous != state.settings else { return }
         if previous.selectedCalendarIDs != state.settings.selectedCalendarIDs {
             state.meetingHistoryBackfilledAt = nil
+            // Apply the new selection now instead of waiting for the tick.
+            refreshCalendar(force: true)
         }
         if previous.micIgnoreBundleIDs != state.settings.micIgnoreBundleIDs {
             SettingsRef.ignoreBundleIDs = state.settings.micIgnoreBundleIDs
@@ -2188,6 +2172,10 @@ extension AppModel {
     }
 
     func exportJournal() {
+        guard !state.settings.showDemoData else {
+            toast = "Clear the sample data before exporting your journal."
+            return
+        }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -2433,6 +2421,12 @@ extension AppModel {
     // MARK: Data safety
 
     func backupNow() {
+        // The daily backup belongs to the real state; never overwrite it with
+        // the sample year.
+        guard !state.settings.showDemoData else {
+            toast = "Sample data is not backed up. Clear the samples first."
+            return
+        }
         if store.backupNow(state) {
             state.lastBackupAt = now
             dirty = true
@@ -2443,6 +2437,10 @@ extension AppModel {
     }
 
     func restoreBackup() {
+        guard !state.settings.showDemoData else {
+            toast = "Clear the sample data first, then restore a backup if you still need to."
+            return
+        }
         guard let restored = store.restoreBackup() else {
             toast = "No backup to restore yet."
             return

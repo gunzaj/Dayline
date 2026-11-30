@@ -22,6 +22,7 @@ final class SettingsUI: ObservableObject {
     @Published var newEquipmentStanding = false
     @Published var confirmSeedDemo = false
     @Published var confirmClearDemo = false
+    @Published var confirmRestoreBackup = false
 }
 
 struct SettingsView: View {
@@ -84,6 +85,12 @@ struct SettingsView: View {
             Button("Clear samples", role: .destructive) { model.clearData() }
         } message: {
             Text("Your own data, parked when the samples were loaded, is restored. If that backup is missing, Dayline leaves everything in place rather than risk deleting real records.")
+        }
+        .alert("Restore the last backup?", isPresented: $ui.confirmRestoreBackup) {
+            Button("Cancel", role: .cancel) {}
+            Button("Restore backup", role: .destructive) { model.restoreBackup() }
+        } message: {
+            Text("This replaces everything currently in Dayline with the most recent daily backup. It cannot be undone.")
         }
     }
 
@@ -1276,9 +1283,13 @@ struct SettingsView: View {
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(DL.muted)
                             Button("Save") {
-                                model.saveAPIKey(ui.apiKeyDraft)
-                                ui.aiTestResult = "Key saved."
-                                ui.aiTestFailed = false
+                                if model.saveAPIKey(ui.apiKeyDraft) {
+                                    ui.aiTestResult = "Key saved."
+                                    ui.aiTestFailed = false
+                                } else {
+                                    ui.aiTestResult = model.aiError ?? "Could not save the key."
+                                    ui.aiTestFailed = true
+                                }
                             }
                             .buttonStyle(.plain)
                             .font(.system(size: 11.5, weight: .semibold))
@@ -1288,7 +1299,11 @@ struct SettingsView: View {
                     }
                     HStack(spacing: 8) {
                         Button(model.aiBusy ? "Testing…" : "Test connection") {
-                            model.saveAPIKey(ui.apiKeyDraft)
+                            guard model.saveAPIKey(ui.apiKeyDraft) else {
+                                ui.aiTestResult = model.aiError ?? "Could not save the key."
+                                ui.aiTestFailed = true
+                                return
+                            }
                             model.testAIConnection { message in
                                 ui.aiTestResult = message ?? model.aiError ?? "Failed."
                                 ui.aiTestFailed = message == nil
@@ -1387,7 +1402,7 @@ struct SettingsView: View {
                     HStack(spacing: 8) {
                         Button("Back up now") { model.backupNow() }
                             .buttonStyle(SecondaryButtonStyle())
-                        Button("Restore backup…") { model.restoreBackup() }
+                        Button("Restore backup…") { ui.confirmRestoreBackup = true }
                             .buttonStyle(SecondaryButtonStyle())
                         Button("Save diagnostics…") { model.exportDiagnostics() }
                             .buttonStyle(SecondaryButtonStyle())

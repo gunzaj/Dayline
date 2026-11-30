@@ -32,6 +32,13 @@
 - Existing 1.1 data skips the new onboarding, keeps its targets for the day in
   progress, and the pre-demo backup is only removed after the restored file is
   safely on disk.
+- Custom working days reach the weekly summary and the heat map. The old
+  weekend-off setting folds into the per-day schedule once, so turning a
+  weekend day on in Settings now sticks, and a weekend you explicitly start
+  counts as work instead of a day off.
+- Backups, journal export and backup restore refuse to run while the sample
+  year is loaded, so samples cannot overwrite real records. A calendar
+  selection change applies immediately, even when a refresh is already running.
 
 ### Meetings
 
@@ -65,9 +72,9 @@
 
 ### Quality
 
-- 203 behavioural checks, including session timing, no-double-count cases,
-  custom equipment, recomputed activity totals, lenient time parsing and AI
-  privacy.
+- 213 behavioural checks, including session timing, no-double-count cases,
+  custom equipment, custom workweeks, recomputed activity totals, lenient time
+  parsing and AI privacy.
 - GitHub Actions workflow runs `make test` on macOS.
 - Release DMG packaging restored, with README and decision log kept in sync.
 

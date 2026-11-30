@@ -142,7 +142,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var windDown: TimeOfDay = TimeOfDay(hour: 17, minute: 15)
     public var offerWrapUpYesterday: Bool = true
     public var offDays: [String] = []          // explicit ISO day keys
-    public var offWeekdays: [Int] = [1, 7]     // Sat, Sun
+    /// Legacy weekend-off list, folded into `dayHours` on decode and never
+    /// consulted again. Kept so older settings files still encode cleanly.
+    public var offWeekdays: [Int] = []
 
     // Breaks
     public var moveIntervalMin: Int = 45
@@ -241,8 +243,6 @@ public struct AppSettings: Codable, Equatable, Sendable {
     }
 
     public func isConfiguredOffDay(_ date: Date, calendar: Calendar = .current) -> Bool {
-        let weekday = DayKey.weekday(date, calendar: calendar)
-        if offWeekdays.contains(weekday) { return true }
         if offDays.contains(DayKey.make(date, calendar: calendar)) { return true }
         return schedule(for: date, calendar: calendar) == nil
     }
@@ -350,7 +350,16 @@ public struct AppSettings: Codable, Equatable, Sendable {
         windDown = (try? c.decode(TimeOfDay.self, forKey: .windDown)) ?? d.windDown
         offerWrapUpYesterday = (try? c.decode(Bool.self, forKey: .offerWrapUpYesterday)) ?? d.offerWrapUpYesterday
         offDays = (try? c.decode([String].self, forKey: .offDays)) ?? d.offDays
-        offWeekdays = (try? c.decode([Int].self, forKey: .offWeekdays)) ?? d.offWeekdays
+        // `offWeekdays` predates the per-day schedule and is no longer edited.
+        // Fold a stored weekend-off list into the day rows once, so an upgrade
+        // keeps those days off while toggling one on in Settings now works.
+        let legacyOffWeekdays = (try? c.decode([Int].self, forKey: .offWeekdays)) ?? []
+        offWeekdays = []
+        for weekday in legacyOffWeekdays {
+            if let index = dayHours.firstIndex(where: { $0.weekday == weekday }) {
+                dayHours[index].enabled = false
+            }
+        }
         moveIntervalMin = (try? c.decode(Int.self, forKey: .moveIntervalMin)) ?? d.moveIntervalMin
         moveIntervalMax = (try? c.decode(Int.self, forKey: .moveIntervalMax)) ?? d.moveIntervalMax
         standingTargetMinutes = (try? c.decode(Int.self, forKey: .standingTargetMinutes)) ?? d.standingTargetMinutes

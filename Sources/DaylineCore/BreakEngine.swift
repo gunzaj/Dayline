@@ -172,7 +172,9 @@ public enum BreakEngine {
                           dayTargets: targets)
         }
 
-        if day?.isOff == true || configuredOff {
+        // A configured day off suppresses auto-start and prompts, but an
+        // explicit "Start day" on a weekend still means the person is working.
+        if day?.isOff == true || (configuredOff && day?.start == nil) {
             var d = base(.dayOff)
             d.menuLabel = "Off"
             d.why = "Off today. No prompts, streaks paused."

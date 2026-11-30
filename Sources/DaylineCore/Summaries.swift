@@ -283,11 +283,18 @@ public enum Summarizer {
         let monday = DayKey.monday(of: date, calendar: calendar)
         let index = Index(state: state)
         var days: [DayMetrics] = []
-        for offset in 0..<5 {
+        // The week is the calendar week, but only days the person works (or
+        // logged something on) get a column. A Monday–Friday schedule keeps
+        // five; a Tuesday–Saturday schedule shows Saturday instead of hiding
+        // its data, and a one-off weekend session still appears.
+        for offset in 0..<7 {
             let d = DayKey.adding(days: offset, to: monday, calendar: calendar)
-            days.append(metrics(dayKey: DayKey.make(d, calendar: calendar), state: state, index: index))
+            let day = metrics(dayKey: DayKey.make(d, calendar: calendar), state: state, index: index)
+            if day.isWorkday || day.hasData {
+                days.append(day)
+            }
         }
-        let weekEnd = DayKey.adding(days: 5, to: monday, calendar: calendar)
+        let weekEnd = DayKey.adding(days: 7, to: monday, calendar: calendar)
         let insights = state.insights.filter { $0.periodStart >= monday && $0.periodStart < weekEnd }
         // A past week shows the streak as it stood then, not today's streak.
         // For the current week, stop at now so future days do not break it.
@@ -312,7 +319,7 @@ public enum Summarizer {
         for w in 0..<weeks {
             let monday = DayKey.adding(days: 7 * w, to: firstMonday, calendar: calendar)
             var cells: [HeatmapCell?] = []
-            for d in 0..<5 {
+            for d in 0..<7 {
                 let date = DayKey.adding(days: d, to: monday, calendar: calendar)
                 if date > today {
                     cells.append(nil)
@@ -509,19 +516,17 @@ public struct Heatmap: Sendable {
     public func stats(for metric: HeatmapMetric) -> [(value: String, label: String)] {
         let cells = dataCells
         guard !cells.isEmpty else { return [("—", "No days yet")] }
-        let wdNames = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
+        let wdNames = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
         func weekdayAverage(_ values: [HeatmapCell], _ value: (HeatmapCell) -> Double) -> (String, Double) {
-            var sums = Array(repeating: 0.0, count: 5)
-            var counts = Array(repeating: 0, count: 5)
+            var sums = Array(repeating: 0.0, count: 7)
+            var counts = Array(repeating: 0, count: 7)
             for c in values {
                 let idx = DayKey.mondayIndex(c.date)
-                if (0..<5).contains(idx) {
-                    sums[idx] += value(c)
-                    counts[idx] += 1
-                }
+                sums[idx] += value(c)
+                counts[idx] += 1
             }
             var best = 0
-            for i in 0..<5 where counts[i] > 0 {
+            for i in 0..<7 where counts[i] > 0 {
                 if counts[best] == 0 || sums[i] / Double(counts[i]) > sums[best] / Double(counts[best]) { best = i }
             }
             return (wdNames[best], counts[best] > 0 ? sums[best] / Double(counts[best]) : 0)
@@ -566,13 +571,13 @@ public struct Heatmap: Sendable {
         case .breaks:
             let avg = average { Double($0.breaks) }
             let target = cells.filter { $0.breaks >= targets.breaks }.count
-            var sums = Array(repeating: 0.0, count: 5), counts = Array(repeating: 0, count: 5)
+            var sums = Array(repeating: 0.0, count: 7), counts = Array(repeating: 0, count: 7)
             for c in cells {
                 let idx = DayKey.mondayIndex(c.date)
-                if (0..<5).contains(idx) { sums[idx] += Double(c.breaks); counts[idx] += 1 }
+                sums[idx] += Double(c.breaks); counts[idx] += 1
             }
             var fewest = 0
-            for i in 0..<5 where counts[i] > 0 {
+            for i in 0..<7 where counts[i] > 0 {
                 if counts[fewest] == 0 || sums[i] / Double(counts[i]) < sums[fewest] / Double(counts[fewest]) { fewest = i }
             }
             let fewestAvg = counts[fewest] > 0 ? sums[fewest] / Double(counts[fewest]) : 0
@@ -607,14 +612,14 @@ public struct Heatmap: Sendable {
     public func pattern(for metric: HeatmapMetric) -> String {
         let cells = dataCells
         guard !cells.isEmpty else { return "Not enough days yet. Keep the app running for a week and the pattern shows up here." }
-        let wdNames = ["Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays"]
+        let wdNames = ["Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays", "Sundays"]
         func weekdayNumbers(_ value: (HeatmapCell) -> Double) -> [Double] {
-            var sums = Array(repeating: 0.0, count: 5), counts = Array(repeating: 0, count: 5)
+            var sums = Array(repeating: 0.0, count: 7), counts = Array(repeating: 0, count: 7)
             for c in cells {
                 let idx = DayKey.mondayIndex(c.date)
-                if (0..<5).contains(idx) { sums[idx] += value(c); counts[idx] += 1 }
+                sums[idx] += value(c); counts[idx] += 1
             }
-            return (0..<5).map { counts[$0] > 0 ? sums[$0] / Double(counts[$0]) : 0 }
+            return (0..<7).map { counts[$0] > 0 ? sums[$0] / Double(counts[$0]) : 0 }
         }
         func extreme(_ values: [Double], max: Bool) -> Int {
             var best = 0
@@ -634,7 +639,7 @@ public struct Heatmap: Sendable {
         case .mood:
             let drained = cells.filter { $0.quadrant == .drainedFlat }
             guard !drained.isEmpty else { return "No Drained · flat days in this range." }
-            var counts = Array(repeating: 0, count: 5)
+            var counts = Array(repeating: 0, count: 7)
             for c in drained { counts[DayKey.mondayIndex(c.date)] += 1 }
             let idx = extreme(counts.map(Double.init), max: true)
             return "Drained · flat days cluster on \(wdNames[idx]): \(counts[idx]) of \(drained.count)."
