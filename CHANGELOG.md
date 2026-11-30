@@ -21,6 +21,9 @@
   the parked copy exactly as it was.
 - Health history is capped at 400 days and weekly insights at 450; journals,
   breaks and check-ins are never pruned. IDs are 128-bit, not 32.
+- The calendar permission prompt appears again. The ad-hoc build no longer
+  enables the hardened runtime, which made macOS suppress the dialog and leave
+  the request unanswered.
 
 ### Interface
 

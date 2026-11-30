@@ -47,11 +47,17 @@ cp "$ROOT/scripts/setup-garmin.sh" "$APP/Contents/Resources/garmin/setup-garmin.
 
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
-echo "==> codesign (hardened runtime, ad-hoc)"
+echo "==> codesign (ad-hoc)"
 # `--deep` is deprecated and signs nested code with the wrong options. There
 # are no nested bundles here, so sign the app itself and let a failure stop the
 # build: a silently unsigned app loses the Keychain token on the next launch.
-codesign --force --options runtime --timestamp=none --sign - "$APP"
+#
+# Do not add `--options runtime` to an ad-hoc signature. TCC refuses to show
+# the Calendar prompt for a hardened-runtime app without a Team ID: the request
+# returns false and the status stays "not determined", so the button looks
+# broken. Hardened runtime only buys something with a Developer ID and
+# notarisation, which this build does not have.
+codesign --force --timestamp=none --sign - "$APP"
 
 echo "==> built $APP"
 codesign -dv "$APP" 2>&1 | sed -n '1,3p' || true

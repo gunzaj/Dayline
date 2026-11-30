@@ -371,10 +371,18 @@ final class CalendarService: ObservableObject {
     func requestAccess() async {
         do {
             let granted = try await store.requestFullAccessToEvents()
+            // Read the status back instead of trusting the boolean alone. A
+            // suppressed prompt returns false without changing the status,
+            // and saying "not requested" forever is how a broken prompt looks
+            // like a broken button.
+            let status = EKEventStore.authorizationStatus(for: .event)
             await MainActor.run {
-                self.authorized = granted
-                self.accessDenied = !granted
-                if granted { self.loadCalendars() }
+                self.authorized = status == .fullAccess
+                self.accessDenied = status == .denied || status == .restricted
+                self.lastError = (granted || status != .notDetermined)
+                    ? nil
+                    : "macOS did not show the calendar prompt. Allow Dayline under System Settings → Privacy & Security → Calendars."
+                if self.authorized { self.loadCalendars() }
             }
         } catch {
             await MainActor.run {

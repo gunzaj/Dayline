@@ -22,18 +22,21 @@ macro plugin. Consequences:
   target on macOS.
 - There is no `.xcodeproj`. `scripts/build.sh` compiles with SwiftPM, copies the
   binary into `Dayline.app/Contents/MacOS`, adds `Info.plist`, icons and the
-  Garmin helper, then ad-hoc signs with `codesign --force --sign -`.
+  Garmin helper, then ad-hoc signs with `codesign --force --sign -`. The
+  hardened runtime is deliberately not enabled: for an ad-hoc signature it has
+  no Team ID to validate against, and TCC suppresses the calendar prompt,
+  returning "not granted" without ever showing a dialog.
 
 SwiftData was the first storage choice and was abandoned for the same macro
 reason, not for a design objection. `Store` is a hand-rolled Codable JSON store:
 atomic temp-file writes, a `.bak` copy, and quarantine of a corrupt file so the
 app starts instead of crashing.
 
-The periodic save now encodes on the calling thread and writes on a serial
-utility queue, so a large journal never stalls the menu bar. Quit flushes the
-queue before the process exits, and a restore flushes first so an older write
-cannot overtake a newer one. `state.json` and backups are both compact JSON, written through the same
-  serial queue so two saves cannot land out of order. `AppState.version` is 3 and migrations are applied on
+The periodic save encodes and writes on a serial utility queue, so a large
+journal never stalls the menu bar. Quit flushes the queue before the process
+exits, and a restore flushes first so an older write cannot overtake a newer
+one. `state.json` and backups are both compact JSON, written through the same
+serial queue so two saves cannot land out of order. `AppState.version` is 3 and migrations are applied on
 decode, so an older file opens without losing sessions, dismissals or device
 sync state.
 
