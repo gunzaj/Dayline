@@ -292,6 +292,9 @@ struct ReflectionView: View {
                 model.saveReflection(dayKey: dayKey, selection: selection,
                                      answers: promptAnswers, addToJournal: ui.addToJournal)
                 ui.saved = true
+                // A saved reflection is final here; reopening the window should
+                // start a fresh draft instead of offering to save it twice.
+                ui.loadedDayKey = nil
                 close()
             }
             .buttonStyle(PrimaryButtonStyle())

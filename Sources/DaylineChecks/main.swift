@@ -573,6 +573,18 @@ lossyDecoder.dateDecodingStrategy = .iso8601
 let lossyState = try lossyDecoder.decode(AppState.self, from: lossyJSON)
 equal(lossyState.checkIns.map(\.id), ["ok"], "a malformed element is dropped, not the array")
 
+// An activity written before the pause, manual and custom fields existed
+// still decodes, so its minutes are not lost with the record.
+let legacyBreakJSON = """
+{"id":"old","dayKey":"2026-11-27","exerciseID":"standUpStretch","kind":"standUpStretch",
+ "plannedAt":"2026-11-27T09:00:00Z","escalationStep":1,"outcome":"done","minutes":5}
+""".data(using: .utf8)!
+let legacyBreak = try lossyDecoder.decode(BreakEvent.self, from: legacyBreakJSON)
+equal(legacyBreak.minutes, 5, "an older activity keeps its minutes")
+check(legacyBreak.pausedSeconds == nil && legacyBreak.isManual == false
+      && legacyBreak.countsAsStanding == nil,
+      "missing newer activity fields decode with defaults")
+
 // A pre-onboarding state file belongs to someone who already set Dayline up.
 let versionedEncoder = JSONEncoder()
 versionedEncoder.dateEncodingStrategy = .iso8601
@@ -751,6 +763,20 @@ var editEvent = BreakEvent(id: "d", dayKey: "2026-11-27", exerciseID: addedEquip
 equal(editEvent.displayTitle, "Rowing machine", "a logged custom activity keeps its title")
 editEvent.title = nil
 equal(editEvent.displayTitle, "Activity", "a logged activity falls back to its kind")
+
+// "Ate at desk" is derived from the activities, so removing the skip brings
+// the lunch prompt back instead of hiding it for the rest of the day.
+var lunchSkipDay = WorkDay(dayKey: "2026-11-27", date: sessionStart, targets: settings.targets)
+var lunchBreaks = [
+    BreakEvent(id: "lunch-skip", dayKey: "2026-11-27", exerciseID: "lunch-30",
+               kind: .lunch, plannedAt: sessionStart, outcome: .skipped,
+               skipReason: .ateAtDesk, minutes: 0),
+]
+BreakAccount.rebuild(day: &lunchSkipDay, breaks: lunchBreaks)
+check(lunchSkipDay.lunchSkipped, "an ate-at-desk skip marks lunch skipped")
+lunchBreaks.removeAll()
+BreakAccount.rebuild(day: &lunchSkipDay, breaks: lunchBreaks)
+check(!lunchSkipDay.lunchSkipped, "deleting the skip brings the lunch prompt back")
 
 var confirmState = AppState(settings: settings)
 var waiting = BreakEvent(dayKey: "2026-11-26", exerciseID: "stand", kind: .standingBlock,

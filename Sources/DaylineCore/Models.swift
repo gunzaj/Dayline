@@ -687,6 +687,30 @@ public struct BreakEvent: Codable, Identifiable, Hashable, Sendable {
         self.isManual = isManual
     }
 
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        dayKey = try c.decode(String.self, forKey: .dayKey)
+        exerciseID = try c.decode(String.self, forKey: .exerciseID)
+        plannedAt = try c.decode(Date.self, forKey: .plannedAt)
+        // Fields added after the first release must not make an older activity
+        // undecodable: losing the whole record would also lose its minutes.
+        kind = (try? c.decode(BreakKind.self, forKey: .kind)) ?? .standUpStretch
+        escalationStep = (try? c.decode(Int.self, forKey: .escalationStep)) ?? 0
+        startedAt = try? c.decode(Date.self, forKey: .startedAt)
+        endedAt = try? c.decode(Date.self, forKey: .endedAt)
+        outcome = (try? c.decode(BreakOutcome.self, forKey: .outcome)) ?? .planned
+        skipReason = try? c.decode(SkipReason.self, forKey: .skipReason)
+        verifiedBy = try? c.decode(VerifiedBy.self, forKey: .verifiedBy)
+        minutes = (try? c.decode(Int.self, forKey: .minutes)) ?? 0
+        needsConfirmation = (try? c.decode(Bool.self, forKey: .needsConfirmation)) ?? false
+        sourceEventID = try? c.decode(String.self, forKey: .sourceEventID)
+        pausedSeconds = try? c.decode(TimeInterval.self, forKey: .pausedSeconds)
+        isManual = (try? c.decode(Bool.self, forKey: .isManual)) ?? false
+        title = try? c.decode(String.self, forKey: .title)
+        countsAsStanding = try? c.decode(Bool.self, forKey: .countsAsStanding)
+    }
+
     public var isDone: Bool { outcome == .done }
 
     /// What to call this activity in lists.
@@ -787,6 +811,11 @@ public enum BreakAccount {
         // Walking is part of the same bucket; the legacy field stays at zero.
         day.walkingMinutes = 0
         day.lunchMinutes = lunch
+        // "Ate at desk" is a skip, so it is derived from the list too.
+        // Deleting or undoing that activity must bring the lunch prompt back.
+        day.lunchSkipped = breaks.contains {
+            $0.kind == .lunch && $0.outcome == .skipped && $0.skipReason == .ateAtDesk
+        }
     }
 }
 

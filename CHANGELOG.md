@@ -46,7 +46,18 @@
   actions.
 - Backups, journal export and backup restore refuse to run while the sample
   year is loaded, so samples cannot overwrite real records. A calendar
-  selection change applies immediately, even when a refresh is already running.
+  selection change applies immediately, even when a refresh is already running,
+  and rebuilds the frozen meeting weeks from the new selection.
+- Finishing onboarding closes its window and opens the main window instead of
+  showing step one again.
+  Quitting retries a failed background save, and an old session notification
+  cannot confirm a different ending that happens to be waiting. Deleting an
+  "ate at desk" lunch skip brings the lunch prompt back.
+- An active Zoom meeting is a call, not a screen share, so it no longer
+  suppresses breaks for its whole length. Adding a session in Summaries uses
+  the date of the day being viewed.
+- A manually generated insight for the week in progress no longer suppresses
+  the automatic end-of-week summary.
 
 ### Meetings
 
@@ -80,7 +91,7 @@
 
 ### Quality
 
-- 233 behavioural checks, including session timing, no-double-count cases,
+- 240 behavioural checks, including session timing, no-double-count cases,
   custom equipment, custom workweeks, recomputed activity totals, backup
   restore, lenient time parsing and AI privacy.
 - GitHub Actions workflow runs `make test` on macOS.

@@ -235,12 +235,16 @@ final class MediaMonitor {
     /// inferred. Remote-control and dedicated sharing apps are reliable; browser
     /// tab sharing is covered by the microphone/camera checks while unmuted.
     private func screenSharingLikely() -> Bool {
+        // Zoom's main app is a call app, not a sharing signal: listing it here
+        // would make every active Zoom meeting look like a screen share and
+        // suppress breaks for its whole length. The separate sharing helper is
+        // the only reliable signal.
         let sharingBundleIDs: Set<String> = [
             "com.apple.ScreenSharing", "com.apple.RemoteDesktop",
             "com.teamviewer.TeamViewer", "com.anydesk.AnyDesk",
             "com.parsecgaming.parsec", "com.realvnc.vncviewer",
             "com.jumpdesktop.JumpDesktop", "com.microsoft.rdc.macos",
-            "com.zoom.xos.share", "us.zoom.xos",
+            "com.zoom.xos.share",
         ]
         return NSWorkspace.shared.runningApplications.contains { app in
             guard let id = app.bundleIdentifier else { return false }

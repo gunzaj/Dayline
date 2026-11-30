@@ -297,12 +297,19 @@ struct SummariesView: View {
                     .fixedSize()
             }
             HStack(spacing: 8) {
-                DatePicker("", selection: $ui.addStart, displayedComponents: [.date, .hourAndMinute])
+                DatePicker("", selection: $ui.addStart, displayedComponents: [.hourAndMinute])
                     .labelsHidden()
                     .datePickerStyle(.compact)
                 Button("Add session") {
+                    // The picker edits only the time; the date comes from the
+                    // day being viewed, even if the editor was opened earlier.
+                    let dayDate = DayKey.date(from: ui.dayKey) ?? model.now
+                    let parts = Calendar.current.dateComponents([.hour, .minute], from: ui.addStart)
+                    let start = Calendar.current.date(bySettingHour: parts.hour ?? 9,
+                                                      minute: parts.minute ?? 0,
+                                                      second: 0, of: dayDate) ?? ui.addStart
                     model.addManualBreak(dayKey: ui.dayKey, kind: ui.addKind,
-                                         startedAt: ui.addStart, minutes: ui.addMinutes)
+                                         startedAt: start, minutes: ui.addMinutes)
                     ui.showAddBreak = false
                 }
                 .buttonStyle(PrimaryButtonStyle())

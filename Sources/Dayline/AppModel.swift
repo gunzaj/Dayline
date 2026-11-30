@@ -201,6 +201,8 @@ final class AppModel: ObservableObject {
 
     var requestWindow: ((WindowRoute) -> Void)?
     var closePopover: (() -> Void)?
+    /// The onboarding window has no route of its own; finish has to close it.
+    var closeOnboarding: (() -> Void)?
     var onDecisionChanged: (() -> Void)?
     var onMeetingLoadChanged: (() -> Void)?
 
@@ -271,7 +273,13 @@ final class AppModel: ObservableObject {
         notifications.onTakeStandingCall = { [weak self] in self?.takeStandingCall() }
         notifications.onConfirmSession = { [weak self] eventID in
             guard let self else { return }
-            if let eventID, self.state.breaks.contains(where: { $0.id == eventID && $0.awaitsConfirmation }) {
+            if let eventID {
+                // The notification names its own activity. If it has already
+                // been resolved, an old banner must not count a different
+                // session that happens to be waiting for confirmation.
+                guard self.state.breaks.contains(where: {
+                    $0.id == eventID && $0.awaitsConfirmation
+                }) else { return }
                 self.confirmUnresolved(eventID: eventID, done: true)
             } else {
                 self.confirmPending(done: true)
@@ -279,7 +287,10 @@ final class AppModel: ObservableObject {
         }
         notifications.onDiscardSession = { [weak self] eventID in
             guard let self else { return }
-            if let eventID, self.state.breaks.contains(where: { $0.id == eventID && $0.awaitsConfirmation }) {
+            if let eventID {
+                guard self.state.breaks.contains(where: {
+                    $0.id == eventID && $0.awaitsConfirmation
+                }) else { return }
                 self.confirmUnresolved(eventID: eventID, done: false)
             } else {
                 self.confirmPending(done: false)
@@ -1240,7 +1251,6 @@ extension AppModel {
         case .skipped:
             state.breaks.removeAll { $0.id == event.id }
             if var day = state.day(event.dayKey) {
-                if event.kind == .lunch { day.lunchSkipped = false }
                 BreakAccount.rebuild(day: &day, breaks: state.breaks(on: event.dayKey))
                 updateDay(day, markDirty: true)
             }
@@ -1252,7 +1262,6 @@ extension AppModel {
                 state.breaks.append(event)
             }
             if var day = state.day(event.dayKey) {
-                day.lunchSkipped = false
                 BreakAccount.rebuild(day: &day, breaks: state.breaks(on: event.dayKey))
                 updateDay(day, markDirty: true)
             }
@@ -1570,7 +1579,9 @@ extension AppModel {
         let events = state.calendarSnapshots[key] ?? []
         let last = events.filter { $0.end <= date }.max { $0.end < $1.end }
         let next = events.filter { $0.start > date }.min { $0.start < $1.start }
-        let sample = state.latestHealthSample()
+        // A live sample only describes today. A reflection for an older day
+        // must use that day's metrics, not today's current stress reading.
+        let sample = key == todayKey() ? state.latestHealthSample() : nil
         return EntryContext(stress: sample?.stress ?? metrics.stressAverage,
                             bodyBattery: sample?.bodyBattery ?? metrics.bodyBatteryEnd,
                             breaksToday: metrics.breaksTaken,
@@ -1739,7 +1750,12 @@ extension AppModel {
                 self.calendarBusy = false
                 self.mergeCalendarEvents(events, clearingFrom: start, to: end)
                 if let history {
+                    // Add new history without rewriting days: an empty or
+                    // failed EventKit result must not erase a year of meetings.
                     self.mergeCalendarEvents(history, clearingFrom: nil, to: historyEnd)
+                    // Drop events from calendars that were deleted or are no
+                    // longer selected, so they stop skewing the meeting load.
+                    self.pruneCalendarSnapshots(from: historyStart, to: historyEnd)
                     self.state.meetingHistoryBackfilledAt = self.now
                     self.dirty = true
                 }
@@ -1775,7 +1791,7 @@ extension AppModel {
 
     /// Groups fetched events by start day. When `clearingFrom` is set every
     /// day in the window is written, including empty ones, so a deleted event
-    /// does not linger. History backfill only adds days that had events.
+    /// does not linger. A backfill without a window only adds days with events.
     private func mergeCalendarEvents(_ events: [CalendarEvent], clearingFrom: Date?, to end: Date) {
         var grouped: [String: [CalendarEvent]] = [:]
         for event in events {
@@ -1803,6 +1819,39 @@ extension AppModel {
                     dirty = true
                 }
             }
+        }
+    }
+
+    /// Removes stored history events that belong to a calendar the user has
+    /// deleted or deselected. The known list comes from EventKit; when it is
+    /// empty (a failed load) nothing is pruned, because "no calendars" must
+    /// not look like "the user deleted everything".
+    private func pruneCalendarSnapshots(from start: Date, to end: Date) {
+        let known = calendarService.calendars.map(\.id)
+        guard !known.isEmpty else { return }
+        let selected = state.settings.selectedCalendarIDs
+        let allowed: Set<String>
+        if selected.isEmpty {
+            allowed = Set(known)
+        } else {
+            let chosen = Set(known).intersection(selected)
+            // A stale selection that matches nothing is more likely a bad
+            // load than an instruction to erase the whole history.
+            guard !chosen.isEmpty else { return }
+            allowed = chosen
+        }
+        var day = DayKey.startOfDay(start)
+        let last = DayKey.startOfDay(end)
+        while day < last {
+            let key = DayKey.make(day)
+            if let list = state.calendarSnapshots[key] {
+                let kept = list.filter { allowed.contains($0.calendarID) }
+                if kept.count != list.count {
+                    state.setPlanEvents(kept, for: key)
+                    dirty = true
+                }
+            }
+            day = day.adding(days: 1)
         }
     }
 }
@@ -2023,7 +2072,7 @@ extension AppModel {
 // MARK: - AI
 
 extension AppModel {
-    func runInsights(period: InsightPeriod, question: String? = nil) {
+    func runInsights(period: InsightPeriod, question: String? = nil, automatic: Bool = false) {
         let client = AIClient()
         let key = client.apiKey(for: state.settings.ai.provider) ?? ""
         if state.settings.ai.provider != .custom || !state.settings.ai.baseURL.isEmpty {
@@ -2047,7 +2096,12 @@ extension AppModel {
                     aiBusy = false
                     if period.label.hasPrefix("Week") {
                         state.lastWeeklyInsightAt = now
-                        state.lastWeeklyInsightWeek = DayKey.make(period.start)
+                        // A manual insight for a week that is still in progress
+                        // must not suppress the automatic end-of-week summary.
+                        // Once the week is due, any insight for it counts.
+                        if automatic || InsightPeriod.due(state: state, now: now) != nil {
+                            state.lastWeeklyInsightWeek = DayKey.make(period.start)
+                        }
                     }
                     // The week summary lists the week's insights.
                     invalidateMetricsCache()
@@ -2119,7 +2173,7 @@ extension AppModel {
         if let attempt = lastWeeklyInsightAttemptAt,
            now.timeIntervalSince(attempt) < 3 * 3600 { return }
         lastWeeklyInsightAttemptAt = now
-        runInsights(period: week)
+        runInsights(period: week, automatic: true)
     }
 
     func latestInsight(period: InsightPeriod) -> Insight? {
@@ -2138,6 +2192,10 @@ extension AppModel {
         guard previous != state.settings else { return }
         if previous.selectedCalendarIDs != state.settings.selectedCalendarIDs {
             state.meetingHistoryBackfilledAt = nil
+            // Frozen weeks were computed from the old selection. Clearing them
+            // makes the refetched history rebuild the numbers instead of
+            // keeping meeting hours from a calendar that is now excluded.
+            state.meetingWeeks.removeAll()
             // Apply the new selection now instead of waiting for the tick.
             refreshCalendar(force: true)
         }
@@ -2354,7 +2412,9 @@ extension AppModel {
         settingsSaveTask?.cancel()
         settingsSaveTask = nil
         store.flush()
-        if dirty { save() }
+        // A background save may have failed while the periodic saver had
+        // already cleared `dirty`; retrying here is the last chance before quit.
+        if dirty || store.lastSaveError != nil { save() }
         store.flush()
     }
 
@@ -2549,6 +2609,11 @@ extension AppModel {
         onboardingStep = nil
         state.settings.hasCompletedOnboarding = true
         save()
+        // Without this the window would fall back to step 0 (the step is
+        // optional) and stay open after the final button. Then land in the
+        // main window instead of leaving Dayline with no visible window.
+        closeOnboarding?()
+        requestWindow?(.main)
         requestCalendarIfNeeded()
         syncGarminIfPossible(force: false)
     }

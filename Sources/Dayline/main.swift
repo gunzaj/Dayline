@@ -354,6 +354,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         model.closePopover = { [weak self] in
             self?.closePopover()
         }
+        model.closeOnboarding = { [weak self] in
+            self?.windows["onboarding"]?.close()
+        }
         model.onDecisionChanged = { [weak self] in
             self?.updateStatusItem()
         }
