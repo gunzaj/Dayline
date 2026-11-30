@@ -80,7 +80,7 @@ public struct GarminClient: Sendable {
         var payload: [String: Any] = ["email": email, "password": password]
         if let mfa { payload["mfa"] = mfa }
         if let clientState { payload["clientState"] = clientState }
-        let result = try await run(command: "login", payload: payload)
+        let result = try await run(command: "login", payload: payload, timeout: 120)
         if let need = result["needMFA"] as? Bool, need,
            let state = result["clientState"] as? String {
             throw GarminError.needsMFA(clientState: state)

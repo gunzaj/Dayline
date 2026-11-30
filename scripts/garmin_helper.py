@@ -193,7 +193,12 @@ def fetch(tokenstore, days_back=0):
             "steps": num(stats.get("totalSteps")),
         })
 
-    tokens = read_tokens(tokenstore)
+    # Return the in-memory session: the library refreshes tokens during the
+    # run, and the Keychain copy should carry those refreshed tokens forward.
+    try:
+        tokens = client.client.dumps()
+    except Exception:
+        tokens = read_tokens(tokenstore)
     last_sync = None
     try:
         last_sync = client.get_sync_timestamp()
@@ -238,22 +243,22 @@ def cmd_login(args):
     prepare_tokenstore(args.tokenstore)
     try:
         if mfa and client_state:
+            # The Swift side carries clientState as an opaque JSON string.
+            if isinstance(client_state, str):
+                client_state = json.loads(client_state)
             client = Garmin()
             client.resume_login(client_state, mfa)
         else:
             client = Garmin(email, password, return_on_mfa=True)
             status, state = client.login()
             if status == "needs_mfa":
+                if not isinstance(state, str):
+                    state = json.dumps(state)
                 emit({"ok": False, "needMFA": True, "clientState": state})
                 return 0
-        tokens = read_tokens(args.tokenstore)
-        if not tokens:
-            try:
-                tokens = client.dump_tokens() if hasattr(client, "dump_tokens") else None
-            except Exception:
-                tokens = None
-        if tokens:
-            write_tokens(args.tokenstore, tokens)
+        # garminconnect 0.3.x has no Garmin.dump_tokens(); the session lives on
+        # the inner client. The Keychain stays the only place tokens are kept.
+        tokens = client.client.dumps()
         emit({"ok": True, "tokens": tokens, "displayName": _display_name(client)})
         return 0
     except Exception as exc:  # noqa: BLE001

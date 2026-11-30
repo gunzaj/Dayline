@@ -4,3 +4,5 @@ dist/
 *.xcodeproj
 *.xcworkspace
 daylight-icon.zip
+
+__pycache__/
