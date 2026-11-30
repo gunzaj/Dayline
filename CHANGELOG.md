@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.2.2 — 2026-11-30
+
+### Interface
+
+- The standing/walking card on the overview, day summary and reflection turns
+  sage green once the day's target is reached, matching the goal list.
+- The plan timeline highlights whatever is running now and falls forward to the
+  next item between blocks, so the current focus never disappears. What has
+  already passed is dimmed.
+
+### Quality
+
+- 273 behavioural checks pass on the release build.
+
 ## 1.2.1 — 2026-11-30
 
 ### Sessions and credit
