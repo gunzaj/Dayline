@@ -160,7 +160,7 @@ struct OverviewView: View {
                     Button("Back on today") { model.toggleOffToday() }
                         .buttonStyle(SecondaryButtonStyle())
                 }
-                Button("Check in") { model.requestWindow?(.checkIn) }
+                Button("Check in") { model.openCheckIn() }
                     .buttonStyle(SecondaryButtonStyle())
                 Button("New journal entry") { model.openJournal() }
                     .buttonStyle(SecondaryButtonStyle())

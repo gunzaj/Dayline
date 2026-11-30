@@ -416,6 +416,20 @@ check(todayMetrics.isWorkday, "today is a workday")
 check(todayMetrics.goals.count == 5, "five goals")
 check(todayMetrics.breaksTaken > 0, "breaks counted")
 
+// An untouched day record left behind by an edit is not a worked day.
+var blankDayState = AppState(settings: settings)
+let blankDay = WorkDay(dayKey: "2026-11-27", date: day("2026-11-27"), targets: settings.targets)
+blankDayState.days.append(blankDay)
+check(!blankDay.hasRecordedContent, "a blank day record has no content")
+check(!Summarizer.metrics(dayKey: "2026-11-27", state: blankDayState).hasData,
+      "a blank day record is not data")
+var startedOnlyState = AppState(settings: settings)
+var startedOnly = blankDay
+startedOnly.start = at("2026-11-27", 9)
+startedOnlyState.days.append(startedOnly)
+check(Summarizer.metrics(dayKey: "2026-11-27", state: startedOnlyState).hasData,
+      "a started day counts even without activities")
+
 let streak = Summarizer.streak(.reflection, state: demo, today: at("2026-11-27", 12), calendar: cal)
 check(streak.current > 3, "reflection streak builds from demo data", "\(streak.current)")
 
@@ -456,6 +470,34 @@ check(saturdayCell?.isOff == false, "a Saturday workday is not marked off")
 check(!saturdayHeatmap.stats(for: .breaks).isEmpty, "weekend days do not break the stats")
 check(!saturdayHeatmap.pattern(for: .breaks).isEmpty, "weekend days do not break the pattern")
 
+// A one-off weekend session is real work even on a Monday–Friday schedule.
+var offSaturdayState = AppState(settings: settings)
+offSaturdayState.days.append(WorkDay(dayKey: "2026-11-28", date: day("2026-11-28"),
+                                     targets: settings.targets))
+offSaturdayState.breaks.append(BreakEvent(id: "sat", dayKey: "2026-11-28",
+                                          exerciseID: "walk-10", kind: .walkingPad,
+                                          plannedAt: at("2026-11-28", 10),
+                                          outcome: .done, minutes: 10))
+let offSaturdayWeek = Summarizer.week(containing: at("2026-11-27", 12),
+                                      state: offSaturdayState, calendar: cal)
+check(offSaturdayWeek.workedDays.contains { $0.dayKey == "2026-11-28" },
+      "a one-off weekend session counts toward the week")
+let offSaturdayHeatmap = Summarizer.heatmap(state: offSaturdayState,
+                                            endingAt: at("2026-11-30", 12), calendar: cal)
+let offSaturdayCell = offSaturdayHeatmap.allCells.first { $0.dayKey == "2026-11-28" }
+check(offSaturdayCell?.isOff == false, "a weekend session is not marked off")
+
+// An explicit day off stays out of the week totals.
+var holidayState = AppState(settings: settings)
+var holiday = WorkDay(dayKey: "2026-11-26", date: day("2026-11-26"), targets: settings.targets)
+holiday.isOff = true
+holidayState.days.append(holiday)
+holidayState.offDays = ["2026-11-26"]
+let holidayWeek = Summarizer.week(containing: at("2026-11-27", 12),
+                                  state: holidayState, calendar: cal)
+check(!holidayWeek.workedDays.contains { $0.dayKey == "2026-11-26" },
+      "an explicit day off is not a worked day")
+
 // Streak must skip off days and weekends.
 var streakState = AppState(settings: settings)
 for key in ["2026-11-19", "2026-11-20", "2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26"] {
@@ -492,6 +534,17 @@ let exportFolder = temp.appendingPathComponent("exports")
 equal(store.exportJournal(saved, to: exportFolder), 1, "one markdown file per day")
 let markdown = JournalExport.markdown(dayKey: "2026-11-27", state: saved)
 check(markdown.contains("A real thought"), "markdown export contains the entry")
+
+// A restore only switches state when the backup actually reached the disk.
+check(store.backupNow(saved), "backup writes")
+saved.journal[0].text = "Changed after the backup"
+check(store.save(saved), "newer state saves")
+let restoredBackup = store.restoreBackup()
+check(restoredBackup?.journal.first?.text == "A real thought",
+      "backup restore returns the older snapshot")
+equal(store.load().journal.first?.text, "A real thought",
+      "restored backup is written to state.json")
+if let restoredBackup { saved = restoredBackup }
 
 // Sample data parks the real state instead of overwriting it.
 check(store.saveDemoBackup(saved), "pre-demo backup saves")
@@ -559,6 +612,9 @@ equal(endpoint?.absoluteString, "http://127.0.0.1:8080/v1/chat/completions", "cu
 var remoteCleartext = aiSettings
 remoteCleartext.baseURL = "http://beast.local:8080/v1"
 check(AIClient.endpoint(for: remoteCleartext) == nil, "cleartext remote endpoint rejected")
+var fileEndpoint = aiSettings
+fileEndpoint.baseURL = "file://localhost/etc/passwd"
+check(AIClient.endpoint(for: fileEndpoint) == nil, "non-HTTP custom endpoint rejected")
 
 var anthropic = AISettings()
 anthropic.provider = .anthropic
@@ -580,6 +636,24 @@ privacyState.calendarSnapshots["2026-11-27"] = [
                   end: at("2026-11-27", 11), attendeeCount: 8)
 ]
 privacyState.settings.ai.shareCalendarTitles = false
+let weekPeriod = InsightPeriod.week(containing: at("2026-11-25", 12))
+equal(DayKey.make(weekPeriod.end), "2026-11-29", "a weekly insight covers the weekend")
+let weeklyState = AppState(settings: settings)
+check(InsightPeriod.due(state: weeklyState, now: at("2026-11-26", 16)) == nil,
+      "no weekly insight before the last workday")
+equal(InsightPeriod.due(state: weeklyState, now: at("2026-11-27", 16)).map { DayKey.make($0.start) },
+      "2026-11-23", "the weekly insight waits for Friday afternoon")
+equal(InsightPeriod.due(state: weeklyState, now: at("2026-11-28", 9)).map { DayKey.make($0.start) },
+      "2026-11-23", "the weekend keeps the same week's insight")
+var saturdayInsightSettings = settings
+if let index = saturdayInsightSettings.dayHours.firstIndex(where: { $0.weekday == 7 }) {
+    saturdayInsightSettings.dayHours[index].enabled = true
+}
+let saturdayInsightState = AppState(settings: saturdayInsightSettings)
+check(InsightPeriod.due(state: saturdayInsightState, now: at("2026-11-27", 16)) == nil,
+      "a Saturday workday delays the weekly insight")
+equal(InsightPeriod.due(state: saturdayInsightState, now: at("2026-11-28", 16)).map { DayKey.make($0.start) },
+      "2026-11-23", "the weekly insight waits for Saturday")
 let privateDataset = AIPrompt.dataset(state: privacyState,
                                       period: InsightPeriod.lastDays(7, endingAt: at("2026-11-27", 12)))
 check(!privateDataset.contains("Secret Acquisition"), "calendar titles stay local by default")
@@ -616,6 +690,10 @@ let pausedFinish = SessionTiming.confirmedMinutes(startedAt: sessionStart, ended
                                                   pausedSeconds: 300)
 equal(pausedFinish, 2, "paused minutes are never credited")
 equal(SessionReducer.minuted(sessionStart, at("2026-11-27", 9, 12), planned: 10), 10, "late end is capped at the plan")
+var pausedAtFinish = SessionSnapshot(running: true, startedAt: sessionStart,
+                                     endsAt: sessionEnd, pausedAt: at("2026-11-27", 9, 4))
+let pausedDone = SessionReducer.reduce(pausedAtFinish, .finish, now: at("2026-11-27", 9, 9))
+equal(pausedDone.creditedMinutes, 4, "ending while paused excludes the running pause")
 
 var creditDay = WorkDay(dayKey: "2026-11-27", date: sessionStart, targets: settings.targets)
 BreakAccount.credit(minutes: 20, kind: .walkingPad, to: &creditDay)
@@ -781,7 +859,7 @@ check(noWarning == nil, "a light week does not warn")
 let mondayAnalysis = Meetings.analyze(state: meetingState, now: at("2026-11-30", 10), calendar: cal)
 equal(mondayAnalysis.comparison.completedWeekdays, 0, "Monday has no completed weekdays to compare")
 check(!mondayAnalysis.comparison.hasComparison, "Monday does not claim a week-over-week comparison")
-equal(mondayAnalysis.comparison.summary, "No completed weekdays yet this week.",
+equal(mondayAnalysis.comparison.summary, "No completed workdays yet this week.",
       "Monday explains why there is no comparison")
 check(!mondayAnalysis.history.contains { $0.weekKey == mondayAnalysis.current.weekKey },
       "Monday history holds finished weeks only")
@@ -789,6 +867,31 @@ check(!mondayAnalysis.history.contains { $0.weekKey == mondayAnalysis.current.we
 let weekendAnalysis = Meetings.analyze(state: meetingState, now: at("2026-11-28", 10), calendar: cal)
 check(weekendAnalysis.history.contains { $0.weekKey == weekendAnalysis.current.weekKey },
       "the week joins history once the weekend starts")
+
+// A Saturday workday keeps Saturday in the week and stays open through it.
+var saturdayMeetingSettings = settings
+if let index = saturdayMeetingSettings.dayHours.firstIndex(where: { $0.weekday == 7 }) {
+    saturdayMeetingSettings.dayHours[index].enabled = true
+}
+let saturdayMeeting = Meetings.weekStats(
+    weekStart: day("2026-11-23"),
+    events: [meetingEvent("satcall", "2026-11-28", 10, 11)],
+    settings: saturdayMeetingSettings,
+    now: at("2026-11-28", 15), calendar: cal)
+check(saturdayMeeting.days.contains { $0.dayKey == "2026-11-28" },
+      "a Saturday workday appears in the meeting week")
+equal(saturdayMeeting.occupiedMinutes, 60, "Saturday meetings count")
+check(!Meetings.isWeekComplete(now: at("2026-11-28", 15),
+                               settings: saturdayMeetingSettings, calendar: cal),
+      "a Saturday workday keeps the week open")
+check(Meetings.isWeekComplete(now: at("2026-11-29", 15),
+                              settings: saturdayMeetingSettings, calendar: cal),
+      "the week completes after its last workday")
+var saturdayFreezeState = AppState(settings: saturdayMeetingSettings)
+saturdayFreezeState.calendarSnapshots["2026-11-28"] = [meetingEvent("satcall", "2026-11-28", 10, 11)]
+_ = Meetings.freezeCompletedWeeks(in: &saturdayFreezeState, now: at("2026-11-28", 15), calendar: cal)
+check(saturdayFreezeState.meetingWeeks[Meetings.weekKey(for: day("2026-11-23"), calendar: cal)] == nil,
+      "Saturday work is not frozen before the day ends")
 
 var talkStats = Meetings.weekStats(
     weekStart: day("2026-11-23"),

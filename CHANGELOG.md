@@ -35,7 +35,15 @@
 - Custom working days reach the weekly summary and the heat map. The old
   weekend-off setting folds into the per-day schedule once, so turning a
   weekend day on in Settings now sticks, and a weekend you explicitly start
-  counts as work instead of a day off.
+  counts as work instead of a day off. A one-off weekend session counts toward
+  the week, while an explicit day off stays out of its totals.
+- The Meetings section follows the same custom workweek: a Tuesday–Saturday
+  schedule keeps Saturday's calls, a one-off weekend call is counted, and a
+  week only freezes once its last workday has ended. Weekly AI insights cover
+  the whole week and wait for the last configured workday instead of assuming
+  Friday.
+- A lunch reminder no longer offers the next break's Start, Snooze and Skip
+  actions.
 - Backups, journal export and backup restore refuse to run while the sample
   year is loaded, so samples cannot overwrite real records. A calendar
   selection change applies immediately, even when a refresh is already running.
@@ -72,9 +80,9 @@
 
 ### Quality
 
-- 213 behavioural checks, including session timing, no-double-count cases,
-  custom equipment, custom workweeks, recomputed activity totals, lenient time
-  parsing and AI privacy.
+- 233 behavioural checks, including session timing, no-double-count cases,
+  custom equipment, custom workweeks, recomputed activity totals, backup
+  restore, lenient time parsing and AI privacy.
 - GitHub Actions workflow runs `make test` on macOS.
 - Release DMG packaging restored, with README and decision log kept in sync.
 

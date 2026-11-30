@@ -96,7 +96,7 @@ struct SessionView: View {
                     Text("\(session.minutes) min · \(session.exercise.displayTitle)\(session.meetingTitle.map { " · during \($0)" } ?? "")")
                         .font(.system(size: 12))
                         .foregroundStyle(DL.muted)
-                    Text("Started \(Fmt.time.string(from: session.startedAt)) · ends \(Fmt.time.string(from: session.effectiveEnd))")
+                    Text("Started \(Fmt.time.string(from: session.startedAt)) · ends \(Fmt.time.string(from: session.endTime(at: ui.clock)))")
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(DL.muted)
                 }

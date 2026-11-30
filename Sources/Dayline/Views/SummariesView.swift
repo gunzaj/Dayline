@@ -376,7 +376,7 @@ struct SummariesView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Week of \(Fmt.dayMonth.string(from: monday))")
                         .font(.system(size: 20, weight: .semibold))
-                    Text("\(worked.count) workday\(worked.count == 1 ? "" : "s") with data · \(goalsHit) of \(goalsPossible) goals hit")
+                    Text("\(worked.count) day\(worked.count == 1 ? "" : "s") with data · \(goalsHit) of \(goalsPossible) goals hit")
                         .font(.system(size: 11.5))
                         .foregroundStyle(DL.muted)
                 }
@@ -585,7 +585,7 @@ struct SummariesView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Last 12 months")
                         .font(.system(size: 20, weight: .semibold))
-                    Text("\(heatmap.dataCells.count) workdays · \(Fmt.dayMonthYear.string(from: heatmap.start)) to \(Fmt.dayMonthYear.string(from: heatmap.end))")
+                    Text("\(heatmap.dataCells.count) days with data · \(Fmt.dayMonthYear.string(from: heatmap.start)) to \(Fmt.dayMonthYear.string(from: heatmap.end))")
                         .font(.system(size: 11.5))
                         .foregroundStyle(DL.muted)
                 }

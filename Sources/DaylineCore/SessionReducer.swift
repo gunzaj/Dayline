@@ -138,9 +138,13 @@ public enum SessionReducer {
                   let endsAt = snapshot.endsAt else {
                 return SessionTransition(snapshot: snapshot, outcome: .ignored)
             }
-            let end = min(now, endsAt.addingTimeInterval(snapshot.pausedSeconds))
+            // A session ended while still paused must not credit the pause.
+            let paused = snapshot.pausedSeconds
+                + (snapshot.pausedAt.map { max(0, now.timeIntervalSince($0)) } ?? 0)
+            let end = min(now, endsAt.addingTimeInterval(paused))
             next.running = false
-            let credited = minuted(startedAt, end, paused: snapshot.pausedSeconds)
+            next.pausedAt = nil
+            let credited = minuted(startedAt, end, paused: paused)
             return SessionTransition(snapshot: next, outcome: .confirmed,
                                      creditedMinutes: max(1, credited))
 

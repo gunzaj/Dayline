@@ -67,7 +67,7 @@ struct MeetingsView: View {
         return HStack(alignment: .bottom, spacing: 12) {
             PageHeader(eyebrow: "Meetings",
                        title: "Week of \(Fmt.dayMonthYear.string(from: week.weekStart))",
-                       subtitle: "Monday to Friday · meetings with other participants only · detected calls replace the scheduled block")
+                       subtitle: "Configured workdays · meetings with other participants only · detected calls replace the scheduled block")
             if week.hasData {
                 Chip(text: over ? "Heavy week" : "Within limits", style: over ? .warn : .calm)
             } else {
@@ -92,11 +92,11 @@ struct MeetingsView: View {
         let detail: String
         if comparison.completedWeekdays == 0 {
             detail = analysis.last.hasData
-                ? String(format: "Last week totalled %.1f h over five days. Today never skews the comparison.",
-                         analysis.last.occupiedHours)
+                ? String(format: "Last week totalled %.1f h over %d days. Today never skews the comparison.",
+                         analysis.last.occupiedHours, max(1, analysis.last.days.count))
                 : "Last week had no meetings either. Today never skews the comparison."
         } else {
-            let days = "\(comparison.completedWeekdays) completed weekday"
+            let days = "\(comparison.completedWeekdays) completed workday"
                 + (comparison.completedWeekdays == 1 ? "" : "s")
             let current = String(format: "%.1f h", Double(comparison.currentMinutes) / 60)
             let previous = comparison.hasPrevious

@@ -121,11 +121,32 @@ public struct InsightPeriod: Sendable {
         self.question = question
     }
 
-    public static func week(containing date: Date) -> InsightPeriod {
-        let monday = DayKey.monday(of: date)
-        let friday = DayKey.adding(days: 5, to: monday)
-        let week = Calendar.current.component(.weekOfYear, from: monday)
-        return InsightPeriod(start: monday, end: friday, label: "Week \(week)")
+    public static func week(containing date: Date, calendar: Calendar = .current) -> InsightPeriod {
+        let monday = DayKey.monday(of: date, calendar: calendar)
+        // Include the weekend: a Tuesday–Saturday schedule does its last
+        // workday there, and the range end is inclusive.
+        let sunday = DayKey.adding(days: 6, to: monday, calendar: calendar)
+        let week = calendar.component(.weekOfYear, from: monday)
+        return InsightPeriod(start: monday, end: sunday, label: "Week \(week)")
+    }
+
+    /// The weekly insight becomes due once the last configured workday is
+    /// mostly over. A Monday–Friday week is ready on Friday afternoon, a
+    /// Tuesday–Saturday week on Saturday, and a schedule with no workdays
+    /// never gets one. Days after the last workday reuse that same week.
+    public static func due(state: AppState, now: Date,
+                           calendar: Calendar = .current) -> InsightPeriod? {
+        let monday = DayKey.monday(of: now, calendar: calendar)
+        var lastWorkday: Date?
+        for offset in 0..<7 {
+            let date = DayKey.adding(days: offset, to: monday, calendar: calendar)
+            if state.settings.schedule(for: date, calendar: calendar) != nil {
+                lastWorkday = date
+            }
+        }
+        guard let last = lastWorkday,
+              now >= last.addingTimeInterval(15 * 3600) else { return nil }
+        return week(containing: last, calendar: calendar)
     }
 
     public static func lastDays(_ days: Int, endingAt: Date = Date()) -> InsightPeriod {
@@ -315,10 +336,12 @@ public final class AIClient {
             let full = raw.hasSuffix("/chat/completions") ? raw : raw + "/chat/completions"
             guard let url = URL(string: full) else { return nil }
             // The API key travels in a header, so cleartext is only acceptable
-            // to a server on this machine.
-            if url.scheme?.lowercased() != "https" {
+            // to a server on this machine and only over plain HTTP.
+            let scheme = url.scheme?.lowercased()
+            if scheme != "https" {
                 let host = url.host?.lowercased()
-                guard host == "localhost" || host == "127.0.0.1" || host == "::1" else {
+                guard scheme == "http",
+                      host == "localhost" || host == "127.0.0.1" || host == "::1" else {
                     return nil
                 }
             }

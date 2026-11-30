@@ -862,7 +862,7 @@ struct SettingsView: View {
             DlCard {
                 VStack(alignment: .leading, spacing: 0) {
                     Eyebrow(text: "Meeting load").padding(.bottom, 4)
-                    Text("Weeks run Monday to Friday and load is measured against a fixed 40-hour week, so weeks stay comparable.")
+                    Text("Weeks use your workdays from Schedule. Load is measured against a fixed 40-hour week, so weeks stay comparable.")
                         .font(.system(size: 11.5))
                         .foregroundStyle(DL.muted)
                         .fixedSize(horizontal: false, vertical: true)

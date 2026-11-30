@@ -4,6 +4,7 @@ public final class Store {
     public let directory: URL
     public let stateURL: URL
     public var backupURL: URL { directory.appendingPathComponent("state.backup.json") }
+    public var hasBackup: Bool { FileManager.default.fileExists(atPath: backupURL.path) }
     /// Real data is parked here while sample data is loaded, so clearing the
     /// samples restores it instead of destroying it.
     public var demoBackupURL: URL { directory.appendingPathComponent("state.pre-demo.json") }
@@ -190,11 +191,13 @@ public final class Store {
         try? FileManager.default.removeItem(at: demoBackupURL)
     }
 
-    /// Copy the backup over state.json and return the restored state.
+    /// Copy the backup over state.json and return the restored state. The
+    /// caller must not switch to it unless the write actually landed, so a
+    /// failed write returns nil and leaves the current file alone.
     public func restoreBackup() -> AppState? {
         flush()
         guard let restored = loadBackup() else { return nil }
-        _ = save(restored)
+        guard save(restored) else { return nil }
         lastLoadNote = "Restored from the last backup."
         return restored
     }

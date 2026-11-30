@@ -81,13 +81,25 @@ struct BreakSession: Identifiable {
     var effectiveEnd: Date { endsAt.addingTimeInterval(pausedSeconds) }
     var isPaused: Bool { pausedAt != nil }
 
+    /// All paused time, including a pause still running at `now`.
+    func totalPausedSeconds(at now: Date) -> TimeInterval {
+        pausedSeconds + (pausedAt.map { max(0, now.timeIntervalSince($0)) } ?? 0)
+    }
+
+    /// The wall-clock end, including a pause that is still running.
+    func endTime(at now: Date) -> Date {
+        endsAt.addingTimeInterval(totalPausedSeconds(at: now))
+    }
+
     func secondsRemaining(at now: Date) -> Int {
         let extra = pausedAt.map { now.timeIntervalSince($0) } ?? 0
         return max(0, Int(effectiveEnd.addingTimeInterval(extra).timeIntervalSince(now).rounded()))
     }
 
     var secondsRemaining: Int { secondsRemaining(at: Date()) }
-    var minutes: Int { max(1, Int((effectiveEnd.timeIntervalSince(startedAt) / 60).rounded())) }
+    /// The planned length of the block. Pauses move the wall-clock end but do
+    /// not make the activity longer; extending the timer does.
+    var minutes: Int { max(1, Int((endsAt.timeIntervalSince(startedAt) / 60).rounded())) }
 
     var snapshot: SessionSnapshot {
         SessionSnapshot(running: true, startedAt: startedAt, endsAt: endsAt,
@@ -95,9 +107,9 @@ struct BreakSession: Identifiable {
     }
 
     func progress(at now: Date) -> Double {
-        let total = effectiveEnd.timeIntervalSince(startedAt)
+        let total = endTime(at: now).timeIntervalSince(startedAt)
         guard total > 0 else { return 0 }
-        let elapsed = now.timeIntervalSince(startedAt) - pausedSeconds
+        let elapsed = now.timeIntervalSince(startedAt) - totalPausedSeconds(at: now)
         return min(1, max(0, elapsed / total))
     }
 
@@ -177,6 +189,8 @@ final class AppModel: ObservableObject {
     /// The day shown in the activity editor.
     @Published var activitiesDayKey: String = DayKey.make(Date())
     @Published var reflectionDayKey: String = DayKey.make(Date())
+    /// Why the check-in window opened, so its heading matches the prompt.
+    @Published var checkInSource: CheckInSource = .manual
     @Published var pendingWrapUpDay: String?
     @Published var isPopoverOpen = false
     @Published var lastSyncedText = ""
@@ -504,7 +518,10 @@ final class AppModel: ObservableObject {
     private func autoStartIfNeeded() {
         guard state.settings.autoStartDay else { return }
         let key = todayKey()
-        guard state.day(key) == nil else { return }
+        // A day record can exist before the day starts (a manual activity, a
+        // sample-day edit). That must not block auto-start.
+        let existing = state.day(key)
+        guard existing?.start == nil, existing?.isOff != true else { return }
         guard let range = state.settings.workRange(for: now) else { return }
         guard now >= range.start, now < range.end else { return }
         guard !state.settings.isConfiguredOffDay(now) else { return }
@@ -748,6 +765,14 @@ extension AppModel {
         let key = todayKey()
         var day = state.day(key) ?? WorkDay(dayKey: key, date: now, targets: state.settings.targets)
         guard day.start == nil else { return }
+        // A day marked off before it started still carries that marker and an
+        // end time. Starting it is an explicit "I'm working", so clear both.
+        if day.isOff || state.offDays.contains(key) {
+            day.isOff = false
+            state.offDays.removeAll { $0 == key }
+        }
+        day.end = nil
+        day.endSource = nil
         day.start = now
         day.startSource = auto ? .auto : .manual
         day.targets = state.settings.targets
@@ -763,7 +788,7 @@ extension AppModel {
            state.checkIns(on: key).isEmpty,
            lastMorningCheckInDay != key {
             lastMorningCheckInDay = key
-            requestWindow?(.checkIn)
+            openCheckIn(source: .morning)
         }
     }
 
@@ -844,11 +869,6 @@ extension AppModel {
         }
         updateDay(day)
         save()
-    }
-
-    func openDay(_ dayKey: String) {
-        summaryTab = .day
-        requestWindow?(.summaries)
     }
 
     func windDownTime() -> Date {
@@ -1075,19 +1095,21 @@ extension AppModel {
     /// session early and counts the confirmed window so far.
     func endSession() {
         guard let active = session else { return }
-        let endedAt = min(now, active.effectiveEnd)
+        // Ending while paused must not credit the current pause either.
+        let paused = active.totalPausedSeconds(at: now)
+        let endedAt = min(now, active.endsAt.addingTimeInterval(paused))
         let planned = max(1, Int((active.endsAt.timeIntervalSince(active.startedAt) / 60).rounded()))
         let minutes = SessionTiming.confirmedMinutes(startedAt: active.startedAt,
                                                       endedAt: endedAt,
                                                       plannedMinutes: planned,
-                                                      pausedSeconds: active.pausedSeconds)
+                                                      pausedSeconds: paused)
         session = nil
         syncLiveSession()
         sessionSecondsRemaining = 0
         SoundPlayer.breakEnd(enabled: state.settings.sounds)
         completeBreak(eventID: active.eventID, outcome: .done, verifiedBy: .confirm,
                       minutes: minutes, kind: active.kind, endedAt: endedAt,
-                      pausedSeconds: active.pausedSeconds)
+                      pausedSeconds: paused)
         toast = "\(active.exercise.displayTitle) · \(minutes) min counted."
         notifications.clearSessionNotifications()
         closeSessionWindow()
@@ -1295,7 +1317,7 @@ extension AppModel {
                 && state.settings.checkInAfterLunch
                 && state.checkIns(on: todayKey()).count < 2
                 && now.hour >= 12 {
-                requestWindow?(.checkIn)
+                openCheckIn(source: .afterLunch)
             }
         } else if outcome == .skipped {
             if eventKey == todayKey() {
@@ -1592,9 +1614,11 @@ extension AppModel {
         guard !pool.isEmpty else { return [] }
         let metrics = Summarizer.metrics(dayKey: dayKey, state: state)
         var picks: [String] = []
-        let seed = abs(dayKey.hashValue)
+        // A stable hash keeps the same prompts for a day across launches;
+        // String.hashValue is seeded per process.
+        let seed = dayKey.utf8.reduce(UInt32(5381)) { ($0 &* 33) &+ UInt32($1) }
         for i in 0..<3 {
-            picks.append(pool[(seed + i * 3) % pool.count])
+            picks.append(pool[(Int(seed) + i * 3) % pool.count])
         }
         if let word = metrics.moodWord, !word.isEmpty {
             picks[0] = "You felt \(word.lowercased()) today. What shaped that?"
@@ -1607,6 +1631,11 @@ extension AppModel {
     func openReflection(dayKey: String? = nil) {
         reflectionDayKey = dayKey ?? pendingWrapUpDay ?? todayKey()
         requestWindow?(.reflection)
+    }
+
+    func openCheckIn(source: CheckInSource = .manual) {
+        checkInSource = source
+        requestWindow?(.checkIn)
     }
 
     func openJournal() {
@@ -1810,7 +1839,15 @@ extension AppModel {
         guard state.settings.garmin.connected else { return }
         // Sample data is already a complete year; never overwrite it with a sync.
         guard !state.settings.showDemoData else { return }
-        guard !garminBusy, let client = garminClient else { return }
+        guard !garminBusy else { return }
+        guard let client = garminClient else {
+            let message = "The Garmin helper is missing. Reinstall Dayline or run scripts/setup-garmin.sh."
+            if state.settings.garmin.lastError != message {
+                state.settings.garmin.lastError = message
+                dirty = true
+            }
+            return
+        }
         guard let tokens = Keychain.get("garmin.tokens") else {
             state.settings.garmin.connected = false
             state.settings.garmin.lastError = "Not signed in. Sign in again in Settings → Garmin."
@@ -1828,7 +1865,14 @@ extension AppModel {
             } catch {
                 await MainActor.run {
                     DaylineLog.garmin.error("Sync failed: \(error.localizedDescription, privacy: .public)")
-                    state.settings.garmin.lastError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                    if let garmin = error as? GarminError, case .notSignedIn = garmin {
+                        // Retrying every interval cannot fix a rejected token;
+                        // stop claiming a connection the helper does not have.
+                        state.settings.garmin.connected = false
+                        state.settings.garmin.lastError = "Not signed in to Garmin. Sign in again in Settings → Garmin."
+                    } else {
+                        state.settings.garmin.lastError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                    }
                     garminBusy = false
                     health.isOffline = true
                     dirty = true
@@ -1932,10 +1976,12 @@ extension AppModel {
     }
 
     func disconnectGarmin() {
-        Keychain.delete("garmin.tokens")
+        let removed = Keychain.delete("garmin.tokens") || Keychain.get("garmin.tokens") == nil
         state.settings.garmin.connected = false
         state.settings.garmin.lastLoginAt = nil
-        state.settings.garmin.lastError = nil
+        state.settings.garmin.lastError = removed
+            ? nil
+            : "Signed out, but macOS refused to remove the saved token from the Keychain."
         save()
     }
 
@@ -2061,12 +2107,12 @@ extension AppModel {
 
     func weeklyInsightIfNeeded() {
         guard state.settings.ai.weeklyInsights else { return }
-        let week = InsightPeriod.week(containing: now.adding(days: -1))
+        // Wait for the last configured workday instead of assuming Friday:
+        // a Tuesday–Saturday week is ready on Saturday, and a Sunday workday
+        // still belongs to the week that started on Monday.
+        guard let week = InsightPeriod.due(state: state, now: now) else { return }
         let label = DayKey.make(week.start)
         guard state.lastWeeklyInsightWeek != label else { return }
-        let weekday = DayKey.weekday(now)
-        let endOfWeek = weekday == 1 || weekday == 6 || weekday == 7
-        guard endOfWeek, now.hour >= 15 else { return }
         guard state.journal.count >= 3, !aiBusy else { return }
         // The week is only recorded when the request succeeds. Retry a
         // transient failure, but not on every tick.
@@ -2441,8 +2487,12 @@ extension AppModel {
             toast = "Clear the sample data first, then restore a backup if you still need to."
             return
         }
-        guard let restored = store.restoreBackup() else {
+        guard store.hasBackup else {
             toast = "No backup to restore yet."
+            return
+        }
+        guard let restored = store.restoreBackup() else {
+            toast = store.lastSaveError ?? "The backup could not be restored."
             return
         }
         state = restored

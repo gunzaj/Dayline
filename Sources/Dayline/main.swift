@@ -389,7 +389,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         case "main": show(.main)
         case "activities": model.mainSection = .activities; show(.main)
         case "reflection": model.openReflection()
-        case "checkin": show(.checkIn)
+        case "checkin": model.checkInSource = .manual; show(.checkIn)
         case "popover": togglePopover()
         case "overlay": showOverlay()
         case "session": model.startBreakNow()
@@ -459,7 +459,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             window.contentView = NSHostingView(rootView: SettingsView().environmentObject(model).daylineTheme())
         case .checkIn:
             window = makeWindow(title: "How are you doing?", size: NSSize(width: 520, height: 680), route: route)
-            window.contentView = NSHostingView(rootView: CheckInView(source: .manual).environmentObject(model).daylineTheme())
+            window.contentView = NSHostingView(rootView: CheckInView().environmentObject(model).daylineTheme())
         case .journal, .plan, .summaries, .insight, .meetings, .session:
             return
         }

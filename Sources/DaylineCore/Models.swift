@@ -600,6 +600,15 @@ public struct WorkDay: Codable, Identifiable, Hashable, Sendable {
 
     public var isRunning: Bool { start != nil && end == nil }
     public var isFinished: Bool { end != nil }
+
+    /// True when the day carries anything beyond an untouched record with its
+    /// targets. Deleting the last activity can leave such a record behind, and
+    /// it must not make the day look worked.
+    public var hasRecordedContent: Bool {
+        var blank = WorkDay(dayKey: dayKey, date: Date(timeIntervalSince1970: 0))
+        blank.targets = targets
+        return self != blank
+    }
 }
 
 public enum BreakOutcome: String, Codable, Sendable {

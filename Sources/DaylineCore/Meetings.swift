@@ -194,7 +194,7 @@ public struct MeetingComparison: Hashable, Sendable {
     public var hasPrevious: Bool
 
     /// True only when there is something to compare: at least one finished
-    /// weekday this week and at least one meeting on the matching day last week.
+    /// workday this week and at least one meeting on the matching day last week.
     public var hasComparison: Bool { completedWeekdays > 0 && hasPrevious }
 
     public var deltaMinutes: Int { currentMinutes - previousMinutes }
@@ -206,7 +206,7 @@ public struct MeetingComparison: Hashable, Sendable {
     public var isFlat: Bool { deltaMinutes == 0 }
 
     public var summary: String {
-        guard completedWeekdays > 0 else { return "No completed weekdays yet this week." }
+        guard completedWeekdays > 0 else { return "No completed workdays yet this week." }
         guard hasPrevious else { return "No comparable meetings on those days last week." }
         if isFlat { return "Same as the same days last week." }
         let sign = deltaMinutes > 0 ? "+" : "−"
@@ -304,7 +304,20 @@ public enum Meetings {
     }
 
     public static func weekEnd(for weekStart: Date, calendar: Calendar = .current) -> Date {
-        DayKey.adding(days: 5, to: weekStart, calendar: calendar)
+        DayKey.adding(days: 7, to: weekStart, calendar: calendar)
+    }
+
+    /// True once every configured workday in the week has ended. A Monday–Friday
+    /// week is complete from Saturday morning; a Tuesday–Saturday week stays
+    /// open through Saturday, and a week with no workdays is always complete.
+    public static func isWeekComplete(now: Date, settings: AppSettings,
+                                      calendar: Calendar = .current) -> Bool {
+        let monday = DayKey.monday(of: now, calendar: calendar)
+        return (0..<7).allSatisfy { offset in
+            let date = DayKey.adding(days: offset, to: monday, calendar: calendar)
+            if settings.schedule(for: date, calendar: calendar) == nil { return true }
+            return DayKey.adding(days: 1, to: date, calendar: calendar) <= now
+        }
     }
 
     // MARK: Eligibility
@@ -422,14 +435,17 @@ public enum Meetings {
         let conflicts = overlapStats(allIntervals)
         let actualTalkMinutes = merge(sessions).reduce(0) { $0 + $1.minutes }
 
-        var days: [MeetingDayStats] = []
-        for offset in 0..<5 {
+        // Show every configured workday plus any day that has a meeting, so a
+        // Tuesday–Saturday schedule keeps Saturday and a one-off weekend call
+        // is not silently dropped from the totals.
+        var allDays: [MeetingDayStats] = []
+        for offset in 0..<7 {
             let date = DayKey.adding(days: offset, to: weekStart, calendar: calendar)
             let dayRange = TimeRange(start: date,
                                      end: DayKey.adding(days: 1, to: date, calendar: calendar))
             let clipped = allIntervals.compactMap { $0.intersection(dayRange) }
             let dayKey = DayKey.make(date, calendar: calendar)
-            days.append(MeetingDayStats(
+            allDays.append(MeetingDayStats(
                 dayKey: dayKey,
                 date: date,
                 acceptedMeetings: acceptedEvents.filter { DayKey.make($0.start, calendar: calendar) == dayKey }.count,
@@ -439,6 +455,11 @@ public enum Meetings {
                     .reduce(0) { $0 + $1.minutes },
                 conflictCount: overlapStats(clipped).count
             ))
+        }
+        let days = allDays.filter { day in
+            settings.schedule(for: day.date, calendar: calendar) != nil
+                || day.acceptedMeetings > 0 || day.tentativeMeetings > 0
+                || day.occupiedMinutes > 0 || day.adHocMinutes > 0
         }
 
         let exceptions = relevant.compactMap { event -> MeetingException? in
@@ -493,7 +514,7 @@ public enum Meetings {
         let next = weekStats(weekStart: nextMonday, events: events, talkSessions: talk,
                              settings: settings, now: now, calendar: calendar)
 
-        // Compare only weekdays that have ended. Today is still running, so it
+        // Compare only days that have ended. Today is still running, so it
         // would make this week look lighter than the same day last week.
         let todayStart = calendar.startOfDay(for: now)
         let lastWeekCutoff = DayKey.adding(days: -7, to: todayStart, calendar: calendar)
@@ -510,9 +531,10 @@ public enum Meetings {
 
         // History is completed weeks only. The running week has its own cards,
         // and mixing a forecast into a bar chart of finished weeks reads wrong.
-        // On the weekend the week has finished, so it moves into history.
-        let weekday = calendar.component(.weekday, from: now)
-        let historyEnd = (weekday == 1 || weekday == 7) ? thisMonday : lastMonday
+        // The week moves into history once its last configured workday is over.
+        let historyEnd = isWeekComplete(now: now, settings: settings, calendar: calendar)
+            ? thisMonday
+            : lastMonday
         var history: [MeetingWeekStats] = []
         if let earliest = earliestWeekStart(state: state, calendar: calendar) {
             var cursor = earliest
@@ -533,7 +555,7 @@ public enum Meetings {
                                fixedWeekMinutes: fixedWeekMinutes, generatedAt: now)
     }
 
-    /// Occupied minutes on weekdays that ended before `dayStart`.
+    /// Occupied minutes on days that ended before `dayStart`.
     public static func completedMinutes(_ week: MeetingWeekStats, before dayStart: Date) -> Int {
         week.days.filter { $0.date < dayStart }.reduce(0) { $0 + $1.occupiedMinutes }
     }
@@ -544,9 +566,8 @@ public enum Meetings {
     public static func freezeCompletedWeeks(in state: inout AppState, now: Date,
                                             calendar: Calendar = .current) -> Bool {
         let thisMonday = DayKey.monday(of: now, calendar: calendar)
-        let weekday = calendar.component(.weekday, from: now)
-        let weekend = weekday == 1 || weekday == 7
-        let lastComplete = weekend ? thisMonday
+        let lastComplete = isWeekComplete(now: now, settings: state.settings, calendar: calendar)
+            ? thisMonday
             : DayKey.adding(days: -7, to: thisMonday, calendar: calendar)
         guard let earliest = earliestWeekStart(state: state, calendar: calendar),
               earliest <= lastComplete else { return false }

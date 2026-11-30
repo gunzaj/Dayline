@@ -607,7 +607,7 @@ struct PopoverView: View {
         HStack(spacing: 8) {
             Button("New entry") { model.openJournal() }
                 .buttonStyle(SecondaryButtonStyle())
-            Button("Check in") { model.requestWindow?(.checkIn) }
+            Button("Check in") { model.openCheckIn() }
                 .buttonStyle(SecondaryButtonStyle())
             Spacer()
             if model.today == nil || model.today?.start == nil {

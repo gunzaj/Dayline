@@ -400,6 +400,7 @@ final class CalendarService: ObservableObject {
 @MainActor
 final class NotificationService: NSObject, UNUserNotificationCenterDelegate, ObservableObject {
     static let breakCategory = "DAYLINE_BREAK"
+    static let lunchCategory = "DAYLINE_LUNCH"
     static let windDownCategory = "DAYLINE_WINDDOWN"
     static let standingCategory = "DAYLINE_STANDING"
     static let sessionCategory = "DAYLINE_SESSION_END"
@@ -457,7 +458,11 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, Obs
         let discard = UNNotificationAction(identifier: "DISCARD", title: "Don't count", options: [])
         let session = UNNotificationCategory(identifier: Self.sessionCategory,
                                              actions: [count, discard], intentIdentifiers: [], options: [])
-        center.setNotificationCategories([breakCategory, windDown, standing, session])
+        // A lunch reminder is not a due break; its actions must not start or
+        // snooze whichever break happens to be next.
+        let lunch = UNNotificationCategory(identifier: Self.lunchCategory,
+                                           actions: [], intentIdentifiers: [], options: [])
+        center.setNotificationCategories([breakCategory, lunch, windDown, standing, session])
         refreshStatus()
     }
 
@@ -600,7 +605,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, Obs
         content.title = "Lunch window opens soon"
         content.body = body
         content.sound = nil
-        content.categoryIdentifier = Self.breakCategory
+        content.categoryIdentifier = Self.lunchCategory
         let request = UNNotificationRequest(identifier: "lunch-\(DayKey.make(Date()))",
                                             content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request)

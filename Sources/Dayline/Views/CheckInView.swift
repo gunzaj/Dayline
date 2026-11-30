@@ -11,7 +11,7 @@ final class CheckInUI: ObservableObject {
 
 struct CheckInView: View {
     @EnvironmentObject private var model: AppModel
-    let source: CheckInSource
+    private var source: CheckInSource { model.checkInSource }
 
     @StateObject private var ui = CheckInUI()
 

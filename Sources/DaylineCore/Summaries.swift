@@ -98,6 +98,7 @@ public struct DayMetrics: Identifiable, Hashable, Sendable {
     public var id: String { dayKey }
     public var goalsHit: Int { goals.filter(\.hit).count }
     public var goalsTotal: Int { goals.count }
+
     /// Standing and walking are one bucket. `walkingMinutes` remains for
     /// backward-compatible decoding only and is never added again.
     public var movedMinutes: Int { standingMinutes }
@@ -120,7 +121,9 @@ public struct WeekSummary: Sendable {
     public var streaks: [Streak]
     public var insights: [Insight]
 
-    public var workedDays: [DayMetrics] { days.filter { $0.hasData && $0.isWorkday } }
+    /// Days that count toward the week's totals. A one-off weekend session
+    /// counts; an explicitly marked day off does not.
+    public var workedDays: [DayMetrics] { days.filter { $0.hasData && !$0.isOff } }
 
     public var moodTrend: [(String, MoodQuadrant?)] {
         days.map { (Fmt.weekdayShort.string(from: $0.date), $0.quadrant) }
@@ -177,7 +180,8 @@ public enum Summarizer {
         let lunch = max(day?.lunchMinutes ?? 0, done.filter { $0.kind == .lunch }.map(\.minutes).max() ?? 0)
         let isWorkday = state.settings.schedule(for: date) != nil
         let isOff = state.isOffDay(dayKey)
-        let hasData = day != nil || !checkIns.isEmpty || !entries.isEmpty || !breaks.isEmpty
+        let hasData = (day?.hasRecordedContent ?? false)
+            || !checkIns.isEmpty || !entries.isEmpty || !breaks.isEmpty
 
         let stressAvg = stresses.isEmpty ? daily?.stressAverage : stresses.reduce(0, +) / max(1, stresses.count)
         let stressMax = stresses.max()
@@ -329,7 +333,9 @@ public enum Summarizer {
                 let metrics = metrics(dayKey: key, state: state, index: index)
                 let cell = HeatmapCell(
                     dayKey: key, date: date,
-                    isOff: metrics.isOff || !metrics.isWorkday,
+                    // A weekend session is real work even on a Monday–Friday
+                    // schedule. Only an empty non-workday looks like a day off.
+                    isOff: metrics.isOff || (!metrics.isWorkday && !metrics.hasData),
                     goals: metrics.goalsHit,
                     quadrant: metrics.quadrant,
                     energy: metrics.energy, mood: metrics.mood,

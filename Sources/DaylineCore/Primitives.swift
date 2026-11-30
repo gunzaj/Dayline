@@ -153,7 +153,7 @@ public enum DayKey {
         return w == 1 || w == 7
     }
 
-    /// Monday-based index 0...4 for a weekday.
+    /// Monday-based index 0...6 for a weekday (0 = Monday, 6 = Sunday).
     public static func mondayIndex(_ date: Date, calendar: Calendar = .current) -> Int {
         (weekday(date, calendar: calendar) + 5) % 7
     }
