@@ -117,9 +117,11 @@ struct PlanView: View {
                 }
             }
             VStack(spacing: 0) {
+                let focusID = focusItemID(plan)
                 ForEach(Array(plan.timeline.enumerated()), id: \.element.id) { index, item in
                     let current = item.start <= model.now && item.end > model.now
                     let past = item.end <= model.now
+                    let focused = item.id == focusID
                     HStack(alignment: .top, spacing: 10) {
                         VStack(alignment: .trailing, spacing: 1) {
                             Text(Fmt.time.string(from: item.start))
@@ -145,10 +147,12 @@ struct PlanView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
                                 Text(item.title)
-                                    .font(.system(size: 12.5, weight: current ? .semibold : .regular))
-                                    .foregroundStyle(past ? DL.muted : (current ? DL.ink : DL.ink.opacity(0.92)))
+                                    .font(.system(size: 12.5, weight: focused ? .semibold : .regular))
+                                    .foregroundStyle(past ? DL.muted : (focused ? DL.ink : DL.ink.opacity(0.92)))
                                 if current {
                                     Chip(text: "Now", style: .accent)
+                                } else if focused {
+                                    Chip(text: "Next", style: .plain)
                                 } else if past && item.kind == .meeting {
                                     Chip(text: "Done", style: .plain)
                                 }
@@ -163,14 +167,36 @@ struct PlanView: View {
                                     .foregroundStyle(DL.muted)
                             }
                         }
-                        .padding(.bottom, 12)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(focused ? DL.accentSoft : Color.clear)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(focused ? DL.accentBorder : Color.clear, lineWidth: 1)
+                        )
+                        .padding(.bottom, 8)
                     }
+                    .opacity(past ? 0.55 : 1)
                 }
             }
             .padding(12)
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
         }
+    }
+
+    /// The row that holds the eye: whatever runs right now, or the next thing
+    /// when the clock sits in a gap. Dimming the past only reads as a timeline
+    /// when there is always something lit up ahead.
+    private func focusItemID(_ plan: DayPlan) -> PlanItem.ID? {
+        if let current = plan.timeline.first(where: { $0.start <= model.now && $0.end > model.now }) {
+            return current.id
+        }
+        return plan.timeline.first(where: { $0.start > model.now })?.id
     }
 
     private func protectionCards(_ plan: DayPlan) -> some View {

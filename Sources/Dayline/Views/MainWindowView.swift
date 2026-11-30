@@ -108,7 +108,8 @@ struct OverviewView: View {
                 statusCard
                 HStack(spacing: 12) {
                     StatCard(value: Fmt.compactDuration(metrics.movedMinutes),
-                             label: "standing / walking · target \(Fmt.compactDuration(targets.standingMinutes))")
+                             label: "standing / walking · target \(Fmt.compactDuration(targets.standingMinutes))",
+                             tint: metrics.standingGoalHit ? DL.calm : Color.textPrimary)
                     StatCard(value: "\(metrics.breaksTaken)",
                              label: "breaks · \(metrics.breaksSkipped) skipped")
                     StatCard(value: "\(metrics.lunchMinutes) min", label: "lunch away")

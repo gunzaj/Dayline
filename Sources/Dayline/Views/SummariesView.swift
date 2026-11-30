@@ -114,7 +114,9 @@ struct SummariesView: View {
             }
 
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
-                StatCard(value: Fmt.compactDuration(metrics.movedMinutes), label: "standing / walking · \(targets.standingMinutes) min target")
+                StatCard(value: Fmt.compactDuration(metrics.movedMinutes),
+                         label: "standing / walking · \(targets.standingMinutes) min target",
+                         tint: metrics.standingGoalHit ? DL.calm : Color.textPrimary)
                 StatCard(value: "\(metrics.breaksTaken)", label: "breaks · \(metrics.breaksSkipped) skipped · \(metrics.snoozes) snoozed")
                 StatCard(value: "\(metrics.lunchMinutes) min", label: "lunch away · \(metrics.lunchMinutes >= targets.lunchMinutes ? "protected" : "missed")")
                 StatCard(value: Fmt.compactDuration(metrics.longestSeatedMinutes), label: "longest seated stretch")

@@ -105,6 +105,10 @@ public struct DayMetrics: Identifiable, Hashable, Sendable {
     public var meetingHours: Double { Double(meetingMinutes) / 60.0 }
 
     public func goal(_ kind: GoalKind) -> GoalResult? { goals.first { $0.goal == kind } }
+
+    /// The standing/walking target is the one number that shows up as a plain
+    /// stat card on several screens, so keep the hit test in one place.
+    public var standingGoalHit: Bool { goal(.standing)?.hit ?? false }
 }
 
 public struct Streak: Identifiable, Hashable, Sendable {

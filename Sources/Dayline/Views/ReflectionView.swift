@@ -93,7 +93,9 @@ struct ReflectionView: View {
 
     private var summaryGrid: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
-            StatCard(value: Fmt.compactDuration(metrics.movedMinutes), label: "standing / walking · target \(Fmt.compactDuration(targets.standingMinutes))")
+            StatCard(value: Fmt.compactDuration(metrics.movedMinutes),
+                     label: "standing / walking · target \(Fmt.compactDuration(targets.standingMinutes))",
+                     tint: metrics.standingGoalHit ? DL.calm : Color.textPrimary)
             StatCard(value: "\(metrics.breaksTaken)", label: "breaks · \(metrics.breaksSkipped) skipped · \(metrics.snoozes) snoozed")
             StatCard(value: "\(metrics.lunchMinutes) min", label: metrics.lunchMinutes >= targets.lunchMinutes ? "lunch away · protected" : "lunch · under target")
             StatCard(value: Fmt.compactDuration(metrics.longestSeatedMinutes), label: "longest seated stretch")
