@@ -40,6 +40,7 @@ Command Line Tools alone; no Xcode project, no external Swift packages.
 make test     # swift build + 165 behavioural checks + release build
 make build    # dist/Dayline.app, ad-hoc signed
 make install  # copy to /Applications and launch
+make dmg      # dist/Dayline-<version>-<arch>.dmg, drag to Applications
 ```
 
 To try it without waiting for real data:
@@ -50,6 +51,20 @@ make run      # launches dist/Dayline.app with a year of sample data
 
 Sample data is written only when the store is empty. `DAYLINE_DEMO=1` is the
 switch.
+
+## Release
+
+Version 1.2 (`CFBundleVersion` 4). `make test` must pass before packaging; the
+DMG is built from the same release binary:
+
+```sh
+make test
+make dmg      # dist/Dayline-1.2-arm64.dmg
+```
+
+The app is ad-hoc signed, not notarised. On another Mac, right-click the app
+and choose Open the first time, or approve it in System Settings → Privacy &
+Security. Release notes live in `CHANGELOG.md`.
 
 ## Garmin (optional)
 
