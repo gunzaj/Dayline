@@ -128,6 +128,13 @@ struct GarminMFARequest: Identifiable {
     var clientState: String
 }
 
+/// The small "custom minutes" sheet behind an activity the picker offers.
+struct ActivityStartDraft: Identifiable {
+    var id = UUID()
+    var exerciseID: String
+    var minutes: Int
+}
+
 struct PendingConfirmation: Identifiable {
     var id: String { eventID }
     var eventID: String
@@ -186,6 +193,8 @@ final class AppModel: ObservableObject {
     @Published var summaryTab: SummaryTab = .day
     @Published var settingsTab: SettingsTab = .schedule
     @Published var mainSection: MainSection = .overview
+    /// Set when an activity is picked without a preset length.
+    @Published var activityDraft: ActivityStartDraft?
     /// The day shown in the activity editor.
     @Published var activitiesDayKey: String = DayKey.make(Date())
     @Published var reflectionDayKey: String = DayKey.make(Date())
@@ -681,7 +690,8 @@ final class AppModel: ObservableObject {
         let plan = Planner.plan(events: events, date: now, settings: state.settings)
         var next = BreakEngine.decide(now: now, day: day, settings: state.settings, plan: plan,
                                       health: health, media: media,
-                                      activeBreak: session != nil || pendingConfirmation != nil)
+                                      activeBreak: session != nil || pendingConfirmation != nil,
+                                      activeKind: session?.kind)
         if let suggestion = next.suggestedStandingCall {
             let handled = state.breaks(on: key).contains { $0.sourceEventID == suggestion.event.id }
             let dismissed = state.isStandingEventDismissed(suggestion.event.id)
@@ -850,7 +860,7 @@ extension AppModel {
 
     func toggleOffToday() {
         guard session == nil else {
-            toast = "Finish or stop the break first."
+            toast = "Finish or stop the \(session?.kind.shortTitle.lowercased() ?? "session") first."
             return
         }
         let key = todayKey()
@@ -908,6 +918,35 @@ extension AppModel {
         guard let exercise = ExerciseLibrary.forKind(kind, settings: state.settings).first else { return }
         startBreak(exercise: exercise, kind: kind, plannedAt: now, minutes: nil,
                    meetingTitle: nil)
+    }
+
+    /// Starts any activity on demand, not just the one the engine picked. The
+    /// length comes from the picker; the seated reset, goal credits and the
+    /// next due break behave exactly as they do for a suggested break.
+    func startActivity(id exerciseID: String, minutes: Int) {
+        guard let exercise = activityChoices.first(where: { $0.id == exerciseID }) else {
+            toast = "That activity is not available."
+            return
+        }
+        guard today?.start != nil, today?.end == nil else {
+            activityDraft = nil
+            toast = "Start the day first."
+            return
+        }
+        activityDraft = nil
+        startBreak(exercise: exercise, kind: exercise.kind, plannedAt: now,
+                   minutes: max(1, minutes), meetingTitle: nil)
+    }
+
+    /// Opens the custom-minutes sheet for an activity that has no preset the
+    /// user wants. The picker lives in the main window, so bring it forward.
+    func openActivityPicker(exerciseID: String, minutes: Int? = nil) {
+        guard let exercise = activityChoices.first(where: { $0.id == exerciseID }) else { return }
+        closePopover?()
+        mainSection = .overview
+        requestWindow?(.main)
+        activityDraft = ActivityStartDraft(exerciseID: exercise.id,
+                                           minutes: minutes ?? exercise.minutesLow)
     }
 
     func startBreak(exercise: ExerciseDef, kind: BreakKind, plannedAt: Date,
@@ -1370,6 +1409,23 @@ extension AppModel {
     /// would not suggest right now.
     var loggableExercises: [ExerciseDef] {
         ExerciseLibrary.everything(settings: state.settings)
+    }
+
+    /// Activities in the picker's order: blocks first, then short breaks.
+    /// Customizations are applied here so a tuned rhythm or length is what the
+    /// session actually uses.
+    var activityChoices: [ExerciseDef] {
+        let priority: [BreakKind] = [.standingBlock, .walkingPad, .lunch, .boxBreathing,
+                                     .squats, .standUpStretch, .matMobility,
+                                     .balanceBoard, .gripSets, .custom]
+        return loggableExercises
+            .map { state.settings.resolved($0) }
+            .sorted { lhs, rhs in
+                let left = priority.firstIndex(of: lhs.kind) ?? priority.count
+                let right = priority.firstIndex(of: rhs.kind) ?? priority.count
+                if left != right { return left < right }
+                return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+            }
     }
 
     private func customCountsAsStanding(exerciseID: String) -> Bool? {

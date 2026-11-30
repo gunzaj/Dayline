@@ -153,6 +153,7 @@ public enum BreakEngine {
                               health: HealthSnapshot,
                               media: MediaState,
                               activeBreak: Bool,
+                              activeKind: BreakKind? = nil,
                               calendar: Calendar = .current) -> BreakDecision {
         let workRange = plan.map { TimeRange(start: $0.workStart, end: $0.workEnd) }
             ?? settings.workRange(for: now, calendar: calendar)
@@ -206,8 +207,9 @@ public enum BreakEngine {
         }
         if activeBreak {
             var d = base(.inBreak)
-            d.menuLabel = "In break"
-            d.why = "Guided session in progress."
+            d.kind = activeKind
+            d.menuLabel = activeKind?.sessionLabel ?? "In break"
+            d.why = activeKind?.sessionNote ?? "Guided session in progress."
             d.step = .none
             return d
         }

@@ -34,7 +34,7 @@ struct SessionView: View {
             } else {
                 VStack(spacing: 10) {
                     Image(systemName: "checkmark.circle.fill").font(.system(size: 36)).foregroundStyle(DL.calm)
-                    Text("Break finished").font(.system(size: 16, weight: .semibold))
+                    Text("Session finished").font(.system(size: 16, weight: .semibold))
                     Text("You can close this window.").font(.system(size: 12)).foregroundStyle(DL.muted)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -88,7 +88,7 @@ struct SessionView: View {
         return VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Kicker(text: session.isLunch ? "Lunch away from desk" : "Guided break")
+                    Kicker(text: session.kind.isBreakSession ? "Guided break" : session.kind.title)
                     Text(session.exercise.name)
                         .font(.system(size: 26, weight: .bold))
                         .tracking(-0.4)
@@ -201,8 +201,10 @@ struct SessionView: View {
         switch exercise.guidance {
         case .breathingSquare:
             guard let breath = exercise.breath else { return exercise.steps }
-            return ["Inhale \(breath.inhale)", "Hold \(breath.hold)",
-                    "Exhale \(breath.exhale)", "Hold \(breath.holdAfterExhale)"]
+            return ["Inhale \(breath.inhale) · top side",
+                    "Hold \(breath.hold) · right side",
+                    "Exhale \(breath.exhale) · bottom side",
+                    "Hold \(breath.holdAfterExhale) · left side"]
         case .intervalTimer:
             guard let interval = exercise.interval else { return exercise.steps }
             return ["\(interval.work) s rock, \(interval.rest) s rest",
@@ -496,8 +498,9 @@ struct SessionView: View {
         switch exercise.guidance {
         case .breathingSquare:
             let pattern = exercise.breath ?? .box
-            return "Follow the square. \(pattern.inhale) in, \(pattern.hold) hold, "
-                + "\(pattern.exhale) out, \(pattern.holdAfterExhale) hold."
+            return "Follow the square clockwise, starting at the top left. "
+                + "\(pattern.inhale) in on the top, \(pattern.hold) hold on the right, "
+                + "\(pattern.exhale) out on the bottom, \(pattern.holdAfterExhale) hold on the left."
         case .repCounter:
             return "Tap after each rep. \(exercise.targetReps ?? 10) slow reps is the whole set."
         case .stepCards: return "One card at a time. The timer moves you on."
@@ -540,7 +543,7 @@ struct BreathingSquare: View {
             let pausedNow = pausedAt.map { max(0, context.date.timeIntervalSince($0)) } ?? 0
             let elapsed = max(0, context.date.timeIntervalSince(startedAt)
                                 - pausedSeconds - pausedNow)
-            let moment = Moment(elapsed: elapsed, pattern: pattern)
+            let moment = BreathMoment(elapsed: elapsed, pattern: pattern)
             VStack(spacing: 10) {
                 square(moment)
                     .frame(width: side, height: side)
@@ -560,16 +563,25 @@ struct BreathingSquare: View {
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
     }
 
-    /// A rounded square that starts at the top centre and runs clockwise, so
-    /// each breathing phase ends at the middle of a side.
+    /// A rounded square that starts at the top-left corner and runs clockwise,
+    /// so each phase is exactly one side: the top for breathing in, the right
+    /// for the hold, the bottom for breathing out and the left for the second
+    /// hold. The four quarters of the path are equal, so the phase changes on
+    /// the corners instead of halfway along a side.
     private var squarePath: Path {
         let rect = CGRect(x: 0, y: 0, width: side, height: side)
         let radius = corner
+        // Start halfway around the top-left corner, so every quarter of the
+        // path is half a corner, one full side and half the next corner.
+        let start = radius * (1 - 0.70710678)
         var path = Path()
-        path.move(to: CGPoint(x: rect.midX, y: rect.minY))
+        path.move(to: CGPoint(x: start, y: start))
+        path.addArc(center: CGPoint(x: radius, y: radius),
+                    radius: radius, startAngle: .degrees(225), endAngle: .degrees(270),
+                    clockwise: false)
         path.addLine(to: CGPoint(x: rect.maxX - radius, y: rect.minY))
-        path.addArc(center: CGPoint(x: rect.maxX - radius, y: rect.minY + radius),
-                    radius: radius, startAngle: .degrees(-90), endAngle: .degrees(0),
+        path.addArc(center: CGPoint(x: rect.maxX - radius, y: radius),
+                    radius: radius, startAngle: .degrees(270), endAngle: .degrees(360),
                     clockwise: false)
         path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - radius))
         path.addArc(center: CGPoint(x: rect.maxX - radius, y: rect.maxY - radius),
@@ -581,21 +593,19 @@ struct BreathingSquare: View {
                     clockwise: false)
         path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + radius))
         path.addArc(center: CGPoint(x: rect.minX + radius, y: rect.minY + radius),
-                    radius: radius, startAngle: .degrees(180), endAngle: .degrees(270),
+                    radius: radius, startAngle: .degrees(180), endAngle: .degrees(225),
                     clockwise: false)
-        path.addLine(to: CGPoint(x: rect.midX, y: rect.minY))
         path.closeSubpath()
         return path
     }
 
-    private func square(_ moment: Moment) -> some View {
-        let rect = CGRect(x: 0, y: 0, width: side, height: side)
+    private func square(_ moment: BreathMoment) -> some View {
         let path = squarePath
         // The dot rides the very same path as the stroke, so the two cannot
         // drift apart regardless of where the shape's path starts.
-        let progress = max(0.0001, moment.perimeterProgress)
+        let progress = max(0.0001, moment.progress)
         let dot = path.trimmedPath(from: 0, to: progress).currentPoint
-            ?? CGPoint(x: rect.midX, y: rect.minY)
+            ?? CGPoint(x: corner * (1 - 0.70710678), y: corner * (1 - 0.70710678))
         return ZStack {
             path.stroke(DL.line, lineWidth: 1.5)
             path.trimmedPath(from: 0, to: progress)
@@ -614,38 +624,6 @@ struct BreathingSquare: View {
                     .monospacedDigit()
                     .foregroundStyle(accent)
             }
-        }
-    }
-
-    /// Everything the square needs at one instant of the breathing cycle.
-    private struct Moment {
-        var phaseIndex: Int
-        var phaseName: String
-        var secondsLeft: Int
-        var perimeterProgress: Double
-
-        init(elapsed: TimeInterval, pattern: BreathPattern) {
-            let phases = pattern.phases
-            let cycleLength = Double(max(1, pattern.cycle))
-            let position = elapsed.truncatingRemainder(dividingBy: cycleLength)
-
-            var index = phases.count - 1
-            var phaseStart = 0.0
-            for (candidate, phase) in phases.enumerated() {
-                let phaseEnd = phaseStart + Double(max(1, phase.seconds))
-                if position < phaseEnd {
-                    index = candidate
-                    break
-                }
-                phaseStart = phaseEnd
-            }
-            let duration = Double(max(1, phases[index].seconds))
-            let within = max(0, min(duration, position - phaseStart))
-
-            phaseIndex = index
-            phaseName = phases[index].name
-            secondsLeft = max(1, Int(ceil(duration - within)))
-            perimeterProgress = max(0, min(1, position / cycleLength))
         }
     }
 }

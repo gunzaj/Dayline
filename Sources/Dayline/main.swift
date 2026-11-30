@@ -27,6 +27,17 @@ struct DaylineApp {
     }
 }
 
+/// One entry from the app menu's "Start activity" submenus.
+private final class ActivityMenuChoice: NSObject {
+    let exerciseID: String
+    let minutes: Int
+
+    init(exerciseID: String, minutes: Int) {
+        self.exerciseID = exerciseID
+        self.minutes = minutes
+    }
+}
+
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate {
     let model = AppModel.shared
@@ -174,6 +185,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             let brk = NSMenuItem(title: "Start a break", action: #selector(menuBreak), keyEquivalent: "")
             brk.target = self
             menu.addItem(brk)
+            let activity = NSMenuItem(title: "Start activity", action: nil, keyEquivalent: "")
+            activity.submenu = startActivityMenu()
+            menu.addItem(activity)
         }
         if model.today?.start == nil {
             let start = NSMenuItem(title: "Start day", action: #selector(menuStartDay), keyEquivalent: "")
@@ -219,6 +233,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         guard let raw = sender.representedObject as? String,
               let kind = BreakKind(rawValue: raw) else { return }
         model.startBreak(kind: kind)
+    }
+
+    /// Every activity, with the picker's lengths under each one. Blocks come
+    /// first so a meeting-length standing block is two clicks away.
+    private func startActivityMenu() -> NSMenu {
+        let menu = NSMenu(title: "Start activity")
+        var didSeparateBreaks = false
+        for exercise in model.activityChoices {
+            let isBlock = exercise.isBlock
+            if !isBlock, !didSeparateBreaks {
+                menu.addItem(.separator())
+                didSeparateBreaks = true
+            }
+            let parent = NSMenuItem(title: exercise.name, action: nil, keyEquivalent: "")
+            let lengths = NSMenu(title: exercise.name)
+            for minutes in exercise.durationPresets {
+                let item = NSMenuItem(title: "\(minutes) min",
+                                      action: #selector(menuStartActivity(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = ActivityMenuChoice(exerciseID: exercise.id, minutes: minutes)
+                lengths.addItem(item)
+            }
+            lengths.addItem(.separator())
+            let custom = NSMenuItem(title: "Custom minutes…",
+                                    action: #selector(menuCustomActivity(_:)), keyEquivalent: "")
+            custom.target = self
+            custom.representedObject = exercise.id
+            lengths.addItem(custom)
+            parent.submenu = lengths
+            menu.addItem(parent)
+        }
+        return menu
+    }
+
+    @objc private func menuStartActivity(_ sender: NSMenuItem) {
+        guard let choice = sender.representedObject as? ActivityMenuChoice else { return }
+        model.startActivity(id: choice.exerciseID, minutes: choice.minutes)
+    }
+
+    @objc private func menuCustomActivity(_ sender: NSMenuItem) {
+        guard let exerciseID = sender.representedObject as? String else { return }
+        model.openActivityPicker(exerciseID: exerciseID)
     }
 
     private func updateStatusItem() {

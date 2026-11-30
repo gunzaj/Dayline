@@ -6,7 +6,8 @@ import SwiftUI
 final class TimeFieldUI: ObservableObject {
     @Published var text = ""
     @Published var showsPicker = false
-    @Published var pickerMinutes = 0
+    @Published var query = ""
+    @Published var hoveredSlot: Int?
     /// The last time this field handed to the model, so one edit is not
     /// committed twice when the text is normalised and the view re-renders.
     var lastCommitted: String?
@@ -16,13 +17,14 @@ final class TimeFieldUI: ObservableObject {
 ///
 /// Typing four digits inserts the colon on its own ("0900" becomes "09:00"),
 /// and "930", "9" or "09:30" are accepted when the field is left. The clock
-/// button opens a clock-face picker for the mouse.
+/// button opens a list of quarter-hour slots, with a filter for anything else.
 struct TimeField: View {
     var value: String
     var onCommit: (TimeOfDay) -> Void
 
     @StateObject private var ui = TimeFieldUI()
     @FocusState private var focused: Bool
+    @FocusState private var filterFocused: Bool
 
     var body: some View {
         HStack(spacing: 2) {
@@ -33,7 +35,7 @@ struct TimeField: View {
                 .focused($focused)
                 .frame(width: 42)
             Button {
-                ui.pickerMinutes = currentMinutes
+                commitTypedOrRevert()
                 ui.showsPicker = true
             } label: {
                 Image(systemName: "clock")
@@ -54,7 +56,7 @@ struct TimeField: View {
         .frame(width: 74)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
-        .help("Type a time like 0930, or click the clock to pick one")
+        .help("Type a time like 0930, or click the clock for quick times")
         .onAppear {
             ui.text = value
             ui.lastCommitted = value
@@ -123,89 +125,210 @@ struct TimeField: View {
 
     // MARK: - Picker
 
+    /// Quarter-hour slots, because those are the times a workday is actually
+    /// made of. The filter covers everything in between.
+    private var quarterSlots: [Int] {
+        Array(stride(from: 0, to: 24 * 60, by: 15))
+    }
+
+    private var nearestSlot: Int {
+        min((currentMinutes / 15) * 15, 24 * 60 - 15)
+    }
+
+    private var trimmedQuery: String {
+        ui.query.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// A typed time that is not on a quarter hour ("0910"), offered above the
+    /// list so an exact minute is still one click away.
+    private var exactMatch: Int? {
+        let query = trimmedQuery
+        let isFourDigits = query.count == 4 && query.allSatisfy { $0.isASCII && $0.isNumber }
+        guard query.contains(":") || isFourDigits,
+              let parsed = TimeOfDay(typed: query),
+              parsed.minutes % 15 != 0 else { return nil }
+        return parsed.minutes
+    }
+
+    private var filteredSlots: [Int] {
+        let query = trimmedQuery.lowercased()
+        guard !query.isEmpty else { return quarterSlots }
+        let digits = query.filter { $0.isNumber }
+        return quarterSlots.filter { slot in
+            let compact = TimeOfDay(slot).display.replacingOccurrences(of: ":", with: "")
+            if compact.contains(query) { return true }
+            guard !digits.isEmpty else { return false }
+            return compact.contains(digits)
+                || String(Int(compact) ?? 0).contains(digits)
+        }
+    }
+
+    /// The visible rows. An off-grid current time is kept in the list where it
+    /// belongs, so the popover always shows what the field actually holds.
+    private var listSlots: [Int] {
+        var slots = filteredSlots
+        if trimmedQuery.isEmpty,
+           currentMinutes % 15 != 0,
+           !slots.contains(currentMinutes) {
+            slots.append(currentMinutes)
+            slots.sort()
+        }
+        return slots
+    }
+
+    private var scrollTarget: Int {
+        if trimmedQuery.isEmpty { return currentMinutes }
+        if let exact = exactMatch { return exact }
+        return filteredSlots.first ?? nearestSlot
+    }
+
     private var picker: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Eyebrow(text: "Set time")
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Eyebrow(text: "Pick a time")
                 Spacer()
                 Button("Now") {
-                    apply(TimeOfDay.now())
+                    choose(TimeOfDay.now())
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 11.5, weight: .semibold))
                 .foregroundStyle(DL.accent)
             }
-            ClockFacePicker(minutes: Binding(
-                get: { ui.pickerMinutes },
-                set: { minutes in
-                    ui.pickerMinutes = minutes
-                    apply(TimeOfDay(minutes))
+            filterField
+            timeList
+            Text("15-minute steps. Type an exact time, like 0910.")
+                .font(.system(size: 9.5))
+                .foregroundStyle(DL.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12)
+        .frame(width: 228)
+        .onAppear {
+            ui.query = ""
+            ui.hoveredSlot = nil
+            DispatchQueue.main.async { filterFocused = true }
+        }
+    }
+
+    private var filterField: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 9.5, weight: .semibold))
+                .foregroundStyle(DL.muted)
+            TextField("Type a time", text: $ui.query)
+                .textFieldStyle(.plain)
+                .font(.system(size: 11.5))
+                .focused($filterFocused)
+                .accessibilityLabel("Filter times")
+                .onSubmit { chooseFirstMatch() }
+            if !ui.query.isEmpty {
+                Button {
+                    ui.query = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 10))
+                        .foregroundStyle(DL.muted)
                 }
-            ))
-            .frame(height: 160)
-            HStack {
-                Text(TimeOfDay(ui.pickerMinutes).display)
-                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                Spacer()
-                Button("Done") { ui.showsPicker = false }
-                    .buttonStyle(PrimaryButtonStyle())
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear filter")
             }
         }
-        .padding(14)
-        .frame(width: 216)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(DL.field))
+        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
+            .strokeBorder(filterFocused ? DL.accentBorder : DL.line, lineWidth: 1))
     }
 
-    private func apply(_ time: TimeOfDay) {
-        ui.pickerMinutes = time.minutes
+    private var timeList: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 1) {
+                    if let exact = exactMatch {
+                        timeRow(minutes: exact, label: "exact")
+                            .id(exact)
+                    }
+                    ForEach(listSlots, id: \.self) { slot in
+                        timeRow(minutes: slot)
+                    }
+                    if listSlots.isEmpty && exactMatch == nil {
+                        Text("No times match.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(DL.muted)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 10)
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            .frame(height: 244)
+            .onAppear {
+                let target = scrollTarget
+                DispatchQueue.main.async {
+                    proxy.scrollTo(target, anchor: .center)
+                }
+            }
+        }
+    }
+
+    private func timeRow(minutes: Int, label: String? = nil) -> some View {
+        let selected = minutes == currentMinutes
+        return Button {
+            choose(TimeOfDay(minutes))
+        } label: {
+            HStack(spacing: 6) {
+                Text(TimeOfDay(minutes).display)
+                    .font(.system(size: 12.5, design: .monospaced))
+                    .foregroundStyle(DL.ink)
+                if let label {
+                    Text(label)
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundStyle(DL.muted)
+                }
+                Spacer(minLength: 0)
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(DL.accent)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(rowFill(minutes)))
+            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(selected ? DL.accentBorder : .clear, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            if inside {
+                ui.hoveredSlot = minutes
+            } else if ui.hoveredSlot == minutes {
+                ui.hoveredSlot = nil
+            }
+        }
+        .accessibilityLabel("Set time to \(TimeOfDay(minutes).display)")
+    }
+
+    private func rowFill(_ minutes: Int) -> Color {
+        if minutes == currentMinutes { return DL.accentSoft }
+        if minutes == ui.hoveredSlot { return DL.field }
+        return .clear
+    }
+
+    private func chooseFirstMatch() {
+        guard !trimmedQuery.isEmpty else { return }
+        if let exact = exactMatch {
+            choose(TimeOfDay(exact))
+        } else if let first = filteredSlots.first {
+            choose(TimeOfDay(first))
+        }
+    }
+
+    private func choose(_ time: TimeOfDay) {
         accept(time)
-    }
-}
-
-/// A native clock face, so a time can be set with the mouse instead of typed.
-private struct ClockFacePicker: NSViewRepresentable {
-    @Binding var minutes: Int
-
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
-
-    func makeNSView(context: Context) -> NSDatePicker {
-        let picker = NSDatePicker()
-        picker.datePickerStyle = .clockAndCalendar
-        picker.datePickerElements = .hourMinute
-        picker.datePickerMode = .single
-        picker.isBezeled = false
-        picker.drawsBackground = false
-        picker.target = context.coordinator
-        picker.action = #selector(Coordinator.changed(_:))
-        picker.dateValue = date(for: minutes)
-        return picker
-    }
-
-    func updateNSView(_ picker: NSDatePicker, context: Context) {
-        context.coordinator.parent = self
-        let next = date(for: minutes)
-        if abs(picker.dateValue.timeIntervalSince(next)) >= 30 {
-            picker.dateValue = next
-        }
-    }
-
-    private func date(for minutes: Int) -> Date {
-        let calendar = Calendar.current
-        let start = calendar.startOfDay(for: Date())
-        return calendar.date(byAdding: .minute, value: minutes, to: start) ?? start
-    }
-
-    final class Coordinator: NSObject {
-        var parent: ClockFacePicker
-
-        init(_ parent: ClockFacePicker) {
-            self.parent = parent
-        }
-
-        @objc func changed(_ sender: NSDatePicker) {
-            let parts = Calendar.current.dateComponents([.hour, .minute], from: sender.dateValue)
-            let minutes = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
-            guard minutes != parent.minutes else { return }
-            parent.minutes = minutes
-        }
+        ui.showsPicker = false
     }
 }

@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.2.1 — 2026-11-30
+
+### Sessions and credit
+
+- Any activity can be started on demand, not just the one the engine picked:
+  standing block, walking pad, lunch or a short break, at a preset or custom
+  length. It credits the confirmed window and reschedules the next break like
+  any other session.
+- A standing block, walking pad, lunch or custom activity is labelled as that
+  instead of "in a break", so a session that is still work reads as work in the
+  window, the menu bar and the overview.
+
+### Interface
+
+- Box breathing turns the corner with each phase: in across the top, hold down
+  the right, out along the bottom and hold up the left, even with a custom
+  rhythm.
+- The time field opens a searchable quarter-hour list with an exact-minute
+  option, instead of a clock face.
+
+### Quality
+
+- 273 behavioural checks, including breathing geometry and active-session
+  wording.
+
 ## 1.2 — 2026-11-30
 
 ### Sessions and credit

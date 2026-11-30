@@ -1,0 +1,179 @@
+import DaylineCore
+import SwiftUI
+
+/// Starts any activity on demand, with the length picked up front. The same
+/// menu is used on the Overview and in the menu-bar popover; the app menu
+/// builds the equivalent submenus in AppKit.
+struct StartActivityMenu: View {
+    @EnvironmentObject private var model: AppModel
+
+    private var blocks: [ExerciseDef] {
+        model.activityChoices.filter(\.isBlock)
+    }
+
+    private var breaks: [ExerciseDef] {
+        model.activityChoices.filter { !$0.isBlock }
+    }
+
+    var body: some View {
+        Menu {
+            exerciseItems(blocks)
+            if !blocks.isEmpty, !breaks.isEmpty {
+                Divider()
+            }
+            exerciseItems(breaks)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "plus.circle")
+                    .font(.system(size: 12, weight: .semibold))
+                Text("Start activity")
+                    .font(.system(size: 13, weight: .semibold))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(DL.muted)
+            }
+            .foregroundStyle(DL.ink)
+            .padding(.horizontal, 14)
+            .frame(height: 32)
+            .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                .fill(DL.panel))
+            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                .strokeBorder(DL.lineStrong, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityIdentifier("activity.startMenu")
+        .help("Start any activity with the length you choose")
+    }
+
+    @ViewBuilder
+    private func exerciseItems(_ exercises: [ExerciseDef]) -> some View {
+        ForEach(exercises) { exercise in
+            Menu(exercise.name) {
+                ForEach(exercise.durationPresets, id: \.self) { minutes in
+                    Button("\(minutes) min") {
+                        model.startActivity(id: exercise.id, minutes: minutes)
+                    }
+                }
+                Divider()
+                Button("Custom minutes…") {
+                    model.openActivityPicker(exerciseID: exercise.id)
+                }
+            }
+        }
+    }
+}
+
+/// The custom-length sheet behind "Custom minutes…". Presets cover the usual
+/// cases; this is for the meeting that runs longer than any of them.
+@MainActor
+final class ActivityStartSheetUI: ObservableObject {
+    @Published var minutes: Int
+
+    init(minutes: Int) {
+        self.minutes = max(1, minutes)
+    }
+}
+
+struct ActivityStartSheet: View {
+    @EnvironmentObject private var model: AppModel
+    var draft: ActivityStartDraft
+    @StateObject private var ui: ActivityStartSheetUI
+
+    init(draft: ActivityStartDraft) {
+        self.draft = draft
+        _ui = StateObject(wrappedValue: ActivityStartSheetUI(minutes: draft.minutes))
+    }
+
+    private var exercise: ExerciseDef? {
+        model.activityChoices.first { $0.id == draft.exerciseID }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 3) {
+                Kicker(text: "Start activity")
+                Text(exercise?.name ?? "Activity")
+                    .font(.system(size: 20, weight: .bold))
+                    .tracking(-0.3)
+                    .foregroundStyle(DL.ink)
+                Text("The session starts right away and counts toward your day like any other activity.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(DL.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            if let presets = exercise?.durationPresets, !presets.isEmpty {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 56), spacing: 6)],
+                          alignment: .leading, spacing: 6) {
+                    ForEach(presets, id: \.self) { preset in
+                        Button {
+                            ui.minutes = preset
+                        } label: {
+                            Text("\(preset) min")
+                        }
+                        .buttonStyle(MinutesChipStyle(selected: ui.minutes == preset))
+                    }
+                }
+            }
+
+            HStack(spacing: 8) {
+                Text("Minutes")
+                    .font(.system(size: 12))
+                    .foregroundStyle(DL.muted)
+                TextField("", value: $ui.minutes, format: .number)
+                    .textFieldStyle(.plain)
+                    .multilineTextAlignment(.center)
+                    .font(.system(size: 13, design: .monospaced))
+                    .frame(width: 56)
+                    .padding(.vertical, 5)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(DL.line, lineWidth: 1))
+                    .accessibilityLabel("Minutes")
+                Stepper("", value: $ui.minutes, in: 1...600)
+                    .labelsHidden()
+                Spacer()
+            }
+
+            HStack(spacing: 8) {
+                Spacer()
+                Button("Cancel") { model.activityDraft = nil }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .keyboardShortcut(.cancelAction)
+                Button("Start \(max(1, ui.minutes)) min") {
+                    model.startActivity(id: draft.exerciseID, minutes: max(1, ui.minutes))
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .keyboardShortcut(.defaultAction)
+                .accessibilityIdentifier("activity.custom.start")
+            }
+        }
+        .padding(22)
+        .frame(width: 400)
+        .background(DL.window)
+        .onChange(of: ui.minutes) { _, value in
+            let clamped = max(1, min(600, value))
+            if clamped != value { ui.minutes = clamped }
+        }
+    }
+}
+
+private struct MinutesChipStyle: ButtonStyle {
+    var selected: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12, weight: selected ? .semibold : .regular))
+            .foregroundStyle(selected ? DL.accentInk : DL.ink)
+            .padding(.horizontal, 9)
+            .frame(height: 28)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(selected ? DL.calm : (configuration.isPressed ? DL.window : DL.panel)))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(selected ? DL.calmBorder : DL.line, lineWidth: 1))
+            .contentShape(Rectangle())
+    }
+}

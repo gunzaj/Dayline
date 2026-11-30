@@ -24,6 +24,10 @@ struct MainWindowView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(DL.window)
         }
+        .sheet(item: $model.activityDraft) { draft in
+            ActivityStartSheet(draft: draft)
+                .environmentObject(model)
+        }
     }
 
     private var sidebar: some View {
@@ -131,7 +135,7 @@ struct OverviewView: View {
         case .dayOff: return "Day off"
         case .notStarted, .beforeHours: return "Not started yet"
         case .ended, .afterHours: return "Day closed"
-        case .inBreak: return "In a break"
+        case .inBreak: return model.decision.kind?.sessionLabel ?? "In a break"
         case .active: return model.decision.nextBreakLabel
         }
     }
@@ -146,6 +150,8 @@ struct OverviewView: View {
                 case .active:
                     Button(model.decision.isDue ? "Start break" : "Start a break now") { model.startBreakNow() }
                         .buttonStyle(PrimaryButtonStyle())
+                    StartActivityMenu()
+                        .accessibilityIdentifier("overview.startActivity")
                     Button("End day") { model.endDay() }
                         .buttonStyle(SecondaryButtonStyle())
                 case .inBreak:

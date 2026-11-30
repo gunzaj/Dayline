@@ -108,6 +108,39 @@ public enum BreakKind: String, Codable, CaseIterable, Identifiable, Sendable {
         default: return true
         }
     }
+
+    /// A session of this kind is a work mode — standing, walking, lunch or a
+    /// custom desk activity — rather than a break from work. The UI uses this
+    /// so a standing block never reads as "in a break". Metrics still use
+    /// `countsAsBreak`, which is a separate question.
+    public var isBreakSession: Bool {
+        switch self {
+        case .standingBlock, .walkingPad, .lunch, .custom: return false
+        default: return true
+        }
+    }
+
+    /// The state label while a session of this kind runs.
+    public var sessionLabel: String {
+        switch self {
+        case .standingBlock: return "Standing"
+        case .walkingPad: return "Walking"
+        case .lunch: return "At lunch"
+        case .custom: return "In an activity"
+        default: return "In a break"
+        }
+    }
+
+    /// One line under the state label, so a work mode says it is still work.
+    public var sessionNote: String {
+        switch self {
+        case .standingBlock: return "Still working. Sit down when you're done."
+        case .walkingPad: return "Still working at an easy pace."
+        case .lunch: return "Away from the Mac. Come back when you're done."
+        case .custom: return "Still working if you are. End it when you're done."
+        default: return "Guided session in progress."
+        }
+    }
 }
 
 public enum EquipmentKind: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -232,6 +265,42 @@ public struct BreathPattern: Codable, Hashable, Sendable {
     }
 }
 
+/// Where one instant of a breathing cycle sits: which phase, how much of it is
+/// left, and how far around the square the dot has travelled. Every phase owns
+/// exactly one quarter of the path, so uneven rhythms still turn the corner
+/// when the phase changes instead of switching halfway along a side.
+public struct BreathMoment: Equatable, Sendable {
+    public var phaseIndex: Int
+    public var phaseName: String
+    public var secondsLeft: Int
+    /// 0 at the top-left corner, 1 back at the top-left after one full cycle.
+    public var progress: Double
+
+    public init(elapsed: TimeInterval, pattern: BreathPattern) {
+        let phases = pattern.phases
+        let cycleLength = Double(max(1, pattern.cycle))
+        let position = max(0, elapsed).truncatingRemainder(dividingBy: cycleLength)
+
+        var index = phases.count - 1
+        var phaseStart = 0.0
+        for (candidate, phase) in phases.enumerated() {
+            let phaseEnd = phaseStart + Double(max(1, phase.seconds))
+            if position < phaseEnd {
+                index = candidate
+                break
+            }
+            phaseStart = phaseEnd
+        }
+        let duration = Double(max(1, phases[index].seconds))
+        let within = max(0, min(duration, position - phaseStart))
+
+        self.phaseIndex = index
+        self.phaseName = phases[index].name
+        self.secondsLeft = max(1, Int(ceil(duration - within)))
+        self.progress = (Double(index) + within / duration) / Double(phases.count)
+    }
+}
+
 /// Work/rest rounds for an interval exercise.
 public struct IntervalPattern: Codable, Hashable, Sendable {
     public var work: Int
@@ -317,6 +386,27 @@ public struct ExerciseDef: Codable, Identifiable, Hashable, Sendable {
 
     public func minutes(for gapMinutes: Int) -> Int {
         min(minutesHigh, max(minutesLow, min(gapMinutes, minutesHigh)))
+    }
+
+    /// Standing, walking and lunch are blocks of time; everything else is a
+    /// short break. The picker separates them so the meeting case comes first.
+    public var isBlock: Bool {
+        guidance == .countdown || guidance == .lunchTimer
+    }
+
+    /// Lengths offered when this activity is started by hand. Blocks step in
+    /// quarter hours so a meeting-length block is one click away; shorter
+    /// breaks offer their own range plus a little extra.
+    public var durationPresets: [Int] {
+        let low = max(1, minutesLow)
+        let high = max(low, minutesHigh)
+        if isBlock {
+            return Array(Set([15, 30, 45, 60, 90, low, high])).sorted()
+        }
+        // Keep the menu short even if an override set a huge range; the
+        // custom-minutes sheet covers anything unusual.
+        let ceiling = max(low, min(max(high, low + 3), 10))
+        return Array(Set([high] + Array(low...ceiling))).sorted()
     }
 
     /// The break's kind for built-in exercises, the user's own name for custom ones.

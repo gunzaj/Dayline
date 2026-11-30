@@ -236,6 +236,52 @@ check(resetSettings.exerciseCustomizations["breathing-box"] == nil,
 equal(resetSettings.resolved(ExerciseLibrary.find("breathing-box")!).minutesHigh, 4,
       "resetting restores the library default")
 
+// MARK: - Activity picker lengths
+
+let standingPresets = ExerciseLibrary.find("standing-block")!.durationPresets
+check(standingPresets.contains(60), "a standing block can be started for an hour")
+check(standingPresets == [15, 30, 45, 60, 90],
+      "blocks step in quarter hours", "got \(standingPresets)")
+let breathingPresets = ExerciseLibrary.find("breathing-box")!.durationPresets
+check(breathingPresets.contains(2) && breathingPresets.contains(3) && breathingPresets.contains(4),
+      "short breaks offer their own range", "got \(breathingPresets)")
+check(!breathingPresets.contains(0), "no zero-minute preset")
+let squatPresets = ExerciseLibrary.find("squats-10")!.durationPresets
+check(squatPresets.count >= 3, "a one-length exercise still offers a few lengths")
+check(ExerciseLibrary.find("lunch-away")!.durationPresets.contains(60),
+      "lunch can be logged for an hour")
+var wildBox = ExerciseLibrary.find("breathing-box")!
+wildBox.minutesHigh = 600
+check(wildBox.durationPresets.count < 15, "a huge length override does not flood the menu")
+check(wildBox.durationPresets.contains(600), "the configured length is still offered")
+check(ExerciseLibrary.find("standing-block")!.isBlock && ExerciseLibrary.find("lunch-away")!.isBlock,
+      "standing and lunch are timed blocks")
+check(!ExerciseLibrary.find("breathing-box")!.isBlock && !ExerciseLibrary.find("grips-sets")!.isBlock,
+      "a short break is not a block")
+check(ExerciseLibrary.all.allSatisfy { $0.isBlock == !$0.kind.isBreakSession },
+      "the picker grouping matches the session labels")
+
+// MARK: - Box breathing geometry
+
+let breatheStart = BreathMoment(elapsed: 0, pattern: .box)
+equal(breatheStart.phaseIndex, 0, "breathing starts on the inhale")
+equal(breatheStart.progress, 0, "the dot starts at the top-left corner")
+equal(BreathMoment(elapsed: 3.9, pattern: .box).phaseIndex, 0, "the inhale owns the top side")
+equal(BreathMoment(elapsed: 4, pattern: .box).phaseIndex, 1, "the hold begins on the corner")
+check(abs(BreathMoment(elapsed: 4, pattern: .box).progress - 0.25) < 0.0001,
+      "the inhale completes exactly one side")
+check(abs(BreathMoment(elapsed: 8, pattern: .box).progress - 0.5) < 0.0001,
+      "the hold completes exactly one side")
+check(abs(BreathMoment(elapsed: 12, pattern: .box).progress - 0.75) < 0.0001,
+      "the exhale completes exactly one side")
+let unevenBreath = BreathPattern(inhale: 4, hold: 7, exhale: 8, holdAfterExhale: 3)
+check(abs(BreathMoment(elapsed: 4, pattern: unevenBreath).progress - 0.25) < 0.0001,
+      "an uneven rhythm still changes on the corner")
+check(abs(BreathMoment(elapsed: 11, pattern: unevenBreath).progress - 0.5) < 0.0001,
+      "a long hold still owns exactly one side")
+equal(BreathMoment(elapsed: 22, pattern: unevenBreath).progress, 0,
+      "the cycle wraps back to the start")
+
 // MARK: - Engine
 
 func makeDay(_ key: String = "2026-11-27", startHour: Int = 9) -> WorkDay {
@@ -246,10 +292,12 @@ func makeDay(_ key: String = "2026-11-27", startHour: Int = 9) -> WorkDay {
 }
 
 func decide(_ now: Date, day: WorkDay?, events: [CalendarEvent] = [], health: HealthSnapshot = HealthSnapshot(),
-            media: MediaState = .clear, activeBreak: Bool = false) -> BreakDecision {
+            media: MediaState = .clear, activeBreak: Bool = false,
+            activeKind: BreakKind? = nil) -> BreakDecision {
     let p = Planner.plan(events: events, date: now, settings: settings, calendar: cal)
     return BreakEngine.decide(now: now, day: day, settings: settings, plan: p, health: health,
-                              media: media, activeBreak: activeBreak, calendar: cal)
+                              media: media, activeBreak: activeBreak, activeKind: activeKind,
+                              calendar: cal)
 }
 
 var engineDay = makeDay()
@@ -262,6 +310,33 @@ decision = decide(at("2026-11-27", 10, 1), day: engineDay)
 check(decision.isDue, "break due at 10:00")
 equal(decision.step, .hint, "hint at due time")
 equal(decision.exercise?.kind, .squats, "normal energy picks squats")
+
+// MARK: - Active session wording
+
+var activeStanding = decide(at("2026-11-27", 10), day: makeDay(),
+                            activeBreak: true, activeKind: .standingBlock)
+equal(activeStanding.phase, .inBreak, "a session keeps the in-session phase")
+equal(activeStanding.kind, .standingBlock, "the active kind is carried on the decision")
+equal(activeStanding.menuLabel, "Standing", "a standing block is not labelled a break")
+check(activeStanding.why.contains("Still working"),
+      "a standing block says the work continues", activeStanding.why)
+
+var activeBreathing = decide(at("2026-11-27", 10), day: makeDay(),
+                             activeBreak: true, activeKind: .boxBreathing)
+equal(activeBreathing.menuLabel, "In a break", "box breathing is still a break")
+check(activeBreathing.why.contains("Guided"), "a break keeps the guided copy")
+
+var activeWalk = decide(at("2026-11-27", 10), day: makeDay(),
+                        activeBreak: true, activeKind: .walkingPad)
+equal(activeWalk.menuLabel, "Walking", "the walking pad is a work mode too")
+check(!BreakKind.walkingPad.isBreakSession, "walking is not a break session")
+check(BreakKind.boxBreathing.isBreakSession, "box breathing is a break session")
+equal(BreakKind.lunch.sessionLabel, "At lunch", "lunch has its own label")
+equal(BreakKind.custom.sessionNote, "Still working if you are. End it when you're done.",
+      "custom gear is described as an activity")
+
+var activeUnknown = decide(at("2026-11-27", 10), day: makeDay(), activeBreak: true)
+equal(activeUnknown.menuLabel, "In break", "an unknown active session falls back to break copy")
 
 var standingCallDay = makeDay(startHour: 9)
 standingCallDay.nextBreakDue = at("2026-11-27", 17)

@@ -37,6 +37,13 @@ struct PopoverView: View {
                         standingCallCard(suggestion)
                     }
                     upNext
+                    if model.today?.start != nil, model.today?.end == nil,
+                       model.session == nil, model.pendingConfirmation == nil {
+                        HStack {
+                            StartActivityMenu()
+                            Spacer()
+                        }
+                    }
                     actions
                     focusRow
                 }
@@ -264,10 +271,18 @@ struct PopoverView: View {
     }
 
     private var inSessionCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Chip(text: "In break", style: .calm, symbol: "figure.walk")
+        let kind = model.session?.kind
+        return VStack(alignment: .leading, spacing: 8) {
+            Chip(text: kind?.sessionLabel ?? "In session",
+                 style: .calm, symbol: kind?.symbol ?? "figure.walk")
             Text(model.session?.exercise.name ?? "Break")
                 .font(.system(size: 16, weight: .semibold))
+            if let kind, !kind.isBreakSession {
+                Text(kind.sessionNote)
+                    .font(.system(size: 12))
+                    .foregroundStyle(DL.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Text("\(max(1, (model.sessionSecondsRemaining + 59) / 60)) min left")
                 .font(.system(size: 12))
                 .foregroundStyle(DL.muted)
