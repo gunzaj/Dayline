@@ -339,7 +339,13 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = AppSettings()
-        dayHours = (try? c.decode([DayHoursSetting].self, forKey: .dayHours)) ?? d.dayHours
+        let storedHours = (try? c.decode([DayHoursSetting].self, forKey: .dayHours)) ?? d.dayHours
+        // Always show seven rows: an older or hand-edited file may be missing a
+        // weekday, which would otherwise make that day impossible to edit.
+        let defaults = d.dayHours
+        dayHours = (1...7).map { weekday in
+            storedHours.first { $0.weekday == weekday } ?? defaults[weekday - 1]
+        }
         autoStartDay = (try? c.decode(Bool.self, forKey: .autoStartDay)) ?? d.autoStartDay
         windDown = (try? c.decode(TimeOfDay.self, forKey: .windDown)) ?? d.windDown
         offerWrapUpYesterday = (try? c.decode(Bool.self, forKey: .offerWrapUpYesterday)) ?? d.offerWrapUpYesterday

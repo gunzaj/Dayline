@@ -214,6 +214,7 @@ final class AppModel: ObservableObject {
     private var lastAwayCreditAt: Date?
     private var lastWeeklyInsightAttemptAt: Date?
     private var settingsRecomputeTask: Task<Void, Never>?
+    private var settingsSaveTask: Task<Void, Never>?
     private var seatedRemainder: TimeInterval = 0
     private var lastLunchReminderDay: String?
     private var confirmationsDeferredUntil: Date?
@@ -382,6 +383,8 @@ final class AppModel: ObservableObject {
         let key = todayKey()
         if let cachedTodayMetrics, cachedMetricsKey == key { return cachedTodayMetrics }
         let metrics = Summarizer.metrics(dayKey: key, state: state)
+        cachedTodayMetrics = metrics
+        cachedMetricsKey = key
         return metrics
     }
 
@@ -458,7 +461,6 @@ final class AppModel: ObservableObject {
         }
         updateHealthSnapshot()
         refreshTodayMetricsCache()
-        objectWillChange.send()
         onDecisionChanged?()
     }
 
@@ -713,7 +715,7 @@ final class AppModel: ObservableObject {
     }
 
     private func checkWeeklyInsight() {
-        guard state.settings.ai.weeklyInsights else { return }
+        guard state.settings.ai.weeklyInsights, !state.settings.showDemoData else { return }
         guard now.timeIntervalSince(lastWeeklyInsightCheck) > 3600 else { return }
         lastWeeklyInsightCheck = now
         weeklyInsightIfNeeded()
@@ -806,12 +808,18 @@ extension AppModel {
     }
 
     func toggleOffToday() {
+        guard session == nil else {
+            toast = "Finish or stop the break first."
+            return
+        }
         let key = todayKey()
         var day = state.day(key) ?? WorkDay(dayKey: key, date: now, targets: state.settings.targets)
         day.isOff.toggle()
         if day.isOff {
             day.end = now
             day.endSource = .manual
+            day.nextBreakDue = nil
+            day.snoozedUntil = nil
             if !state.offDays.contains(key) { state.offDays.append(key) }
             windDownPrompt = false
             lunchReminder = false
@@ -822,6 +830,14 @@ extension AppModel {
                 day.start = now
                 day.startSource = .manual
             }
+            // Coming back mid-day starts a fresh stretch instead of reviving
+            // a break that was due while the day was off.
+            day.seatedMinutes = 0
+            day.seatedSince = now
+            seatedRemainder = 0
+            day.snoozeCount = 0
+            day.snoozedUntil = nil
+            day.nextBreakDue = now.adding(minutes: BreakEngine.interval(state.settings, health: health))
             state.offDays.removeAll { $0 == key }
             toast = "Day back on."
         }
@@ -830,6 +846,10 @@ extension AppModel {
     }
 
     func markOff(dayKey: String) {
+        if dayKey == todayKey(), session != nil {
+            toast = "Finish or stop the break first."
+            return
+        }
         var day = state.day(dayKey) ?? WorkDay(dayKey: dayKey, date: DayKey.date(from: dayKey) ?? now,
                                                targets: state.settings.targets)
         day.isOff = true
@@ -1372,15 +1392,18 @@ extension AppModel {
         // Nothing changed: leave the day's totals and the file alone.
         guard item != original else { return }
         item.minutes = max(0, item.minutes)
-        if let start = item.startedAt {
-            item.endedAt = start.adding(minutes: item.minutes)
-        }
         if item.outcome == .done {
+            // A counted break is at least a minute; a zero would show as taken
+            // while adding nothing to the day's totals.
+            item.minutes = max(1, item.minutes)
             item.skipReason = nil
             if item.verifiedBy == nil { item.verifiedBy = .confirm }
             if item.startedAt == nil { item.startedAt = item.plannedAt }
         } else {
             item.verifiedBy = nil
+        }
+        if let start = item.startedAt {
+            item.endedAt = start.adding(minutes: item.minutes)
         }
         item.needsConfirmation = false
         state.breaks[index] = item
@@ -1523,6 +1546,8 @@ extension AppModel {
         let checkIn = CheckIn(at: now, energy: selection.energy, mood: selection.mood,
                               word: selection.word, note: note, source: source)
         state.checkIns.append(checkIn)
+        // Check-ins feed the day's mood, goals and streaks.
+        invalidateMetricsCache()
         save()
     }
 
@@ -1536,12 +1561,15 @@ extension AppModel {
         let entry = JournalEntry(at: date, kind: .free, text: trimmed,
                                  context: entryContext(at: date), tags: tags)
         state.journal.append(entry)
+        // The journal feeds the reflection goal and streak.
+        invalidateMetricsCache()
         save()
         toast = "Saved."
     }
 
     func deleteJournalEntry(id: String) {
         state.journal.removeAll { $0.id == id }
+        invalidateMetricsCache()
         save()
     }
 
@@ -1585,6 +1613,7 @@ extension AppModel {
             updateDay(day)
         }
         if pendingWrapUpDay == dayKey { pendingWrapUpDay = nil }
+        invalidateMetricsCache()
         save()
         toast = "Reflection saved."
     }
@@ -1633,24 +1662,17 @@ extension AppModel {
 // MARK: - Focus
 
 extension AppModel {
-    func toggleFocus(minutes: Int) {
+    func setFocus(minutes: Int) {
         guard var day = today else {
             toast = "Start the day first."
             return
         }
-        if let until = day.focusUntil, until > now {
-            day.focusUntil = nil
-            day.focusMinutes = nil
-            updateDay(day)
-            save()
-            toast = "Focus off."
-        } else {
-            day.focusUntil = now.adding(minutes: minutes)
-            day.focusMinutes = minutes
-            updateDay(day)
-            save()
-            toast = "Focus for \(minutes) min. No overlays."
-        }
+        let length = max(1, minutes)
+        day.focusUntil = now.adding(minutes: length)
+        day.focusMinutes = length
+        updateDay(day)
+        save()
+        toast = "Focus for \(length) min. No overlays."
         recomputeDecision()
     }
 
@@ -1684,6 +1706,9 @@ extension AppModel {
     func refreshCalendar(force: Bool) {
         calendarService.refreshStatus()
         guard calendarService.authorized else { return }
+        // Sample data is a complete year of its own; merging the real calendar
+        // would mix real event titles into the samples.
+        guard !state.settings.showDemoData else { return }
         if !force && now.timeIntervalSince(lastCalendarRefresh) < 120 { return }
         guard !calendarBusy else { return }
         lastCalendarRefresh = now
@@ -1719,6 +1744,9 @@ extension AppModel {
                 if Meetings.freezeCompletedWeeks(in: &self.state, now: self.now) {
                     self.dirty = true
                 }
+                // Calendar snapshots feed meeting minutes, the plan and the
+                // week summaries, so any merge invalidates derived caches.
+                self.invalidateMetricsCache()
 
                 let todayKey = self.todayKey()
                 let dayEvents = self.state.calendarSnapshots[todayKey] ?? []
@@ -1993,6 +2021,8 @@ extension AppModel {
                         state.lastWeeklyInsightAt = now
                         state.lastWeeklyInsightWeek = DayKey.make(period.start)
                     }
+                    // The week summary lists the week's insights.
+                    invalidateMetricsCache()
                     save()
                 }
             } catch {
@@ -2084,16 +2114,38 @@ extension AppModel {
         if previous.micIgnoreBundleIDs != state.settings.micIgnoreBundleIDs {
             SettingsRef.ignoreBundleIDs = state.settings.micIgnoreBundleIDs
         }
+        // Moving the targets updates today's goals at once; past days keep the
+        // targets they were lived with.
+        if previous.targets != state.settings.targets,
+           var day = state.days.first(where: { $0.dayKey == todayKey() }) {
+            day.targets = state.settings.targets
+            updateDay(day, markDirty: true)
+        }
         if previous.snoozeMinutes != state.settings.snoozeMinutes {
             notifications.configure(snoozeMinutes: state.settings.snoozeMinutes)
         }
-        if previous.breakHotkey != state.settings.breakHotkey {
-            _ = breakHotKeys.register(state.settings.breakHotkey)
+        if previous.breakHotkey != state.settings.breakHotkey,
+           !breakHotKeys.register(state.settings.breakHotkey) {
+            // Keep the shortcut that still works instead of silently losing it.
+            state.settings.breakHotkey = previous.breakHotkey
+            _ = breakHotKeys.register(previous.breakHotkey)
+            toast = "That shortcut is already taken. Kept \(previous.breakHotkey.display)."
         }
         invalidateMetricsCache()
         dirty = true
-        saveSoon()
+        scheduleSettingsSave()
         scheduleSettingsRecompute()
+    }
+
+    /// A settings field calls `updateSettings` on every keystroke. Encoding the
+    /// whole state each time is wasteful, so wait for a pause before writing.
+    private func scheduleSettingsSave() {
+        settingsSaveTask?.cancel()
+        settingsSaveTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard let self, !Task.isCancelled, self.dirty else { return }
+            self.saveSoon()
+        }
     }
 
     /// Coalesces the expensive derived work while a field is being typed into.
@@ -2124,11 +2176,15 @@ extension AppModel {
         hotKeys.onPress = { [weak self] in
             self?.openJournal()
         }
-        _ = hotKeys.register(state.settings.hotkey)
+        if !hotKeys.register(state.settings.hotkey) {
+            toast = "\(state.settings.hotkey.display) is already taken, so the journal hotkey is off."
+        }
         breakHotKeys.onPress = { [weak self] in
             self?.startBreakNow()
         }
-        _ = breakHotKeys.register(state.settings.breakHotkey)
+        if !breakHotKeys.register(state.settings.breakHotkey) {
+            toast = "\(state.settings.breakHotkey.display) is already taken, so the break hotkey is off."
+        }
     }
 
     func exportJournal() {
@@ -2161,13 +2217,18 @@ extension AppModel {
         state = demo
         session = nil
         pendingConfirmation = nil
+        undo = nil
+        sessionSecondsRemaining = 0
+        closeSessionWindow()
         state.liveSession = nil
         _ = Meetings.freezeCompletedWeeks(in: &state, now: now)
         invalidateMetricsCache()
         health = snapshotHealth()
         lastSyncedText = relativeSyncText()
         save()
+        recomputeDecision()
         rebuildMeetingAnalysis()
+        onDecisionChanged?()
         toast = "Sample year loaded. Your real data is kept until you clear the samples."
     }
 
@@ -2182,23 +2243,35 @@ extension AppModel {
             toast = "The pre-demo backup is missing. Sample data was not cleared, so real data cannot be lost."
             return
         }
-        store.removeDemoBackup()
         state = restored
         state.settings.showDemoData = false
         state.liveSession = nil
         session = nil
         pendingConfirmation = nil
         undo = nil
-        toast = "Sample data cleared. Your own data is back."
+        sessionSecondsRemaining = 0
+        closeSessionWindow()
         invalidateMetricsCache()
         health = snapshotHealth()
         lastSyncedText = relativeSyncText()
         save()
+        // Keep the parked copy until the restored state is safely on disk.
+        if saveError == nil {
+            store.removeDemoBackup()
+            toast = "Sample data cleared. Your own data is back."
+        } else {
+            toast = "Your data is loaded, but the file could not be written. The pre-demo backup was kept."
+        }
+        SettingsRef.ignoreBundleIDs = state.settings.micIgnoreBundleIDs
+        recomputeDecision()
         rebuildMeetingAnalysis()
+        onDecisionChanged?()
     }
 
     func save() {
         lastSaved = now
+        settingsSaveTask?.cancel()
+        settingsSaveTask = nil
         let ok = store.save(state)
         if !ok {
             dirty = true
@@ -2244,6 +2317,8 @@ extension AppModel {
             finishTalkSession(active, refresh: false)
         }
         finishLiveSessionOnQuit()
+        settingsSaveTask?.cancel()
+        settingsSaveTask = nil
         store.flush()
         if dirty { save() }
         store.flush()
@@ -2265,7 +2340,8 @@ extension AppModel {
     /// a stale marker cannot resurrect a session whose activity was deleted.
     private func restoreLiveSession() {
         guard session == nil, let live = state.liveSession else { return }
-        guard state.breaks.contains(where: { $0.id == live.eventID }),
+        guard let event = state.breaks.first(where: { $0.id == live.eventID }),
+              event.outcome == .planned, event.startedAt != nil,
               let exercise = ExerciseLibrary.find(live.exerciseID, settings: state.settings) else {
             state.liveSession = nil
             dirty = true

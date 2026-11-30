@@ -117,6 +117,15 @@ equal(clampedCheckIn.mood, 1, "check-in mood clamped on decode")
 equal(clampedCheckIn.quadrant, MoodQuadrant.quadrant(energy: 4, mood: 1),
       "check-in quadrant follows clamped values")
 
+// A settings file missing a weekday still offers all seven for editing.
+let partialHours = """
+{"dayHours":[{"weekday":2,"enabled":true,"start":{"minutes":480},"end":{"minutes":960}}]}
+""".data(using: .utf8)!
+let partialSettings = try JSONDecoder().decode(AppSettings.self, from: partialHours)
+equal(partialSettings.dayHours.count, 7, "settings always has seven workdays")
+equal(partialSettings.dayHours.first { $0.weekday == 2 }?.start,
+      TimeOfDay(hour: 8), "a stored workday survives the fill-in")
+
 // MARK: - Confirmed session windows
 
 let standingBlock = CalendarEvent(id: "standing-block", title: "Standing block",
@@ -460,6 +469,24 @@ let lossyDecoder = JSONDecoder()
 lossyDecoder.dateDecodingStrategy = .iso8601
 let lossyState = try lossyDecoder.decode(AppState.self, from: lossyJSON)
 equal(lossyState.checkIns.map(\.id), ["ok"], "a malformed element is dropped, not the array")
+
+// A pre-onboarding state file belongs to someone who already set Dayline up.
+let versionedEncoder = JSONEncoder()
+versionedEncoder.dateEncodingStrategy = .iso8601
+if var oldFile = try JSONSerialization.jsonObject(
+    with: versionedEncoder.encode(saved)) as? [String: Any] {
+    oldFile["version"] = 3
+    if var oldSettings = oldFile["settings"] as? [String: Any] {
+        oldSettings["hasCompletedOnboarding"] = false
+        oldFile["settings"] = oldSettings
+    }
+    let oldData = try JSONSerialization.data(withJSONObject: oldFile)
+    let migrated = try lossyDecoder.decode(AppState.self, from: oldData)
+    check(migrated.settings.hasCompletedOnboarding,
+          "an existing pre-1.2 state skips onboarding")
+} else {
+    check(false, "pre-1.2 state fixture encodes")
+}
 try? FileManager.default.removeItem(at: temp)
 
 // MARK: - AI request and privacy

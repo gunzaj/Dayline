@@ -6,6 +6,9 @@ import SwiftUI
 /// confirmed, so a half-filled activity never lands in the day.
 @MainActor
 private final class ActivitiesUI: ObservableObject {
+    /// Survives leaving the Activities section so a half-filled row is not lost.
+    static let shared = ActivitiesUI()
+
     @Published var draft: ActivityDraft?
 }
 
@@ -13,7 +16,7 @@ private final class ActivitiesUI: ObservableObject {
 /// length or the outcome, remove one, or add one that was never logged.
 struct ActivitiesView: View {
     @EnvironmentObject private var model: AppModel
-    @StateObject private var ui = ActivitiesUI()
+    @StateObject private var ui = ActivitiesUI.shared
 
     private var dayKey: String { model.activitiesDayKey }
     private var date: Date { DayKey.date(from: dayKey) ?? model.now }
@@ -73,6 +76,10 @@ struct ActivitiesView: View {
             .frame(maxWidth: 1040, alignment: .leading)
         }
         .background(DL.window)
+        .onChange(of: dayKey) { _, _ in
+            // A half-filled row belongs to the day it was started on.
+            ui.draft = nil
+        }
     }
 
     private var dayStepper: some View {

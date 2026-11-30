@@ -276,8 +276,8 @@ public enum BreakEngine {
         if let plan {
             if let block = Planner.longBlockEndingBefore(now, events: plan.events, settings: settings),
                block.end <= now,
-               day.lastBreakEnd == nil || block.end > day.lastBreakEnd!,
-               day.longBlockHandledAt == nil || block.end > day.longBlockHandledAt! {
+               day.lastBreakEnd.map({ block.end > $0 }) ?? true,
+               day.longBlockHandledAt.map({ block.end > $0 }) ?? true {
                 longBlockDue = block.end
             }
         }
@@ -286,24 +286,27 @@ public enum BreakEngine {
 
         var dueAt: Date?
         var reason: BreakReason = .none
+        func isEarlier(_ candidate: Date) -> Bool {
+            dueAt.map { candidate < $0 } ?? true
+        }
         if lunchDue {
             dueAt = now
             reason = .lunchWindow
         }
         if let longBlockDue {
             let candidate = longBlockDue.adding(minutes: 2)
-            if dueAt == nil || candidate < dueAt! {
+            if isEarlier(candidate) {
                 dueAt = candidate
                 reason = .afterLongBlock(0)
             }
         }
-        if let next = day.nextBreakDue, dueAt == nil || next < dueAt! {
+        if let next = day.nextBreakDue, isEarlier(next) {
             dueAt = next
             if reason == .none { reason = .seated(day.seatedMinutes) }
         } else if day.nextBreakDue == nil,
                   day.seatedMinutes >= seatedInterval || now >= start.adding(minutes: seatedInterval) {
             let candidate = start.adding(minutes: seatedInterval)
-            if dueAt == nil || candidate < dueAt! {
+            if isEarlier(candidate) {
                 dueAt = candidate
                 reason = .seated(day.seatedMinutes)
             }

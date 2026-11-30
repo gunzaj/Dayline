@@ -26,6 +26,8 @@ final class SummariesUI: ObservableObject {
     @Published var addMinutes = 10
     @Published var addStart = Date()
     @Published var editingBreakID: String?
+    /// Set on the first open so a later reopen keeps the chosen day.
+    var hasLoadedSelection = false
 }
 
 struct SummariesView: View {
@@ -50,6 +52,9 @@ struct SummariesView: View {
         }
         .background(DL.window)
         .onAppear {
+            // Choose today on the first open; later opens restore the chosen day.
+            guard !ui.hasLoadedSelection else { return }
+            ui.hasLoadedSelection = true
             ui.dayKey = DayKey.make(model.now)
         }
     }
@@ -96,7 +101,9 @@ struct SummariesView: View {
                         .foregroundStyle(DL.muted)
                 }
                 Button { shiftDay(1) } label: { Image(systemName: "chevron.right") }
-                    .buttonStyle(.plain).foregroundStyle(DL.muted)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(ui.dayKey >= DayKey.make(model.now) ? DL.faint : DL.muted)
+                    .disabled(ui.dayKey >= DayKey.make(model.now))
                 Spacer()
                 if ui.dayKey != DayKey.make(model.now) {
                     Button("Today") { ui.dayKey = DayKey.make(model.now) }
@@ -343,8 +350,10 @@ struct SummariesView: View {
     }
 
     private func shiftDay(_ offset: Int) {
-        let date = (DayKey.date(from: ui.dayKey) ?? model.now).adding(days: offset)
-        ui.dayKey = DayKey.make(date)
+        let today = DayKey.make(model.now)
+        let candidate = (DayKey.date(from: ui.dayKey) ?? model.now).adding(days: offset)
+        // There is nothing to see after today.
+        ui.dayKey = offset > 0 ? min(DayKey.make(candidate), today) : DayKey.make(candidate)
     }
 
     // MARK: - Week
@@ -372,7 +381,8 @@ struct SummariesView: View {
                         .foregroundStyle(DL.muted)
                 }
                 Button { ui.weekOffset += 1 } label: { Image(systemName: "chevron.right") }
-                    .buttonStyle(.plain).foregroundStyle(DL.muted)
+                    .buttonStyle(.plain).foregroundStyle(ui.weekOffset >= 0 ? DL.faint : DL.muted)
+                    .disabled(ui.weekOffset >= 0)
                 Spacer()
                 if ui.weekOffset != 0 {
                     Button("This week") { ui.weekOffset = 0 }

@@ -34,7 +34,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private var popover: NSPopover!
     private var windows: [String: NSWindow] = [:]
     private var overlayWindows: [NSWindow] = []
-    private var sessionWindowEventID: String?
     private var eventMonitor: Any?
     private var statusDot: NSView?
 
@@ -490,19 +489,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     private func openSessionWindow() {
         guard model.session != nil || model.pendingConfirmation != nil else { return }
+        let title = model.session?.exercise.name ?? "Confirm the end"
         if let existing = windows["session"] {
+            existing.title = title
             existing.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
         }
-        let title = model.session?.exercise.name ?? "Confirm the end"
         let window = makeWindow(title: title, size: NSSize(width: 560, height: 660), route: .session)
         window.styleMask = [.titled, .closable]
         window.identifier = NSUserInterfaceItemIdentifier("dayline.session")
         window.contentView = NSHostingView(rootView: SessionView().environmentObject(model).daylineTheme())
         window.delegate = self
         windows["session"] = window
-        sessionWindowEventID = model.session?.id
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -533,9 +532,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         }
         // Closing the session window hides it. The timer keeps running and the
         // menu bar still shows the countdown; reopening resumes the same view.
-        if window.identifier?.rawValue == "dayline.session" {
-            sessionWindowEventID = nil
-        }
         // Closing onboarding is not the same as finishing it: only the final
         // button should mark the account as set up.
     }

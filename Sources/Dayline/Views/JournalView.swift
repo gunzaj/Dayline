@@ -11,6 +11,8 @@ final class JournalUI: ObservableObject {
     @Published var tags = ""
     @Published var search = ""
     @Published var justSaved = false
+    /// Set on the first open so a later reopen keeps the chosen day.
+    var hasLoadedSelection = false
 }
 
 struct JournalView: View {
@@ -57,6 +59,9 @@ struct JournalView: View {
         }
         .background(DL.window)
         .onAppear {
+            // Choose today on the first open; later opens restore the chosen day.
+            guard !ui.hasLoadedSelection else { return }
+            ui.hasLoadedSelection = true
             ui.selectedDay = DayKey.make(model.now)
         }
     }

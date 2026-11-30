@@ -241,7 +241,7 @@ struct PopoverView: View {
                         Button("Start early") { model.startBreakNow() }
                             .buttonStyle(SecondaryButtonStyle())
                     }
-                    Button("Focus 1 h") { model.toggleFocus(minutes: 60) }
+                    Button("Focus 1 h") { model.setFocus(minutes: 60) }
                         .buttonStyle(LinkButtonStyle())
                 }
             }
@@ -652,7 +652,7 @@ struct PopoverView: View {
                             selection: Binding(
                                 get: { focusSelection },
                                 set: { value in
-                                    if value == 0 { model.clearFocus() } else { model.toggleFocus(minutes: value) }
+                                    if value == 0 { model.clearFocus() } else { model.setFocus(minutes: value) }
                                 }
                             ))
             .frame(width: 150)

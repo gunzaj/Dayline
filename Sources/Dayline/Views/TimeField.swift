@@ -95,15 +95,14 @@ struct TimeField: View {
     }
 
     /// Four bare digits gain their colon while typing, so "0900" becomes
-    /// "09:00" without the user hunting for the colon key.
+    /// "09:00" without the user hunting for the colon key. Everything else is
+    /// left alone until the field is submitted or loses focus; committing a
+    /// half-typed "09:3" as 09:03 would fight the next keystroke.
     private func normalize(_ next: String) {
         let digits = next.filter { $0.isASCII && $0.isNumber }
         if !next.contains(":"), digits.count >= 4, digits.count == next.count {
             ui.text = String(digits.prefix(2)) + ":" + String(digits.dropFirst(2).prefix(2))
-            return
         }
-        guard next.contains(":"), let parsed = TimeOfDay(next) else { return }
-        accept(parsed)
     }
 
     private func commitTypedOrRevert() {

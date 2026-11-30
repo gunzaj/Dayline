@@ -251,7 +251,23 @@ final class MediaMonitor {
 
 /// The media monitor reads the ignore list without reaching back into the model.
 enum SettingsRef {
-    nonisolated(unsafe) static var ignoreBundleIDs: [String] = []
+    private static let lock = NSLock()
+    private static var stored: [String] = []
+
+    /// Read from the media monitor's background queue while Settings writes it
+    /// on the main thread, so the array is copied behind a lock.
+    static var ignoreBundleIDs: [String] {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return stored
+        }
+        set {
+            lock.lock()
+            stored = newValue
+            lock.unlock()
+        }
+    }
 }
 
 // MARK: - Calendar
@@ -738,6 +754,8 @@ final class HotKeyManager {
         let hotKeyID = EventHotKeyID(signature: OSType(0x444C4E45), id: identifier) // 'DLNE'
         let status = RegisterEventHotKey(UInt32(setting.keyCode), modifiers, hotKeyID,
                                          GetApplicationEventTarget(), 0, &hotKeyRef)
+        // A failed registration leaves no hotkey and no handler behind.
+        if status != noErr { unregister() }
         return status == noErr
     }
 

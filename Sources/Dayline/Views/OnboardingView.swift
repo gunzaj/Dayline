@@ -173,7 +173,7 @@ struct OnboardingView: View {
                 Image(systemName: "command")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(DL.faint)
-                Text("Start a break any time with \(model.settings.breakHotkey.display). Change it in Settings → General.")
+                Text("Start a break any time with \(model.settings.breakHotkey.display).")
                     .font(.system(size: 12))
                     .foregroundStyle(DL.muted)
             }
@@ -192,7 +192,7 @@ struct OnboardingView: View {
                 .accessibilityIdentifier("onboarding.back")
             }
             Spacer()
-            Text("Nothing is saved until you finish.")
+            Text("Changes save as you go and can be changed later in Settings.")
                 .font(.system(size: 11.5))
                 .foregroundStyle(DL.faint)
             Button(step >= 2 ? "Start using Dayline" : "Continue") {

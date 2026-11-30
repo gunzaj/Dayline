@@ -1201,8 +1201,11 @@ struct SettingsView: View {
             DlCard {
                 VStack(alignment: .leading, spacing: 0) {
                     Eyebrow(text: "Capture").padding(.bottom, 4)
-                    SettingRow("Global hotkey", subtitle: "Opens a new journal entry from any app.") {
+                    SettingRow("Journal hotkey", subtitle: "Opens a new journal entry from any app.") {
                         Chip(text: model.settings.hotkey.display, style: .plain)
+                    }
+                    SettingRow("Break hotkey", subtitle: "Starts a break from any app.") {
+                        Chip(text: model.settings.breakHotkey.display, style: .plain)
                     }
                     SettingRow("Export", subtitle: "One Markdown file per day plus a JSON dump.") {
                         Button("Export…") { model.exportJournal() }

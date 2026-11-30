@@ -17,7 +17,7 @@
 
 ### Reliability
 
-- State schema 3 with migrations. Saves are compact and written off the main
+- State schema 4 with migrations. Saves are compact and written off the main
   thread; quit flushes the queue before exit.
 - Daily backups, corrupt-file quarantine and recovery, plus a diagnostics
   export and a Settings health check.
@@ -29,6 +29,9 @@
 - A break that was running at quit is restored on the next launch. Drafts,
   filters and a pending Garmin code survive closing and reopening a window.
 - A single-instance lock stops two copies from overwriting the same state.
+- Existing 1.1 data skips the new onboarding, keeps its targets for the day in
+  progress, and the pre-demo backup is only removed after the restored file is
+  safely on disk.
 
 ### Meetings
 
@@ -62,7 +65,7 @@
 
 ### Quality
 
-- 200 behavioural checks, including session timing, no-double-count cases,
+- 203 behavioural checks, including session timing, no-double-count cases,
   custom equipment, recomputed activity totals, lenient time parsing and AI
   privacy.
 - GitHub Actions workflow runs `make test` on macOS.
