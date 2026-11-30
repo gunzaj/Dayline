@@ -104,7 +104,8 @@ public enum Planner {
         let suggestions: [StandingSuggestion] = relevant.compactMap { event in
             guard let match = standingSuggestion(for: event, rules: settings.standingRules),
                   event.start >= workStart else { return nil }
-            return StandingSuggestion(event: event, target: match.target, rule: match.rule,
+            return StandingSuggestion(id: "suggest-" + event.id, event: event,
+                                      target: match.target, rule: match.rule,
                                       leadMinutes: settings.standingLeadMinutes)
         }
 
@@ -135,7 +136,8 @@ public enum Planner {
             let length = gap.minutes >= 30 ? 30 : (gap.minutes >= 5 ? 5 : 2)
             let start = gap.start
             let end = start.adding(minutes: min(length, gap.minutes))
-            var item = PlanItem(kind: .breakOpportunity, start: start, end: end,
+            var item = PlanItem(id: "break-\(Int(start.timeIntervalSince1970))",
+                                kind: .breakOpportunity, start: start, end: end,
                                 title: length >= 30 ? "Standing block or walk" : "Movement break",
                                 detail: "Suggested · confirm to count", chip: "Break", chipStyle: "plain")
             if let lb = longBlockEnd, abs(gap.start.timeIntervalSince(lb.end)) < 60 {
@@ -150,7 +152,8 @@ public enum Planner {
         if let lunchGap {
             let start = max(lunchGap.start, lunchWindow.start)
             let end = start.adding(minutes: min(max(settings.lunchTargetMinutes, 30), lunchGap.minutes))
-            timeline.append(PlanItem(kind: .lunch, start: start, end: end,
+            timeline.append(PlanItem(id: "lunch-\(Int(start.timeIntervalSince1970))",
+                                     kind: .lunch, start: start, end: end,
                                      title: "Lunch away from desk", detail: "Protected window",
                                      chip: "Protected", chipStyle: "warn"))
         }
@@ -159,7 +162,8 @@ public enum Planner {
         let lastMeetingEnd = relevant.map(\.end).max()
         var windDown = settings.windDown.date(on: date, calendar: calendar)
         if let lastMeetingEnd, lastMeetingEnd > windDown { windDown = lastMeetingEnd }
-        timeline.append(PlanItem(kind: .windDown, start: windDown, end: windDown.adding(minutes: 15),
+        timeline.append(PlanItem(id: "wind-\(Int(windDown.timeIntervalSince1970))",
+                                 kind: .windDown, start: windDown, end: windDown.adding(minutes: 15),
                                  title: "Wind-down and reflection", detail: "",
                                  chip: "Reflect", chipStyle: "plain"))
 

@@ -15,8 +15,10 @@ struct DayCurveChart: View {
         let fallbackEnd = end
         let first = samples.map(\.at).min() ?? fallbackStart
         let last = samples.map(\.at).max() ?? fallbackEnd
-        let s = min(first, fallbackStart)
-        let e = max(last, fallbackEnd)
+        // Keep the workday legible: allow at most an hour of health context on
+        // either side instead of stretching to a 3 a.m. or 11 p.m. reading.
+        let s = max(min(first, fallbackStart), fallbackStart.adding(minutes: -60))
+        let e = min(max(last, fallbackEnd), fallbackEnd.adding(minutes: 60))
         return (s, max(s.adding(minutes: 60), e))
     }
 
@@ -27,9 +29,13 @@ struct DayCurveChart: View {
                 let span = max(1, e.timeIntervalSince(s))
                 let w = proxy.size.width
                 let h = proxy.size.height
+                // One mapping for the gridlines, the curves and the bottom
+                // legend, so a point always lines up with its axis line.
+                let plotTop: CGFloat = 8
+                let plotBottom = h - 14
                 ZStack(alignment: .topLeading) {
                     ForEach([0, 25, 50, 75, 100], id: \.self) { level in
-                        let y = h - CGFloat(level) / 100 * (h - 16)
+                        let y = plotBottom - CGFloat(level) / 100 * (plotBottom - plotTop)
                         Path { p in
                             p.move(to: CGPoint(x: 0, y: y))
                             p.addLine(to: CGPoint(x: w, y: y))
@@ -66,6 +72,7 @@ struct DayCurveChart: View {
                     .foregroundStyle(DL.muted)
                     .offset(y: h - 11)
                 }
+                .clipped()
             }
             .frame(height: height)
 
@@ -89,7 +96,8 @@ struct DayCurveChart: View {
             for sample in samples {
                 guard let level = value(sample) else { continue }
                 let x = CGFloat(sample.at.timeIntervalSince(s) / span) * w
-                let y = h - 14 - CGFloat(level) / 100 * (h - 18)
+                let plotBottom = h - 14
+                let y = plotBottom - CGFloat(level) / 100 * (plotBottom - 8)
                 if started {
                     path.addLine(to: CGPoint(x: x, y: y))
                 } else {
@@ -119,9 +127,10 @@ struct WeekBars: View {
         GeometryReader { proxy in
             let maxValue = max(target, days.map(\.movedMinutes).max() ?? target, 1)
             let barWidth = (proxy.size.width - CGFloat(max(1, days.count - 1)) * 8) / CGFloat(max(1, days.count))
-            let h = proxy.size.height - 22
+            // Reserve the weekday label and value label around the bar.
+            let barArea = max(1, proxy.size.height - 30)
             ZStack(alignment: .bottomLeading) {
-                let targetY = h - CGFloat(target) / CGFloat(maxValue) * h
+                let targetY = proxy.size.height - 14 - CGFloat(target) / CGFloat(maxValue) * barArea
                 Path { p in
                     p.move(to: CGPoint(x: 0, y: targetY))
                     p.addLine(to: CGPoint(x: proxy.size.width, y: targetY))
@@ -136,7 +145,7 @@ struct WeekBars: View {
                                 .foregroundStyle(DL.muted)
                             RoundedRectangle(cornerRadius: 4)
                                 .fill(day.movedMinutes >= target ? DL.calm : DL.accent.opacity(0.55))
-                                .frame(width: barWidth * 0.62, height: max(2, CGFloat(day.movedMinutes) / CGFloat(maxValue) * h))
+                                .frame(width: barWidth * 0.62, height: max(2, CGFloat(day.movedMinutes) / CGFloat(maxValue) * barArea))
                                 .frame(maxWidth: .infinity)
                             Text(Fmt.weekdayShort.string(from: day.date))
                                 .font(.system(size: 9.5))
@@ -162,8 +171,8 @@ struct MeetingWeekBars: View {
             let maxValue = max(limitMinutes, values.max() ?? limitMinutes, 60)
             let count = max(1, weeks.count)
             let barWidth = (proxy.size.width - CGFloat(count - 1) * 6) / CGFloat(count)
-            let h = proxy.size.height - 30
-            let limitY = h - CGFloat(limitMinutes) / CGFloat(maxValue) * h
+            let barArea = max(1, proxy.size.height - 34)
+            let limitY = proxy.size.height - 15 - CGFloat(limitMinutes) / CGFloat(maxValue) * barArea
             ZStack(alignment: .bottomLeading) {
                 Path { p in
                     p.move(to: CGPoint(x: 0, y: limitY))
@@ -186,7 +195,7 @@ struct MeetingWeekBars: View {
                                 .fill(week.occupiedMinutes > limitMinutes
                                       ? DL.warn : DL.accent.opacity(0.62))
                                 .frame(width: barWidth * 0.62,
-                                       height: max(2, CGFloat(week.occupiedMinutes) / CGFloat(maxValue) * h))
+                                       height: max(2, CGFloat(week.occupiedMinutes) / CGFloat(maxValue) * barArea))
                                 .frame(maxWidth: .infinity)
                             if count <= 26 || index % 4 == 3 || index == count - 1 {
                                 Text(Fmt.dayMonth.string(from: week.weekStart))

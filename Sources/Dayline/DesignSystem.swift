@@ -487,6 +487,9 @@ struct MoodGridView: View {
                 .scaleEffect(selected ? 1.06 : (hovered ? 1.04 : 1))
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("\(MoodQuadrant.quadrant(energy: energy, mood: mood).name), energy \(energy) of 4, pleasantness \(mood) of 4")
+        .accessibilityValue(selected ? "Selected" : "")
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .animation(.easeOut(duration: 0.12), value: selected)
         .animation(.easeOut(duration: 0.12), value: hovered)
         .onHover { inside in

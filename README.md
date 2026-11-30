@@ -25,12 +25,13 @@ insight stays on the Mac.
   anything logged, delete it, or add what was missed. Totals and goals follow.
 - **Journal.** Free entries plus a 4×4 mood grid (energy × pleasantness), with
   no default square. Guided reflection prompts at the end of the day.
-- **Summaries.** Day, week, meetings and year. Standing, breaks, lunch, longest
-  seated stretch, meetings, stress, Body Battery, goals and streaks. A 52×5
-  heatmap of workdays with switchable metrics. The meetings dashboard counts
-  only meetings with other participants, compares completed weekdays with last
-  week, forecasts next week, warns above a configurable load, shows the weekly
-  history and reports exceptions and detected calls.
+- **Summaries.** Day, week and year. Standing, breaks, lunch, longest seated
+  stretch, meetings, stress, Body Battery, goals and streaks. A 52×5
+  heatmap of workdays with switchable metrics.
+- **Meetings.** Its own sidebar tab: accepted and tentative meetings, occupied
+  hours, week-over-week load, next week, weekly history, conflicts, exceptions
+  and detected calls. Only meetings with other participants count; ad-hoc calls
+  are tracked separately.
 - **Garmin, optional.** Stress, Body Battery, sleep and HRV tune the intensity
   of the day. Read-only, through a bundled Python helper.
 - **AI insights, optional.** Bring your own Anthropic, OpenAI or
@@ -43,7 +44,7 @@ Requires macOS 14+ and the Swift toolchain. This project builds with the
 Command Line Tools alone; no Xcode project, no external Swift packages.
 
 ```sh
-make test     # swift build + 178 behavioural checks + release build
+make test     # swift build + 200 behavioural checks + release build
 make build    # dist/Dayline.app, ad-hoc signed
 make install  # copy to /Applications and launch
 make dmg      # dist/Dayline-<version>-<arch>.dmg, drag to Applications

@@ -74,7 +74,7 @@ public struct AISettings: Codable, Equatable, Sendable {
     public var provider: AIProvider = .anthropic
     public var model: String = AIProvider.anthropic.defaultModel
     public var baseURL: String = ""
-    public var shareJournalText: Bool = true
+    public var shareJournalText: Bool = false
     public var shareCalendarTitles: Bool = false
     public var weeklyInsights: Bool = true
     public var reflectionParagraph: Bool = false

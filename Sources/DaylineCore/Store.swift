@@ -4,6 +4,9 @@ public final class Store {
     public let directory: URL
     public let stateURL: URL
     public var backupURL: URL { directory.appendingPathComponent("state.backup.json") }
+    /// Real data is parked here while sample data is loaded, so clearing the
+    /// samples restores it instead of destroying it.
+    public var demoBackupURL: URL { directory.appendingPathComponent("state.pre-demo.json") }
     private let lock = NSLock()
     private var storedSaveError: String?
     public var lastSaveError: String? {
@@ -63,8 +66,12 @@ public final class Store {
 
     /// A quiet save for the periodic tick. The state is encoded on the caller
     /// and written off the main thread so a large journal never stalls the UI.
-    public func saveSoon(_ state: AppState) {
-        guard let data = try? compactEncoder.encode(state) else { return }
+    public func saveSoon(_ state: AppState, onFailure: (@Sendable () -> Void)? = nil) {
+        guard let data = try? compactEncoder.encode(state) else {
+            setSaveError("Could not encode the save file.")
+            onFailure?()
+            return
+        }
         let url = stateURL
         writeQueue.async { [weak self] in
             do {
@@ -72,6 +79,7 @@ public final class Store {
                 self?.setSaveError(nil)
             } catch {
                 self?.setSaveError("Could not save: \(error.localizedDescription)")
+                onFailure?()
             }
         }
     }
@@ -107,15 +115,26 @@ public final class Store {
 
     @discardableResult
     public func save(_ state: AppState) -> Bool {
+        let data: Data
         do {
-            let data = try encoder.encode(state)
-            try data.write(to: stateURL, options: .atomic)
-            setSaveError(nil)
-            return true
+            data = try encoder.encode(state)
         } catch {
             setSaveError("Could not save: \(error.localizedDescription)")
             return false
         }
+        // Write through the same serial queue as `saveSoon`, so a queued
+        // older snapshot can never land after this newer one.
+        var written = false
+        writeQueue.sync {
+            do {
+                try data.write(to: stateURL, options: .atomic)
+                setSaveError(nil)
+                written = true
+            } catch {
+                setSaveError("Could not save: \(error.localizedDescription)")
+            }
+        }
+        return written
     }
 
     /// A daily rolling backup. The main file stays human-readable; the backup
@@ -147,6 +166,28 @@ public final class Store {
     public func loadBackup() -> AppState? {
         guard let data = try? Data(contentsOf: backupURL) else { return nil }
         return try? decoder.decode(AppState.self, from: data)
+    }
+
+    /// Park the real state before sample data replaces it.
+    @discardableResult
+    public func saveDemoBackup(_ state: AppState) -> Bool {
+        do {
+            let data = try compactEncoder.encode(state)
+            try data.write(to: demoBackupURL, options: .atomic)
+            return true
+        } catch {
+            setSaveError("Could not save the pre-demo backup: \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    public func loadDemoBackup() -> AppState? {
+        guard let data = try? Data(contentsOf: demoBackupURL) else { return nil }
+        return try? decoder.decode(AppState.self, from: data)
+    }
+
+    public func removeDemoBackup() {
+        try? FileManager.default.removeItem(at: demoBackupURL)
     }
 
     /// Copy the backup over state.json and return the restored state.

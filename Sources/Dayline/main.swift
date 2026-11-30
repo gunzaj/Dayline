@@ -321,6 +321,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         window.addItem(withTitle: "Dayline", action: #selector(menuOpen), keyEquivalent: "0").target = self
         window.addItem(withTitle: "Today's plan", action: #selector(menuPlan), keyEquivalent: "p").target = self
         window.addItem(withTitle: "Summaries", action: #selector(menuSummaries), keyEquivalent: "y").target = self
+        window.addItem(withTitle: "Meetings", action: #selector(menuMeetings), keyEquivalent: "e").target = self
         windowItem.submenu = window
         NSApp.mainMenu = main
     }
@@ -343,6 +344,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     @objc private func menuJournal() { show(.journal) }
     @objc private func menuPlan() { show(.plan) }
     @objc private func menuSummaries() { show(.summaries) }
+    @objc private func menuMeetings() { show(.meetings) }
 
     // MARK: - Model wiring
 
@@ -383,7 +385,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         case "summaries": show(.summaries)
         case "year": model.summaryTab = .year; show(.summaries)
         case "week": model.summaryTab = .week; show(.summaries)
-        case "meetings": model.summaryTab = .meetings; show(.summaries)
+        case "meetings": show(.meetings)
         case "plan": show(.plan)
         case "main": show(.main)
         case "activities": model.mainSection = .activities; show(.main)
@@ -428,12 +430,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private func show(_ requested: WindowRoute) {
         if requested == .session { openSessionWindow(); return }
         closePopover()
-        // Journal, plan and summaries live in the main window's sidebar.
+        // Journal, plan, summaries and meetings live in the main window's sidebar.
         var route = requested
         switch requested {
         case .journal: model.mainSection = .journal; route = .main
         case .plan: model.mainSection = .plan; route = .main
         case .summaries, .insight: model.mainSection = .summaries; route = .main
+        case .meetings: model.mainSection = .meetings; route = .main
         default: break
         }
         let key = route.rawValue
@@ -458,7 +461,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         case .checkIn:
             window = makeWindow(title: "How are you doing?", size: NSSize(width: 520, height: 680), route: route)
             window.contentView = NSHostingView(rootView: CheckInView(source: .manual).environmentObject(model).daylineTheme())
-        case .journal, .plan, .summaries, .insight, .session:
+        case .journal, .plan, .summaries, .insight, .meetings, .session:
             return
         }
         windows[key] = window
@@ -533,9 +536,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         if window.identifier?.rawValue == "dayline.session" {
             sessionWindowEventID = nil
         }
-        if window.identifier?.rawValue == "dayline.onboarding" {
-            model.completeOnboarding()
-        }
+        // Closing onboarding is not the same as finishing it: only the final
+        // button should mark the account as set up.
     }
 
     func popoverDidClose(_ notification: Notification) {

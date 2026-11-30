@@ -21,6 +21,7 @@ public enum GarminError: LocalizedError {
     case login(String)
     case notSignedIn
     case process(String)
+    case timedOut(TimeInterval)
 
     public var errorDescription: String? {
         switch self {
@@ -30,6 +31,7 @@ public enum GarminError: LocalizedError {
         case .login(let message): return message
         case .notSignedIn: return "Not signed in to Garmin."
         case .process(let message): return message
+        case .timedOut(let seconds): return "Garmin took longer than \(Int(seconds)) s to answer. It will retry."
         }
     }
 }
@@ -38,12 +40,10 @@ public enum GarminError: LocalizedError {
 public struct GarminClient: Sendable {
     public var helperURL: URL
     public var pythonURL: URL
-    public var tokenStoreURL: URL
 
-    public init(helperURL: URL, pythonURL: URL, tokenStoreURL: URL) {
+    public init(helperURL: URL, pythonURL: URL) {
         self.helperURL = helperURL
         self.pythonURL = pythonURL
-        self.tokenStoreURL = tokenStoreURL
     }
 
     public static func locate(storeDirectory: URL) -> GarminClient? {
@@ -53,10 +53,15 @@ public struct GarminClient: Sendable {
             .appendingPathComponent("venv", isDirectory: true)
             .appendingPathComponent("bin", isDirectory: true)
             .appendingPathComponent("python3")
+        // Only trusted locations: the app bundle, an explicit developer
+        // override, and the source tree this binary was built from. Never the
+        // current working directory, which another program can control.
         let candidates: [URL] = [
             Bundle.main.resourceURL?.appendingPathComponent("garmin/garmin_helper.py"),
             Bundle.main.resourceURL?.appendingPathComponent("garmin_helper.py"),
-            URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("scripts/garmin_helper.py"),
+            ProcessInfo.processInfo.environment["DAYLINE_GARMIN_HELPER"].map {
+                URL(fileURLWithPath: $0)
+            },
             URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
                 .deletingLastPathComponent().appendingPathComponent("scripts/garmin_helper.py"),
         ].compactMap { $0 }
@@ -71,8 +76,7 @@ public struct GarminClient: Sendable {
         } else {
             python = URL(fileURLWithPath: "/usr/bin/python3")
         }
-        return GarminClient(helperURL: helper, pythonURL: python,
-                            tokenStoreURL: storeDirectory.appendingPathComponent("Garmin/tokenstore", isDirectory: true))
+        return GarminClient(helperURL: helper, pythonURL: python)
     }
 
     public func login(email: String, password: String, mfa: String? = nil,
@@ -81,9 +85,21 @@ public struct GarminClient: Sendable {
         if let mfa { payload["mfa"] = mfa }
         if let clientState { payload["clientState"] = clientState }
         let result = try await run(command: "login", payload: payload, timeout: 120)
-        if let need = result["needMFA"] as? Bool, need,
-           let state = result["clientState"] as? String {
-            throw GarminError.needsMFA(clientState: state)
+        if let need = result["needMFA"] as? Bool, need {
+            // The helper normally sends the resumable session as a JSON string,
+            // but accept a raw object too so MFA can never fail silently.
+            if let state = result["clientState"] as? String {
+                throw GarminError.needsMFA(clientState: state)
+            }
+            if let object = result["clientState"],
+               JSONSerialization.isValidJSONObject(object),
+               let data = try? JSONSerialization.data(withJSONObject: object),
+               let state = String(data: data, encoding: .utf8) {
+                throw GarminError.needsMFA(clientState: state)
+            }
+            throw GarminError.login(
+                result["error"] as? String
+                    ?? "Garmin asked for a verification code, but the helper returned no session to resume.")
         }
         if let code = result["errorCode"] as? String, code == "dependency_missing" {
             throw GarminError.dependencyMissing(result["detail"] as? String ?? "")
@@ -95,12 +111,17 @@ public struct GarminClient: Sendable {
     }
 
     public func sync(tokens: String, daysBack: Int = 0) async throws -> GarminSync {
+        let days = max(0, daysBack)
+        // Every extra day costs seven sequential Garmin requests, so a fixed
+        // timeout makes the first sync impossible to finish.
+        let timeout = 60 + 30 * Double(days + 1)
         let result = try await run(command: "sync", payload: ["tokens": tokens],
-                                   extraArgs: ["--days", String(max(0, daysBack))])
+                                   extraArgs: ["--days", String(days)],
+                                   timeout: timeout)
         if let code = result["errorCode"] as? String, code == "dependency_missing" {
             throw GarminError.dependencyMissing(result["detail"] as? String ?? "")
         }
-        if let ok = result["ok"] as? Bool, !ok {
+        guard result["ok"] as? Bool == true else {
             if (result["errorCode"] as? String) == "no_tokens" { throw GarminError.notSignedIn }
             throw GarminError.login(result["error"] as? String ?? "Garmin sync failed.")
         }
@@ -135,7 +156,8 @@ public struct GarminClient: Sendable {
                                          bodyBatteryWake: row["bodyBatteryWake"] as? Int,
                                          restingHeartRate: row["restingHeartRate"] as? Int,
                                          stressAverage: row["stressAverage"] as? Int,
-                                         bodyBatteryEnd: row["bodyBatteryEnd"] as? Int))
+                                         bodyBatteryEnd: row["bodyBatteryEnd"] as? Int,
+                                         steps: row["steps"] as? Int))
             }
         }
         return GarminSync(samples: samples, daily: daily,
@@ -150,12 +172,23 @@ public struct GarminClient: Sendable {
     private final class RunBox: @unchecked Sendable {
         private let lock = NSLock()
         private var done = false
+        private var cancelled = false
         func claim() -> Bool {
             lock.lock()
             defer { lock.unlock() }
             if done { return false }
             done = true
             return true
+        }
+        func cancel() {
+            lock.lock()
+            cancelled = true
+            lock.unlock()
+        }
+        var isCancelled: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return cancelled
         }
     }
 
@@ -176,93 +209,112 @@ public struct GarminClient: Sendable {
                      timeout: TimeInterval = 45) async throws -> [String: Any] {
         let helper = helperURL
         let python = pythonURL
-        let tokenStore = tokenStoreURL
         guard FileManager.default.fileExists(atPath: helper.path) else {
             throw GarminError.helperMissing(helper.path)
         }
         let inputData = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data("{}".utf8)
+        let process = Process()
+        let box = RunBox()
 
-        return try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                do {
-                    try FileManager.default.createDirectory(at: tokenStore, withIntermediateDirectories: true)
-                } catch {
-                    continuation.resume(throwing: GarminError.process(error.localizedDescription))
-                    return
-                }
-
-                let process = Process()
-                process.executableURL = python
-                process.arguments = [helper.path, command, "--tokenstore", tokenStore.path] + extraArgs
-                var env = ProcessInfo.processInfo.environment
-                env["PYTHONUNBUFFERED"] = "1"
-                env["PYTHONDONTWRITEBYTECODE"] = "1"
-                process.environment = env
-
-                let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
-                process.standardInput = stdin
-                process.standardOutput = stdout
-                process.standardError = stderr
-
-                do {
-                    try process.run()
-                } catch {
-                    continuation.resume(throwing: GarminError.process("Could not start Python: \(error.localizedDescription)"))
-                    return
-                }
-
-                stdin.fileHandleForWriting.write(inputData)
-                try? stdin.fileHandleForWriting.close()
-
-                // Drain both pipes at the same time. Reading stdout to the end
-                // before touching stderr can deadlock when the helper fills the
-                // stderr buffer while writing a warning.
-                let box = RunBox()
-                let out = PipeBuffer(), err = PipeBuffer()
-                let group = DispatchGroup()
-                group.enter()
-                DispatchQueue.global(qos: .utility).async {
-                    out.append(stdout.fileHandleForReading.readDataToEndOfFile())
-                    group.leave()
-                }
-                group.enter()
-                DispatchQueue.global(qos: .utility).async {
-                    err.append(stderr.fileHandleForReading.readDataToEndOfFile())
-                    group.leave()
-                }
-
-                let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
-                timer.schedule(deadline: .now() + max(2, timeout))
-                timer.setEventHandler {
-                    guard box.claim() else { return }
-                    process.terminate()
-                    continuation.resume(throwing: GarminError.process(
-                        "Garmin helper timed out after \(Int(timeout)) s."))
-                }
-                timer.resume()
-
-                group.wait()
-                process.waitUntilExit()
-                timer.cancel()
-
-                guard box.claim() else { return }
-                let outText = String(data: out.read(), encoding: .utf8) ?? ""
-                let errText = String(data: err.read(), encoding: .utf8) ?? ""
-
-                let lines = outText.split(separator: "\n").map(String.init)
-                for line in lines.reversed() {
-                    let trimmed = line.trimmingCharacters(in: .whitespaces)
-                    guard trimmed.hasPrefix("{"),
-                          let data = trimmed.data(using: .utf8),
-                          let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                        continue
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    if box.isCancelled {
+                        continuation.resume(throwing: CancellationError())
+                        return
                     }
-                    continuation.resume(returning: object)
-                    return
+                    process.executableURL = python
+                    process.arguments = [helper.path, command] + extraArgs
+                    // Pass only what Python needs. Inheriting the full environment
+                    // would leak GARMINTOKENS, PYTHONPATH and PYTHONHOME into the
+                    // helper and could make it import a different library.
+                    let inherited = ProcessInfo.processInfo.environment
+                    var env: [String: String] = [:]
+                    for key in ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE",
+                                "SSL_CERT_FILE", "SSL_CERT_DIR"] {
+                        if let value = inherited[key] { env[key] = value }
+                    }
+                    env["PYTHONUNBUFFERED"] = "1"
+                    env["PYTHONDONTWRITEBYTECODE"] = "1"
+                    process.environment = env
+
+                    let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
+                    process.standardInput = stdin
+                    process.standardOutput = stdout
+                    process.standardError = stderr
+
+                    do {
+                        try process.run()
+                    } catch {
+                        continuation.resume(throwing: GarminError.process("Could not start Python: \(error.localizedDescription)"))
+                        return
+                    }
+
+                    if box.isCancelled { process.terminate() }
+
+                    try? stdin.fileHandleForWriting.write(contentsOf: inputData)
+                    try? stdin.fileHandleForWriting.close()
+
+                    // Drain both pipes at the same time. Reading stdout to the end
+                    // before touching stderr can deadlock when the helper fills the
+                    // stderr buffer while writing a warning.
+                    let out = PipeBuffer(), err = PipeBuffer()
+                    let group = DispatchGroup()
+                    group.enter()
+                    DispatchQueue.global(qos: .utility).async {
+                        out.append(stdout.fileHandleForReading.readDataToEndOfFile())
+                        group.leave()
+                    }
+                    group.enter()
+                    DispatchQueue.global(qos: .utility).async {
+                        err.append(stderr.fileHandleForReading.readDataToEndOfFile())
+                        group.leave()
+                    }
+
+                    let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+                    timer.schedule(deadline: .now() + max(2, timeout))
+                    timer.setEventHandler {
+                        guard box.claim() else { return }
+                        process.terminate()
+                        continuation.resume(throwing: box.isCancelled
+                                            ? CancellationError()
+                                            : GarminError.timedOut(timeout))
+                    }
+                    timer.resume()
+
+                    group.wait()
+                    process.waitUntilExit()
+                    timer.cancel()
+
+                    guard box.claim() else { return }
+                    if box.isCancelled {
+                        continuation.resume(throwing: CancellationError())
+                        return
+                    }
+                    let outText = String(data: out.read(), encoding: .utf8) ?? ""
+                    let errText = String(data: err.read(), encoding: .utf8) ?? ""
+
+                    let lines = outText.split(separator: "\n").map(String.init)
+                    for line in lines.reversed() {
+                        let trimmed = line.trimmingCharacters(in: .whitespaces)
+                        guard trimmed.hasPrefix("{"),
+                              let data = trimmed.data(using: .utf8),
+                              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                            continue
+                        }
+                        continuation.resume(returning: object)
+                        return
+                    }
+                    let hint = errText.isEmpty ? "exit \(process.terminationStatus)" : String(errText.suffix(400))
+                    continuation.resume(throwing: GarminError.process("Garmin helper gave no JSON (\(hint))"))
                 }
-                let hint = errText.isEmpty ? "exit \(process.terminationStatus)" : String(errText.suffix(400))
-                continuation.resume(throwing: GarminError.process("Garmin helper gave no JSON (\(hint))"))
             }
+        } onCancel: {
+            // Stop a stuck helper when the app quits or the user starts a new
+            // sync. The waiting task resumes with CancellationError once the
+            // process exits.
+            box.cancel()
+            if process.isRunning { process.terminate() }
         }
     }
 }

@@ -534,6 +534,9 @@ public struct WorkDay: Codable, Identifiable, Hashable, Sendable {
     public var longestSeatedMinutes: Int
     public var standingMinutes: Int
     public var walkingMinutes: Int
+    /// Standing credit earned by being away from the Mac, kept separate so
+    /// `BreakAccount.rebuild` does not discard it.
+    public var idleStandingMinutes: Int?
     public var lunchMinutes: Int
     public var meetingMinutes: Int
     public var longestBackToBackMinutes: Int
@@ -551,6 +554,9 @@ public struct WorkDay: Codable, Identifiable, Hashable, Sendable {
     public var windDownPromptedAt: Date?
     public var wrapUpPromptedAt: Date?
     public var focusUntil: Date?
+    /// The length chosen for the current focus block, so the picker can show
+    /// which option is active instead of guessing from the clock.
+    public var focusMinutes: Int?
     /// Set when the user chooses to keep working past the configured end.
     public var extendedUntil: Date?
     /// The exercise of the last finished break, so the next pick can differ.
@@ -570,6 +576,7 @@ public struct WorkDay: Codable, Identifiable, Hashable, Sendable {
         self.longestSeatedMinutes = 0
         self.standingMinutes = 0
         self.walkingMinutes = 0
+        self.idleStandingMinutes = nil
         self.lunchMinutes = 0
         self.meetingMinutes = 0
         self.longestBackToBackMinutes = 0
@@ -585,6 +592,7 @@ public struct WorkDay: Codable, Identifiable, Hashable, Sendable {
         self.windDownPromptedAt = nil
         self.wrapUpPromptedAt = nil
         self.focusUntil = nil
+        self.focusMinutes = nil
         self.extendedUntil = nil
         self.lastExerciseID = nil
         _ = date
@@ -720,7 +728,7 @@ public enum BreakAccount {
         case .standingBlock, .walkingPad, .balanceBoard:
             day.standingMinutes += minutes
         case .lunch:
-            day.lunchMinutes = max(day.lunchMinutes, minutes)
+            day.lunchMinutes += minutes
         case .custom:
             day.standingMinutes += countsAsStanding == true ? minutes : max(1, minutes / 2)
         case .boxBreathing, .squats, .standUpStretch, .matMobility, .gripSets:
@@ -751,7 +759,7 @@ public enum BreakAccount {
     /// activity is added, edited or removed so the counters always agree with
     /// the list, and so nothing can be credited twice.
     public static func rebuild(day: inout WorkDay, breaks: [BreakEvent]) {
-        var standing = 0
+        var standing = day.idleStandingMinutes ?? 0
         var lunch = 0
         for item in breaks where item.outcome == .done && item.minutes > 0 {
             let minutes = max(0, item.minutes)
@@ -759,7 +767,7 @@ public enum BreakAccount {
             case .standingBlock, .walkingPad, .balanceBoard:
                 standing += minutes
             case .lunch:
-                lunch = max(lunch, minutes)
+                lunch += minutes
             case .custom:
                 standing += item.countsAsStanding == true ? minutes : max(1, minutes / 2)
             case .boxBreathing, .squats, .standUpStretch, .matMobility, .gripSets:
@@ -804,11 +812,14 @@ public struct DailyHealth: Codable, Identifiable, Hashable, Sendable {
     public var restingHeartRate: Int?
     public var stressAverage: Int?
     public var bodyBatteryEnd: Int?
+    /// The day's total, not one interval's count.
+    public var steps: Int?
 
     public init(id: String = IDGen.make("dh"), dayKey: String, sleepScore: Int? = nil,
                 sleepMinutes: Int? = nil, hrvStatus: String? = nil,
                 bodyBatteryWake: Int? = nil, restingHeartRate: Int? = nil,
-                stressAverage: Int? = nil, bodyBatteryEnd: Int? = nil) {
+                stressAverage: Int? = nil, bodyBatteryEnd: Int? = nil,
+                steps: Int? = nil) {
         self.id = id
         self.dayKey = dayKey
         self.sleepScore = sleepScore
@@ -818,6 +829,7 @@ public struct DailyHealth: Codable, Identifiable, Hashable, Sendable {
         self.restingHeartRate = restingHeartRate
         self.stressAverage = stressAverage
         self.bodyBatteryEnd = bodyBatteryEnd
+        self.steps = steps
     }
 }
 
@@ -931,6 +943,18 @@ public struct CheckIn: Codable, Identifiable, Hashable, Sendable {
         self.word = word
         self.note = note
         self.source = source
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        at = try c.decode(Date.self, forKey: .at)
+        energy = max(1, min(4, try c.decode(Int.self, forKey: .energy)))
+        mood = max(1, min(4, try c.decode(Int.self, forKey: .mood)))
+        quadrant = MoodQuadrant.quadrant(energy: energy, mood: mood)
+        word = (try? c.decode(String.self, forKey: .word)) ?? ""
+        note = (try? c.decode(String.self, forKey: .note)) ?? ""
+        source = (try? c.decode(CheckInSource.self, forKey: .source)) ?? .morning
     }
 }
 
@@ -1227,6 +1251,48 @@ public struct DayPlan: Sendable {
 
 // MARK: - App state
 
+/// The session that was running when the process last saved. Persisted so a
+/// quit or crash mid-break is recoverable instead of leaving an invisible
+/// `.planned` activity behind.
+public struct LiveSession: Codable, Equatable, Sendable {
+    public var eventID: String
+    public var exerciseID: String
+    public var kind: BreakKind
+    public var startedAt: Date
+    public var endsAt: Date
+    public var plannedAt: Date
+    public var meetingTitle: String?
+    public var isLunch: Bool
+    public var pausedAt: Date?
+    public var pausedSeconds: TimeInterval
+
+    public init(eventID: String, exerciseID: String, kind: BreakKind,
+                startedAt: Date, endsAt: Date, plannedAt: Date,
+                meetingTitle: String? = nil, isLunch: Bool = false,
+                pausedAt: Date? = nil, pausedSeconds: TimeInterval = 0) {
+        self.eventID = eventID
+        self.exerciseID = exerciseID
+        self.kind = kind
+        self.startedAt = startedAt
+        self.endsAt = endsAt
+        self.plannedAt = plannedAt
+        self.meetingTitle = meetingTitle
+        self.isLunch = isLunch
+        self.pausedAt = pausedAt
+        self.pausedSeconds = pausedSeconds
+    }
+}
+
+/// Decodes one element, returning `nil` instead of failing the whole array.
+/// Used so a single unknown enum value or malformed date cannot erase a year
+/// of records.
+private struct LossyDecoded<T: Decodable>: Decodable {
+    let value: T?
+    init(from decoder: Decoder) throws {
+        value = try? T(from: decoder)
+    }
+}
+
 public struct AppState: Codable, Sendable {
     public var version: Int
     public var settings: AppSettings
@@ -1244,6 +1310,8 @@ public struct AppState: Codable, Sendable {
     /// Detected camera/mic calls, plus the one currently running.
     public var talkSessions: [TalkSession]
     public var activeTalkSession: TalkSession?
+    /// A break that was still running when the app last saved.
+    public var liveSession: LiveSession?
     /// Completed meeting weeks are frozen so later calendar edits cannot
     /// rewrite history.
     public var meetingWeeks: [String: MeetingWeekStats]
@@ -1272,6 +1340,7 @@ public struct AppState: Codable, Sendable {
         self.dismissedStandingEventIDs = []
         self.talkSessions = []
         self.activeTalkSession = nil
+        self.liveSession = nil
         self.meetingWeeks = [:]
         self.meetingWarningNotifiedWeek = nil
         self.meetingHistoryBackfilledAt = nil
@@ -1286,7 +1355,7 @@ public struct AppState: Codable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case version, settings, days, breaks, checkIns, journal, insights
         case healthDaily, healthSamples, calendarSnapshots, offDays, dismissedStandingEventIDs
-        case talkSessions, activeTalkSession, meetingWeeks, meetingWarningNotifiedWeek
+        case talkSessions, activeTalkSession, liveSession, meetingWeeks, meetingWarningNotifiedWeek
         case meetingHistoryBackfilledAt
         case lastGarminSync, lastDeviceSync, lastGarminWarnings
         case lastWeeklyInsightAt, lastWeeklyInsightWeek, lastBackupAt
@@ -1297,24 +1366,43 @@ public struct AppState: Codable, Sendable {
         let d = AppState()
         version = (try? c.decode(Int.self, forKey: .version)) ?? d.version
         settings = (try? c.decode(AppSettings.self, forKey: .settings)) ?? d.settings
-        days = (try? c.decode([WorkDay].self, forKey: .days)) ?? []
-        breaks = (try? c.decode([BreakEvent].self, forKey: .breaks)) ?? []
-        checkIns = (try? c.decode([CheckIn].self, forKey: .checkIns)) ?? []
-        journal = (try? c.decode([JournalEntry].self, forKey: .journal)) ?? []
-        insights = (try? c.decode([Insight].self, forKey: .insights)) ?? []
-        healthDaily = (try? c.decode([DailyHealth].self, forKey: .healthDaily)) ?? []
-        healthSamples = (try? c.decode([HealthSample].self, forKey: .healthSamples)) ?? []
-        calendarSnapshots = (try? c.decode([String: [CalendarEvent]].self, forKey: .calendarSnapshots)) ?? [:]
-        offDays = (try? c.decode([String].self, forKey: .offDays)) ?? []
-        dismissedStandingEventIDs = (try? c.decode([String].self, forKey: .dismissedStandingEventIDs)) ?? []
-        talkSessions = (try? c.decode([TalkSession].self, forKey: .talkSessions)) ?? []
+
+        func lossyArray<T: Decodable>(_ type: T.Type, _ key: CodingKeys) throws -> [T] {
+            guard c.contains(key) else { return [] }
+            return try c.decode([LossyDecoded<T>].self, forKey: key).compactMap(\.value)
+        }
+
+        days = try lossyArray(WorkDay.self, .days)
+        breaks = try lossyArray(BreakEvent.self, .breaks)
+        checkIns = try lossyArray(CheckIn.self, .checkIns)
+        journal = try lossyArray(JournalEntry.self, .journal)
+        insights = try lossyArray(Insight.self, .insights)
+        healthDaily = try lossyArray(DailyHealth.self, .healthDaily)
+        healthSamples = try lossyArray(HealthSample.self, .healthSamples)
+        offDays = try lossyArray(String.self, .offDays)
+        dismissedStandingEventIDs = try lossyArray(String.self, .dismissedStandingEventIDs)
+        talkSessions = try lossyArray(TalkSession.self, .talkSessions)
+        lastGarminWarnings = try lossyArray(String.self, .lastGarminWarnings)
+
+        if c.contains(.calendarSnapshots) {
+            let raw = try c.decode([String: [LossyDecoded<CalendarEvent>]].self, forKey: .calendarSnapshots)
+            calendarSnapshots = raw.mapValues { $0.compactMap(\.value) }
+        } else {
+            calendarSnapshots = [:]
+        }
+        if c.contains(.meetingWeeks) {
+            let raw = try c.decode([String: LossyDecoded<MeetingWeekStats>].self, forKey: .meetingWeeks)
+            meetingWeeks = raw.compactMapValues(\.value)
+        } else {
+            meetingWeeks = [:]
+        }
+
         activeTalkSession = try? c.decode(TalkSession.self, forKey: .activeTalkSession)
-        meetingWeeks = (try? c.decode([String: MeetingWeekStats].self, forKey: .meetingWeeks)) ?? [:]
+        liveSession = try? c.decode(LiveSession.self, forKey: .liveSession)
         meetingWarningNotifiedWeek = try? c.decode(String.self, forKey: .meetingWarningNotifiedWeek)
         meetingHistoryBackfilledAt = try? c.decode(Date.self, forKey: .meetingHistoryBackfilledAt)
         lastGarminSync = try? c.decode(Date.self, forKey: .lastGarminSync)
         lastDeviceSync = try? c.decode(String.self, forKey: .lastDeviceSync)
-        lastGarminWarnings = (try? c.decode([String].self, forKey: .lastGarminWarnings)) ?? []
         lastWeeklyInsightAt = try? c.decode(Date.self, forKey: .lastWeeklyInsightAt)
         lastWeeklyInsightWeek = try? c.decode(String.self, forKey: .lastWeeklyInsightWeek)
         lastBackupAt = try? c.decode(Date.self, forKey: .lastBackupAt)

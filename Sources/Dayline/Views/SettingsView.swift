@@ -4,6 +4,10 @@ import SwiftUI
 
 @MainActor
 final class SettingsUI: ObservableObject {
+    /// Outlives the window so a pending Garmin MFA code and the typed password
+    /// survive closing and reopening Settings.
+    static let shared = SettingsUI()
+
     @Published var garminEmail = ""
     @Published var garminPassword = ""
     @Published var garminMFA = ""
@@ -16,11 +20,13 @@ final class SettingsUI: ObservableObject {
     @Published var newEquipmentName = ""
     @Published var newEquipmentMinutes = 10
     @Published var newEquipmentStanding = false
+    @Published var confirmSeedDemo = false
+    @Published var confirmClearDemo = false
 }
 
 struct SettingsView: View {
     @EnvironmentObject private var model: AppModel
-    @StateObject private var ui = SettingsUI()
+    @StateObject private var ui = SettingsUI.shared
 
     var body: some View {
         HStack(spacing: 0) {
@@ -66,6 +72,18 @@ struct SettingsView: View {
         }
         .onChange(of: model.settings.garmin.connected) { _, connected in
             if connected { ui.garminPassword = ""; ui.garminMFA = "" }
+        }
+        .alert("Load the sample year?", isPresented: $ui.confirmSeedDemo) {
+            Button("Cancel", role: .cancel) {}
+            Button("Load sample year") { model.seedDemoData() }
+        } message: {
+            Text("Your own data is saved first and comes back when you clear the samples. The app will show sample data until then.")
+        }
+        .alert("Clear sample data?", isPresented: $ui.confirmClearDemo) {
+            Button("Cancel", role: .cancel) {}
+            Button("Clear samples", role: .destructive) { model.clearData() }
+        } message: {
+            Text("Your own data, parked when the samples were loaded, is restored. If that backup is missing, Dayline leaves everything in place rather than risk deleting real records.")
         }
     }
 
@@ -183,12 +201,14 @@ struct SettingsView: View {
         }
     }
 
-    private func hourField(_ index: Int,
+    private func hourField(_ weekday: Int,
                            _ keyPath: WritableKeyPath<DayHoursSetting, TimeOfDay>) -> some View {
-        TimeField(value: model.settings.dayHours.indices.contains(index)
-                    ? model.settings.dayHours[index][keyPath: keyPath].display : "") { parsed in
-            guard model.settings.dayHours.indices.contains(index) else { return }
-            model.updateSettings { $0.dayHours[index][keyPath: keyPath] = parsed }
+        let current = model.settings.dayHours.first { $0.weekday == weekday }
+        return TimeField(value: current?[keyPath: keyPath].display ?? "") { parsed in
+            model.updateSettings { settings in
+                guard let index = settings.dayHours.firstIndex(where: { $0.weekday == weekday }) else { return }
+                settings.dayHours[index][keyPath: keyPath] = parsed
+            }
         }
     }
 
@@ -211,11 +231,16 @@ struct SettingsView: View {
             DlCard {
                 VStack(alignment: .leading, spacing: 4) {
                     Eyebrow(text: "Work hours")
-                    ForEach(Array(model.settings.dayHours.enumerated()), id: \.element.id) { index, day in
+                    ForEach(model.settings.dayHours) { day in
                         HStack(spacing: 10) {
                             Toggle("", isOn: Binding(
                                 get: { day.enabled },
-                                set: { value in model.updateSettings { $0.dayHours[index].enabled = value } }
+                                set: { value in
+                                    model.updateSettings { settings in
+                                        guard let index = settings.dayHours.firstIndex(where: { $0.weekday == day.weekday }) else { return }
+                                        settings.dayHours[index].enabled = value
+                                    }
+                                }
                             ))
                             .toggleStyle(.switch)
                             .labelsHidden()
@@ -225,9 +250,9 @@ struct SettingsView: View {
                                 .font(.system(size: 12.5, weight: day.enabled ? .medium : .regular))
                                 .foregroundStyle(day.enabled ? DL.ink : DL.muted)
                                 .frame(width: 84, alignment: .leading)
-                            hourField(index, \.start)
+                            hourField(day.weekday, \.start)
                             Text("to").font(.system(size: 11)).foregroundStyle(DL.muted)
-                            hourField(index, \.end)
+                            hourField(day.weekday, \.end)
                             Spacer()
                             if day.enabled {
                                 let hours = max(0, day.end.minutes - day.start.minutes)
@@ -860,6 +885,15 @@ struct SettingsView: View {
         }
     }
 
+    /// Resolve a rule by its stable id inside the mutation, so a row whose
+    /// index moved cannot edit or delete a different rule.
+    private func updateStandingRule(_ id: String, _ mutate: @escaping (inout StandingRule) -> Void) {
+        model.updateSettings { settings in
+            guard let index = settings.standingRules.firstIndex(where: { $0.id == id }) else { return }
+            mutate(&settings.standingRules[index])
+        }
+    }
+
     private var standingRulesCard: some View {
         DlCard {
             VStack(alignment: .leading, spacing: 8) {
@@ -869,11 +903,11 @@ struct SettingsView: View {
                     Text("Include and exclude match on title, length, attendees or recurrence.")
                         .font(.system(size: 10)).foregroundStyle(DL.muted)
                 }
-                ForEach(Array(model.settings.standingRules.enumerated()), id: \.element.id) { index, rule in
+                ForEach(model.settings.standingRules) { rule in
                     HStack(spacing: 7) {
                         Toggle("", isOn: Binding(
                             get: { rule.enabled },
-                            set: { value in model.updateSettings { $0.standingRules[index].enabled = value } }
+                            set: { value in updateStandingRule(rule.id) { $0.enabled = value } }
                         ))
                         .toggleStyle(.switch)
                         .labelsHidden()
@@ -881,7 +915,7 @@ struct SettingsView: View {
                         .tint(DL.calm)
                         Toggle("Exclude", isOn: Binding(
                             get: { rule.isExclude },
-                            set: { value in model.updateSettings { $0.standingRules[index].isExclude = value } }
+                            set: { value in updateStandingRule(rule.id) { $0.isExclude = value } }
                         ))
                         .toggleStyle(.checkbox)
                         .font(.system(size: 10.5))
@@ -892,7 +926,7 @@ struct SettingsView: View {
                         if rule.kind == .titleContains {
                             TextField("Title contains", text: Binding(
                                 get: { rule.textValue },
-                                set: { value in model.updateSettings { $0.standingRules[index].textValue = value } }
+                                set: { value in updateStandingRule(rule.id) { $0.textValue = value } }
                             ))
                             .textFieldStyle(.plain)
                             .font(.system(size: 11.5))
@@ -906,7 +940,7 @@ struct SettingsView: View {
                         } else {
                             numberField(Binding(
                                 get: { rule.numberValue },
-                                set: { value in model.updateSettings { $0.standingRules[index].numberValue = value } }
+                                set: { value in updateStandingRule(rule.id) { $0.numberValue = value } }
                             ), width: 44)
                             Text(rule.kind == .minimumLength ? "min" : "people")
                                 .font(.system(size: 10.5)).foregroundStyle(DL.muted)
@@ -917,7 +951,9 @@ struct SettingsView: View {
                             .foregroundStyle(DL.muted)
                             .lineLimit(1)
                         Button {
-                            model.updateSettings { $0.standingRules.remove(at: index) }
+                            model.updateSettings { settings in
+                                settings.standingRules.removeAll { $0.id == rule.id }
+                            }
                         } label: {
                             Image(systemName: "trash").font(.system(size: 9.5))
                         }
@@ -997,7 +1033,7 @@ struct SettingsView: View {
                             .buttonStyle(PrimaryButtonStyle())
                             .disabled(model.garminBusy || ui.garminEmail.isEmpty || ui.garminPassword.isEmpty)
                         }
-                        if let mfa = model.garminMFA {
+                        if model.garminMFA != nil {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text("Garmin emailed you a one-time code. Enter it to finish signing in.")
                                     .font(.system(size: 11.5))
@@ -1011,9 +1047,11 @@ struct SettingsView: View {
                                         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
                                     Button("Submit") {
                                         model.submitGarminMFA(code: ui.garminMFA, email: ui.garminEmail, password: ui.garminPassword)
-                                        _ = mfa
                                     }
                                     .buttonStyle(PrimaryButtonStyle())
+                                    .disabled(model.garminBusy
+                                              || ui.garminEmail.trimmingCharacters(in: .whitespaces).isEmpty
+                                              || ui.garminMFA.trimmingCharacters(in: .whitespaces).isEmpty)
                                 }
                             }
                         }
@@ -1101,7 +1139,19 @@ struct SettingsView: View {
                                 .background(Circle().stroke(DL.line, lineWidth: 1))
                             TextField("Prompt", text: Binding(
                                 get: { prompt },
-                                set: { value in model.updateSettings { $0.prompts[index] = value } }
+                                set: { value in
+                                    model.updateSettings { settings in
+                                        // Resolve the row by value so a list
+                                        // that changed after this closure was
+                                        // built cannot edit the wrong prompt.
+                                        if settings.prompts.indices.contains(index),
+                                           settings.prompts[index] == prompt {
+                                            settings.prompts[index] = value
+                                        } else if let live = settings.prompts.firstIndex(of: prompt) {
+                                            settings.prompts[live] = value
+                                        }
+                                    }
+                                }
                             ))
                             .textFieldStyle(.plain)
                             .font(.system(size: 12))
@@ -1109,7 +1159,14 @@ struct SettingsView: View {
                             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
                             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
                             Button {
-                                model.updateSettings { $0.prompts.remove(at: index) }
+                                model.updateSettings { settings in
+                                    if settings.prompts.indices.contains(index),
+                                       settings.prompts[index] == prompt {
+                                        settings.prompts.remove(at: index)
+                                    } else if let live = settings.prompts.firstIndex(of: prompt) {
+                                        settings.prompts.remove(at: live)
+                                    }
+                                }
                             } label: {
                                 Image(systemName: "trash").font(.system(size: 9.5))
                             }
@@ -1355,10 +1412,11 @@ struct SettingsView: View {
                     }
                     Divider().overlay(DL.line)
                     HStack(spacing: 8) {
-                        Button("Load sample year") { model.seedDemoData() }
+                        Button("Load sample year") { ui.confirmSeedDemo = true }
                             .buttonStyle(SecondaryButtonStyle())
-                        Button("Clear sample data") { model.clearData() }
+                        Button("Clear sample data") { ui.confirmClearDemo = true }
                             .buttonStyle(SecondaryButtonStyle())
+                            .disabled(!model.settings.showDemoData)
                         Spacer()
                         Text("\(model.state.days.count) days · \(model.state.journal.count) entries · \(model.state.checkIns.count) check-ins")
                             .font(.system(size: 10.5))
@@ -1442,50 +1500,5 @@ struct SettingsView: View {
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
               let size = attrs[.size] as? Int else { return "Missing" }
         return ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
-    }
-}
-
-
-// MARK: - Inline time field
-
-@MainActor
-final class TimeFieldUI: ObservableObject {
-    @Published var text = ""
-}
-
-/// A compact 24-hour field that commits as soon as the text is a valid time,
-/// and never rewrites the user's keystrokes mid-edit.
-struct TimeField: View {
-    var value: String
-    var onCommit: (TimeOfDay) -> Void
-
-    @StateObject private var ui = TimeFieldUI()
-
-    var body: some View {
-        TextField("09:00", text: $ui.text)
-            .textFieldStyle(.plain)
-            .multilineTextAlignment(.center)
-            .font(.system(size: 12.5, design: .monospaced))
-            .frame(width: 56)
-            .padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
-            .onAppear { ui.text = value }
-            .onChange(of: value) { _, next in
-                if next != ui.text { ui.text = next }
-            }
-            .onChange(of: ui.text) { _, next in
-                guard let parsed = TimeOfDay(next) else { return }
-                onCommit(parsed)
-                if parsed.display != next { ui.text = parsed.display }
-            }
-            .onSubmit {
-                if let parsed = TimeOfDay(ui.text) {
-                    onCommit(parsed)
-                    ui.text = parsed.display
-                } else {
-                    ui.text = value
-                }
-            }
     }
 }

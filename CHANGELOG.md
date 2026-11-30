@@ -22,13 +22,19 @@
 - Daily backups, corrupt-file quarantine and recovery, plus a diagnostics
   export and a Settings health check.
 - Garmin sync has a timeout, drains both pipes and reports warnings without
-  blocking a break.
+  blocking a break. Tokens live only in the macOS Keychain: the helper receives
+  them on stdin and never writes them to disk.
+- Loading the sample year parks your real state first, and clearing the samples
+  restores it instead of deleting a year of records.
+- A break that was running at quit is restored on the next launch. Drafts,
+  filters and a pending Garmin code survive closing and reopening a window.
 - A single-instance lock stops two copies from overwriting the same state.
 
 ### Meetings
 
-- A Meetings tab in Summaries: current week, week-over-week comparison, next
-  week with a configurable load limit, and weekly history.
+- A Meetings section in the sidebar: current week, week-over-week comparison,
+  next week with a configurable load limit, weekly history, conflicts,
+  exceptions and detected calls.
 - Occupied hours are the union of meeting intervals; solo blocks, declined,
   free, cancelled and all-day events are excluded.
 - Camera and microphone activity in meeting apps is detected, replacing the
@@ -36,8 +42,8 @@
 
 ### Interface
 
-- Desktop window with a sidebar: overview, today's plan, activities, journal
-  and summaries. The menu bar stays for quick actions.
+- Desktop window with a sidebar: overview, today's plan, activities, journal,
+  summaries and meetings. The menu bar stays for quick actions.
 - Activities can be edited after the fact: time, exercise, length and outcome,
   plus add and delete. Totals and goals follow.
 - Equipment is user-editable: switch built-ins off, remove what you do not own,
@@ -56,8 +62,9 @@
 
 ### Quality
 
-- 178 behavioural checks, including session timing, no-double-count cases,
-  custom equipment and recomputed activity totals.
+- 200 behavioural checks, including session timing, no-double-count cases,
+  custom equipment, recomputed activity totals, lenient time parsing and AI
+  privacy.
 - GitHub Actions workflow runs `make test` on macOS.
 - Release DMG packaging restored, with README and decision log kept in sync.
 

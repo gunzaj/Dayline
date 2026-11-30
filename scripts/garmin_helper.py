@@ -8,23 +8,19 @@ from stdout. Tokens never touch the app's own state file: the Swift side keeps
 them in the macOS Keychain and hands them back for every sync.
 
 Commands:
-    login  --tokenstore DIR     stdin: {"email", "password", "mfa"?, "clientState"?}
-    sync   --tokenstore DIR     stdin: {"tokens": "<garmin_tokens.json contents>"}
+    login                       stdin: {"email", "password", "mfa"?, "clientState"?}
+    sync --days N               stdin: {"tokens": "<garmin_tokens.json contents>"}
     status                      no input
 
-Output is always a single JSON object with "ok": true|false.
+Tokens are passed on stdin and never written to the filesystem: the Swift side
+keeps them in the macOS Keychain and hands them back for every sync.
 """
 
 import argparse
 import datetime as dt
 import json
-import os
-import stat
 import sys
-import tempfile
 import traceback
-
-TOKEN_FILE = "garmin_tokens.json"
 
 
 def emit(payload):
@@ -41,34 +37,6 @@ def read_input():
         return json.loads(raw)
     except Exception:
         return {}
-
-
-def prepare_tokenstore(path):
-    os.makedirs(path, exist_ok=True)
-    try:
-        os.chmod(path, stat.S_IRWXU)
-    except OSError:
-        pass
-
-
-def read_tokens(path):
-    token_path = os.path.join(path, TOKEN_FILE)
-    if not os.path.exists(token_path):
-        return None
-    with open(token_path, "r", encoding="utf-8") as f:
-        return f.read()
-
-
-def write_tokens(path, tokens):
-    prepare_tokenstore(path)
-    token_path = os.path.join(path, TOKEN_FILE)
-    if tokens:
-        with open(token_path, "w", encoding="utf-8") as f:
-            f.write(tokens)
-        try:
-            os.chmod(token_path, stat.S_IRUSR | stat.S_IWUSR)
-        except OSError:
-            pass
 
 
 def iso(ts):
@@ -110,13 +78,14 @@ def safe(label, fn, warnings):
         return None
 
 
-def fetch(tokenstore, days_back=0):
+def fetch(tokens, days_back=0):
     from garminconnect import Garmin
 
     warnings = []
-    prepare_tokenstore(tokenstore)
     client = Garmin()
-    client.login(tokenstore)
+    # garminconnect 0.3.x accepts the token JSON inline, so the Keychain
+    # remains the only place credentials are stored on disk.
+    client.login(tokens)
 
     today = dt.date.today()
     dates = [(today - dt.timedelta(days=i)).isoformat() for i in range(days_back, -1, -1)]
@@ -132,12 +101,16 @@ def fetch(tokenstore, days_back=0):
         sleep = safe("sleep " + cdate, lambda: client.get_sleep_data(cdate), warnings) or {}
         hrv = safe("hrv " + cdate, lambda: client.get_hrv_data(cdate), warnings) or {}
 
-        stress_points = series(stress_data.get("stressValuesArray"))
+        # Garmin uses negative sentinels for "no reading" and "activity".
+        # Averaging them would poison the day's numbers.
+        stress_points = [(t, v) for t, v in series(stress_data.get("stressValuesArray")) if v >= 0]
         battery_points = []
         if isinstance(battery, list) and battery:
             day_battery = battery[0] if isinstance(battery[0], dict) else {}
-            battery_points = series(day_battery.get("bodyBatteryValuesArray"))
-        heart_points = series(heart.get("heartRateValuesArray"))
+            battery_points = [(t, v) for t, v in series(day_battery.get("bodyBatteryValuesArray")) if v >= 0]
+        # `get_heart_rates` names the daily series `heartRateValues`; only the
+        # stress and Body Battery payloads use the `*Array` suffix.
+        heart_points = [(t, v) for t, v in series(heart.get("heartRateValues")) if v > 0]
 
         # Bucket everything into 15-minute slots: stress, Body Battery, heart rate.
         buckets = {}
@@ -186,7 +159,8 @@ def fetch(tokenstore, days_back=0):
             "sleepScore": num(overall.get("value")),
             "sleepMinutes": num(sleep_seconds / 60.0) if sleep_seconds else None,
             "hrvStatus": hrv_summary.get("status"),
-            "bodyBatteryWake": None,
+            # The first reading of the day is the value on waking.
+            "bodyBatteryWake": battery_points[0][1] if battery_points else None,
             "restingHeartRate": num(stats.get("restingHeartRate")),
             "stressAverage": num(stats.get("averageStressLevel")),
             "bodyBatteryEnd": num(stats.get("bodyBatteryMostRecentValue")),
@@ -196,9 +170,9 @@ def fetch(tokenstore, days_back=0):
     # Return the in-memory session: the library refreshes tokens during the
     # run, and the Keychain copy should carry those refreshed tokens forward.
     try:
-        tokens = client.client.dumps()
+        updated_tokens = client.client.dumps()
     except Exception:
-        tokens = read_tokens(tokenstore)
+        updated_tokens = tokens
     last_sync = None
     try:
         last_sync = client.get_sync_timestamp()
@@ -206,7 +180,7 @@ def fetch(tokenstore, days_back=0):
         pass
     return {
         "ok": True,
-        "tokens": tokens,
+        "tokens": updated_tokens,
         "samples": samples,
         "daily": daily_rows,
         "fetchedAt": dt.datetime.now().astimezone().isoformat(),
@@ -240,7 +214,6 @@ def cmd_login(args):
         })
         return 0
 
-    prepare_tokenstore(args.tokenstore)
     try:
         if mfa and client_state:
             # The Swift side carries clientState as an opaque JSON string.
@@ -303,24 +276,18 @@ def cmd_sync(args):
         emit({"ok": False, "error": "Not signed in to Garmin.", "errorCode": "no_tokens"})
         return 0
 
-    # Use a throwaway token store so the Keychain remains the source of truth.
-    with tempfile.TemporaryDirectory(prefix="dayline-garmin-") as temp:
-        write_tokens(temp, tokens)
-        try:
-            result = fetch(temp, days_back=args.days)
-            updated = read_tokens(temp)
-            if updated:
-                result["tokens"] = updated
-            emit(result)
-            return 0
-        except Exception as exc:  # noqa: BLE001
-            emit({
-                "ok": False,
-                "error": "Garmin sync failed: " + str(exc)[:300],
-                "errorCode": "sync_failed",
-                "detail": traceback.format_exc(limit=2)[-800:],
-            })
-            return 0
+    # Tokens are passed inline, so nothing is written to the filesystem.
+    try:
+        emit(fetch(tokens, days_back=args.days))
+        return 0
+    except Exception as exc:  # noqa: BLE001
+        emit({
+            "ok": False,
+            "error": "Garmin sync failed: " + str(exc)[:300],
+            "errorCode": "sync_failed",
+            "detail": traceback.format_exc(limit=2)[-800:],
+        })
+        return 0
 
 
 def cmd_status(args):
@@ -336,7 +303,6 @@ def cmd_status(args):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=["login", "sync", "status"])
-    parser.add_argument("--tokenstore", default=os.path.expanduser("~/.garminconnect"))
     parser.add_argument("--days", type=int, default=0)
     args = parser.parse_args()
     if args.command == "login":

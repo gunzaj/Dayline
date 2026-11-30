@@ -319,6 +319,23 @@ final class CalendarService: ObservableObject {
 
     func fetch(from start: Date, to end: Date, selectedIDs: [String]) -> [CalendarEvent] {
         guard authorized else { return [] }
+        return Self.collect(from: start, to: end, selectedIDs: selectedIDs, store: store)
+    }
+
+    /// EventKit's synchronous fetch on a dedicated store, away from the main
+    /// thread. A year of history and a fortnight of events can take long enough
+    /// to drop frames if it runs on the tick.
+    nonisolated static func fetchOffMain(from start: Date, to end: Date,
+                                         selectedIDs: [String]) async -> [CalendarEvent] {
+        await Task.detached(priority: .utility) {
+            let store = EKEventStore()
+            return collect(from: start, to: end, selectedIDs: selectedIDs, store: store)
+        }.value
+    }
+
+    nonisolated private static func collect(from start: Date, to end: Date,
+                                            selectedIDs: [String],
+                                            store: EKEventStore) -> [CalendarEvent] {
         let all = store.calendars(for: .event)
         let chosen = selectedIDs.isEmpty ? all : all.filter { selectedIDs.contains($0.calendarIdentifier) }
         let predicate = store.predicateForEvents(withStart: start, end: end, calendars: chosen)
@@ -376,8 +393,8 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, Obs
     var onSkip: (() -> Void)?
     var onOpenReflection: (() -> Void)?
     var onTakeStandingCall: (() -> Void)?
-    var onConfirmSession: (() -> Void)?
-    var onDiscardSession: (() -> Void)?
+    var onConfirmSession: ((String?) -> Void)?
+    var onDiscardSession: ((String?) -> Void)?
     var onDismissStanding: (() -> Void)?
     var onWindDownEndDay: (() -> Void)?
     var onWindDownLater: (() -> Void)?
@@ -651,6 +668,10 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, Obs
                                             didReceive response: UNNotificationResponse,
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
         let action = response.actionIdentifier
+        let identifier = response.notification.request.identifier
+        let sessionID = identifier.hasPrefix("session-")
+            ? String(identifier.dropFirst("session-".count))
+            : nil
         Task { @MainActor in
             switch action {
             case "START": self.onStartBreak?()
@@ -661,8 +682,8 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, Obs
             case "KEEPWORKING": self.onWindDownLater?()
             case "STAND": self.onTakeStandingCall?()
             case "DISMISS": self.onDismissStanding?()
-            case "COUNT": self.onConfirmSession?()
-            case "DISCARD": self.onDiscardSession?()
+            case "COUNT": self.onConfirmSession?(sessionID)
+            case "DISCARD": self.onDiscardSession?(sessionID)
             default:
                 if action == UNNotificationDefaultActionIdentifier {
                     NSApp.activate(ignoringOtherApps: true)
@@ -678,16 +699,30 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, Obs
 final class HotKeyManager {
     private var hotKeyRef: EventHotKeyRef?
     private var handlerRef: EventHandlerRef?
+    private let identifier: UInt32
     var onPress: (() -> Void)?
     private var lastPress = Date.distantPast
+
+    init(identifier: UInt32) {
+        self.identifier = identifier
+    }
 
     func register(_ setting: HotkeySetting) -> Bool {
         unregister()
         var eventType = EventTypeSpec(eventClass: OSType(kEventClassKeyboard),
                                       eventKind: UInt32(kEventHotKeyPressed))
-        InstallEventHandler(GetApplicationEventTarget(), { _, _, userData in
-            guard let userData else { return noErr }
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, userData in
+            guard let userData, let event else { return noErr }
             let manager = Unmanaged<HotKeyManager>.fromOpaque(userData).takeUnretainedValue()
+            var pressed = EventHotKeyID()
+            let status = GetEventParameter(event,
+                                           EventParamName(kEventParamDirectObject),
+                                           EventParamType(typeEventHotKeyID),
+                                           nil,
+                                           MemoryLayout<EventHotKeyID>.size,
+                                           nil,
+                                           &pressed)
+            guard status == noErr, pressed.id == manager.identifier else { return noErr }
             if Date().timeIntervalSince(manager.lastPress) > 0.4 {
                 manager.lastPress = Date()
                 DispatchQueue.main.async { manager.onPress?() }
@@ -700,7 +735,7 @@ final class HotKeyManager {
         if setting.option { modifiers |= UInt32(optionKey) }
         if setting.control { modifiers |= UInt32(controlKey) }
         if setting.shift { modifiers |= UInt32(shiftKey) }
-        let hotKeyID = EventHotKeyID(signature: OSType(0x444C4E45), id: 1) // 'DLNE'
+        let hotKeyID = EventHotKeyID(signature: OSType(0x444C4E45), id: identifier) // 'DLNE'
         let status = RegisterEventHotKey(UInt32(setting.keyCode), modifiers, hotKeyID,
                                          GetApplicationEventTarget(), 0, &hotKeyRef)
         return status == noErr
@@ -709,6 +744,8 @@ final class HotKeyManager {
     func unregister() {
         if let hotKeyRef { UnregisterEventHotKey(hotKeyRef) }
         hotKeyRef = nil
+        if let handlerRef { RemoveEventHandler(handlerRef) }
+        handlerRef = nil
     }
 
     deinit { unregister() }
@@ -722,8 +759,14 @@ final class HotKeyManager {
         let names: [UInt32: String] = [0: "A", 1: "S", 2: "D", 3: "F", 4: "H", 5: "G", 6: "Z", 7: "X",
                                        8: "C", 9: "V", 11: "B", 12: "Q", 13: "W", 14: "E", 15: "R",
                                        16: "Y", 17: "T", 32: "U", 34: "I", 31: "O", 35: "P",
-                                       37: "L", 38: "J", 40: "K", 45: "N", 46: "M"]
-        out += names[setting.keyCode] ?? "?"
+                                       37: "L", 38: "J", 40: "K", 45: "N", 46: "M",
+                                       18: "1", 19: "2", 20: "3", 21: "4", 22: "6", 23: "5",
+                                       25: "9", 26: "7", 28: "8", 29: "0",
+                                       27: "-", 24: "=", 33: "[", 30: "]", 41: ";", 39: "'",
+                                       43: ",", 47: ".", 44: "/", 42: "\\", 50: "`",
+                                       36: "↩", 48: "⇥", 49: "Space", 51: "⌫", 53: "Esc",
+                                       123: "←", 124: "→", 125: "↓", 126: "↑"]
+        out += names[setting.keyCode] ?? "Key \(setting.keyCode)"
         return out
     }
 }
@@ -735,12 +778,26 @@ enum LaunchAtLogin {
         SMAppService.mainApp.status == .enabled
     }
 
+    /// The user asked for launch at login but macOS is waiting for approval.
+    static var isPendingApproval: Bool {
+        SMAppService.mainApp.status == .requiresApproval
+    }
+
     static func set(_ enabled: Bool) -> String? {
         do {
             if enabled {
                 try SMAppService.mainApp.register()
+                // register() can succeed while macOS waits for the user in
+                // Login Items. Keep the request, but do not claim it is live.
+                if SMAppService.mainApp.status == .requiresApproval { return nil }
+                guard SMAppService.mainApp.status == .enabled else {
+                    return "Approve Dayline in System Settings → General → Login Items."
+                }
             } else {
                 try SMAppService.mainApp.unregister()
+                guard SMAppService.mainApp.status == .notRegistered else {
+                    return "Could not turn off launch at login. Check Login Items."
+                }
             }
             return nil
         } catch {
@@ -759,5 +816,6 @@ enum SoundPlayer {
 
     static func breakStart(enabled: Bool) { play("Glass", enabled: enabled) }
     static func breakEnd(enabled: Bool) { play("Pop", enabled: enabled) }
+    static func breakAlarm(enabled: Bool) { play("Submarine", enabled: enabled) }
     static func tick(enabled: Bool) { play("Tink", enabled: enabled) }
 }

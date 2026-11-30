@@ -463,8 +463,9 @@ struct PopoverView: View {
                        detail: stressBand, tint: stressTint)
             garminCell(label: "Body Battery", value: model.health.bodyBattery.map(String.init) ?? "—",
                        detail: batteryDetail, tint: DL.calm)
-            garminCell(label: "Steps", value: (model.health.steps ?? model.todayMetrics.movedMinutes * 20).formatted(),
-                       detail: model.relativeSyncText(), tint: DL.ink)
+            garminCell(label: "Steps", value: model.health.steps?.formatted() ?? "—",
+                       detail: model.health.steps == nil ? "No Garmin steps" : model.relativeSyncText(),
+                       tint: DL.ink)
         }
     }
 
@@ -622,12 +623,34 @@ struct PopoverView: View {
         }
     }
 
+    private var focusOptions: [(Int, String)] {
+        let configured = model.settings.focusLengths.filter { $0 > 0 }.sorted()
+        let lengths = configured.isEmpty ? [60, 120] : configured
+        return [(0, "Off")] + lengths.map { minutes in
+            (minutes, minutes % 60 == 0 ? "\(minutes / 60) h" : "\(minutes) min")
+        }
+    }
+
+    private var focusSelection: Int {
+        guard model.decision.isFocusActive else { return 0 }
+        if let minutes = model.today?.focusMinutes,
+           focusOptions.contains(where: { $0.0 == minutes }) {
+            return minutes
+        }
+        // State written before focusMinutes existed: infer the nearest option
+        // from the time left rather than showing "Off" during a focus block.
+        guard let until = model.decision.focusUntil else { return 0 }
+        let remaining = Int(until.timeIntervalSince(model.now) / 60)
+        return focusOptions.dropFirst()
+            .min { abs($0.0 - remaining) < abs($1.0 - remaining) }?.0 ?? 0
+    }
+
     private var focusRow: some View {
         HStack {
             Text("Focus mode").font(.system(size: 11.5)).foregroundStyle(DL.muted)
-            SegmentedPicker(options: [(0, "Off"), (60, "1 h"), (120, "2 h")],
+            SegmentedPicker(options: focusOptions,
                             selection: Binding(
-                                get: { model.decision.isFocusActive ? (model.decision.focusUntil!.timeIntervalSince(model.now) > 3600 ? 120 : 60) : 0 },
+                                get: { focusSelection },
                                 set: { value in
                                     if value == 0 { model.clearFocus() } else { model.toggleFocus(minutes: value) }
                                 }
@@ -776,9 +799,6 @@ struct BreakOverlayView: View {
                 .padding(8)
                 .help("Hide until the next escalation (it will not snooze)")
             }
-        }
-        .onAppear {
-            NSSound(named: "Submarine")?.play()
         }
         .onExitCommand { model.dismissBreakPrompt() }
     }

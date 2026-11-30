@@ -96,7 +96,11 @@ enum MoodGrid {
 
     /// energy and mood are both 1...4.
     static func color(energy: Int, mood: Int) -> Color {
-        colors[4 - energy][mood - 1]
+        // Persisted check-ins can carry out-of-range values from an older or
+        // hand-edited file; clamp instead of indexing out of bounds.
+        let e = min(4, max(1, energy))
+        let m = min(4, max(1, mood))
+        return colors[4 - e][m - 1]
     }
 
     static let tileSize: CGFloat = 44

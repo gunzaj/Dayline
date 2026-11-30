@@ -5,16 +5,23 @@ import DaylineCore
 
 @MainActor
 final class SessionUI: ObservableObject {
+    /// Kept outside the window so closing and reopening the session window
+    /// does not wipe reps, sets or the rest timer.
+    static let shared = SessionUI()
+
     @Published var elapsed: TimeInterval = 0
     @Published var clock = Date()
     @Published var reps = 0
     @Published var sets = 1
     @Published var restUntil: Date?
+    /// Which activity the rep counters belong to. Reopening the window keeps
+    /// them; a different activity starts from zero.
+    var sessionID: String?
 }
 
 struct SessionView: View {
     @EnvironmentObject private var model: AppModel
-    @StateObject private var ui = SessionUI()
+    @StateObject private var ui = SessionUI.shared
 
     private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
@@ -37,12 +44,27 @@ struct SessionView: View {
         .frame(minWidth: 520, minHeight: 600)
         .background(DL.window)
         .onAppear {
-            ui.elapsed = 0
             ui.clock = Date()
+            // A closed window misses the onChange below, so reset the rep
+            // counters here when this is a different activity.
+            if ui.sessionID != model.session?.id {
+                ui.sessionID = model.session?.id
+                ui.reps = 0
+                ui.sets = 1
+                ui.restUntil = nil
+            }
+            // Seed from the model instead of resetting, so reopening the
+            // window does not flash a zeroed timer.
+            if let session = model.session {
+                let pausedNow = session.pausedAt.map { max(0, ui.clock.timeIntervalSince($0)) } ?? 0
+                ui.elapsed = max(0, ui.clock.timeIntervalSince(session.startedAt)
+                                    - session.pausedSeconds - pausedNow)
+            }
         }
-        .onChange(of: model.session?.id) { _, _ in
+        .onChange(of: model.session?.id) { _, id in
             ui.elapsed = 0
             ui.clock = Date()
+            ui.sessionID = id
             ui.reps = 0
             ui.sets = 1
             ui.restUntil = nil

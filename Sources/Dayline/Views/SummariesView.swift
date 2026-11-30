@@ -11,10 +11,12 @@ enum InsightRange: String, CaseIterable, Identifiable {
 
 @MainActor
 final class SummariesUI: ObservableObject {
+    /// Survives closing the window, so the selected day and tab do not reset.
+    static let shared = SummariesUI()
+
     @Published var dayKey: String = DayKey.make(Date())
     @Published var weekOffset: Int = 0
     @Published var heatMetric: HeatmapMetric = .goals
-    @Published var meetingHistoryWeeks = 16
     @Published var selectedCellKey: String?
     @Published var question = ""
     @Published var insightRange: InsightRange = .last7
@@ -28,7 +30,7 @@ final class SummariesUI: ObservableObject {
 
 struct SummariesView: View {
     @EnvironmentObject private var model: AppModel
-    @StateObject private var ui = SummariesUI()
+    @StateObject private var ui = SummariesUI.shared
 
     var body: some View {
         VStack(spacing: 0) {
@@ -39,7 +41,6 @@ struct SummariesView: View {
                     switch model.summaryTab {
                     case .day: dayView
                     case .week: weekView
-                    case .meetings: meetingsView
                     case .year: yearView
                     }
                 }
@@ -76,7 +77,7 @@ struct SummariesView: View {
     // MARK: - Day
 
     private var dayView: some View {
-        let metrics = Summarizer.metrics(dayKey: ui.dayKey, state: model.state)
+        let metrics = model.metrics(for: ui.dayKey)
         let date = DayKey.date(from: ui.dayKey) ?? model.now
         let day = model.state.day(ui.dayKey)
         let targets = day?.targets ?? model.settings.targets
@@ -558,393 +559,17 @@ struct SummariesView: View {
         }
     }
 
-    // MARK: - Meetings
-
-    private var meetingsView: some View {
-        let analysis = model.meetingAnalysis ?? Meetings.analyze(state: model.state, now: model.now)
-        let current = analysis.current
-        let settings = model.settings
-        let limitMinutes = max(1, settings.meetingWarningHours) * 60
-        return VStack(alignment: .leading, spacing: 16) {
-            meetingsHeader(analysis)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4),
-                      spacing: 8) {
-                StatCard(value: "\(current.acceptedMeetings)",
-                         label: "accepted meetings · \(current.tentativeMeetings) tentative",
-                         tint: DL.accent)
-                StatCard(value: String(format: "%.1f h", current.occupiedHours),
-                         label: "occupied hours · overlaps counted once")
-                StatCard(value: "\(Int(current.loadPercent.rounded()))%",
-                         label: "projected load · 40 h week",
-                         tint: meetingLoadTint(current.loadPercent, settings: settings))
-                StatCard(value: "\(current.conflictCount)",
-                         label: "conflicts · \(Fmt.compactDuration(current.conflictMinutes)) double-booked",
-                         tint: current.conflictCount > 0 ? DL.warn : DL.ink)
-            }
-
-            HStack(alignment: .top, spacing: 10) {
-                meetingComparisonCard(analysis)
-                meetingNextCard(analysis)
-            }
-
-            meetingDaysCard(current)
-
-            meetingHistoryCard(analysis.history, limitMinutes: limitMinutes)
-
-            HStack(alignment: .top, spacing: 10) {
-                meetingExceptionsCard(current)
-                detectedCallsCard(current)
-            }
-        }
-    }
-
-    private func meetingsHeader(_ analysis: MeetingAnalysis) -> some View {
-        let week = analysis.current
-        let settings = model.settings
-        let over = week.occupiedMinutes > max(1, settings.meetingWarningHours) * 60
-            || week.loadPercent > Double(max(1, settings.meetingWarningLoadPercent))
-        return HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Week of \(Fmt.dayMonthYear.string(from: week.weekStart))")
-                    .font(.system(size: 20, weight: .semibold))
-                Text("Monday to Friday · meetings with other participants only · detected calls replace the scheduled block")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(DL.muted)
-            }
-            Spacer()
-            if week.hasData {
-                Chip(text: over ? "Heavy week" : "Within limits", style: over ? .warn : .calm)
-            } else {
-                Chip(text: "No meetings", style: .plain)
-            }
-        }
-    }
-
-    private func meetingLoadTint(_ percent: Double, settings: AppSettings) -> Color {
-        let limit = Double(max(1, settings.meetingWarningLoadPercent))
-        if percent >= limit { return DL.warn }
-        if percent >= limit * 0.75 { return DL.accent }
-        return DL.calm
-    }
-
-    private func meetingComparisonCard(_ analysis: MeetingAnalysis) -> some View {
-        let comparison = analysis.comparison
-        let chipStyle: ChipStyle = comparison.isIncrease ? .warn
-            : (comparison.isFlat ? .plain : .calm)
-        let symbol = comparison.isFlat ? "equal"
-            : (comparison.isIncrease ? "arrow.up.right" : "arrow.down.right")
-        let detail: String
-        if comparison.completedWeekdays == 0 {
-            detail = analysis.last.hasData
-                ? String(format: "Last week totalled %.1f h over five days. Today never skews the comparison.",
-                         analysis.last.occupiedHours)
-                : "Last week had no meetings either. Today never skews the comparison."
-        } else {
-            let days = "\(comparison.completedWeekdays) completed weekday"
-                + (comparison.completedWeekdays == 1 ? "" : "s")
-            let current = String(format: "%.1f h", Double(comparison.currentMinutes) / 60)
-            let previous = comparison.hasPrevious
-                ? String(format: "%.1f h", Double(comparison.previousMinutes) / 60)
-                : "no meetings"
-            detail = "\(days): \(current) this week vs \(previous) on the same days last week."
-        }
-        return VStack(alignment: .leading, spacing: 7) {
-            Eyebrow(text: "This week vs last week")
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(comparison.completedWeekdays > 0
-                     ? String(format: "%.1f h", Double(comparison.currentMinutes) / 60) : "—")
-                    .font(.system(size: 24, weight: .semibold))
-                    .monospacedDigit()
-                if comparison.hasComparison {
-                    Chip(text: comparison.isFlat ? "Flat" : String(format: "%@%.0f%%",
-                                                                   comparison.isIncrease ? "+" : "−",
-                                                                   abs(comparison.percentChange ?? 0)),
-                         style: chipStyle, symbol: symbol)
-                }
-            }
-            Text(comparison.summary)
-                .font(.system(size: 11.5))
-                .foregroundStyle(DL.muted)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(detail)
-                .font(.system(size: 10))
-                .foregroundStyle(DL.muted)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
-    }
-
-    private func meetingNextCard(_ analysis: MeetingAnalysis) -> some View {
-        let next = analysis.next
-        let warning = analysis.warning
-        let settings = model.settings
-        return VStack(alignment: .leading, spacing: 7) {
-            HStack {
-                Eyebrow(text: "Next week")
-                Spacer()
-                if !next.hasData {
-                    Chip(text: "No events yet", style: .plain)
-                } else if warning != nil {
-                    Chip(text: "Over the limit", style: .warn, symbol: "exclamationmark.triangle.fill")
-                } else {
-                    Chip(text: "Clear", style: .calm)
-                }
-            }
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(String(format: "%.1f h", next.occupiedHours))
-                    .font(.system(size: 24, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(warning == nil ? DL.ink : DL.warn)
-                Text("\(next.acceptedMeetings) accepted · \(next.tentativeMeetings) tentative")
-                    .font(.system(size: 11))
-                    .foregroundStyle(DL.muted)
-            }
-            Text("\(Int(next.loadPercent.rounded()))% of a 40-hour week · \(next.conflictCount) conflict\(next.conflictCount == 1 ? "" : "s")")
-                .font(.system(size: 11.5))
-                .foregroundStyle(DL.muted)
-            Divider().overlay(DL.line)
-            if !next.hasData {
-                Text("No meetings on next week's calendar yet.")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(DL.muted)
-            } else if let warning {
-                Text(warning.message)
-                    .font(.system(size: 11))
-                    .foregroundStyle(DL.warn)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                Text("Warns above \(max(1, settings.meetingWarningHours)) h or \(max(1, settings.meetingWarningLoadPercent))% of the week.")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(DL.muted)
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .fill(warning == nil ? DL.panel : DL.warnSoft))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
-            .strokeBorder(warning == nil ? DL.line : DL.warn.opacity(0.55), lineWidth: 1))
-    }
-
-    private func meetingDaysCard(_ week: MeetingWeekStats) -> some View {
-        let today = DayKey.make(model.now)
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Eyebrow(text: "This week by day")
-                Spacer()
-                Text("occupied hours")
-                    .font(.system(size: 10))
-                    .foregroundStyle(DL.muted)
-            }
-            HStack(spacing: 8) {
-                ForEach(week.days) { day in
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack {
-                            Text(Fmt.weekdayShort.string(from: day.date))
-                                .font(.system(size: 11, weight: .semibold))
-                            Spacer()
-                            Text(Fmt.dayMonth.string(from: day.date))
-                                .font(.system(size: 9))
-                                .foregroundStyle(DL.muted)
-                        }
-                        Text(day.occupiedMinutes > 0
-                             ? String(format: "%.1f h", Double(day.occupiedMinutes) / 60) : "—")
-                            .font(.system(size: 18, weight: .semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(day.conflictCount > 0 ? DL.warn : DL.ink)
-                        Text("\(day.acceptedMeetings) accepted")
-                            .font(.system(size: 10))
-                            .foregroundStyle(DL.muted)
-                        if day.tentativeMeetings > 0 {
-                            Text("+\(day.tentativeMeetings) tentative")
-                                .font(.system(size: 9.5))
-                                .foregroundStyle(DL.muted)
-                        }
-                        if day.adHocMinutes > 0 {
-                            Text("\(Fmt.compactDuration(day.adHocMinutes)) ad-hoc")
-                                .font(.system(size: 9.5))
-                                .foregroundStyle(DL.muted)
-                        }
-                        if day.conflictCount > 0 {
-                            Chip(text: "\(day.conflictCount) conflict\(day.conflictCount == 1 ? "" : "s")",
-                                 style: .warn)
-                        }
-                    }
-                    .padding(9)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(day.dayKey == today ? DL.accentSoft : DL.field))
-                }
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
-    }
-
-    private func meetingHistoryCard(_ allWeeks: [MeetingWeekStats], limitMinutes: Int) -> some View {
-        let weeks = Array(allWeeks.suffix(ui.meetingHistoryWeeks))
-        let withData = weeks.filter(\.hasData)
-        let average = withData.isEmpty ? 0
-            : withData.reduce(0) { $0 + $1.occupiedMinutes } / withData.count
-        let heaviest = withData.map(\.occupiedMinutes).max() ?? 0
-        let overLimit = withData.filter { $0.occupiedMinutes > limitMinutes }.count
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Eyebrow(text: "Weekly history")
-                Spacer()
-                Text("\(weeks.count) completed weeks · dashed line at \(limitMinutes / 60) h")
-                    .font(.system(size: 10))
-                    .foregroundStyle(DL.muted)
-                SegmentedPicker(options: [(12, "12"), (26, "26"), (52, "52")],
-                                selection: $ui.meetingHistoryWeeks)
-                    .frame(width: 132)
-            }
-            if weeks.isEmpty {
-                Text("No completed weeks yet.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(DL.muted)
-            } else {
-                MeetingWeekBars(weeks: weeks, limitMinutes: limitMinutes)
-            }
-            HStack(spacing: 0) {
-                historyStat(value: Fmt.compactDuration(average), label: "average week")
-                historyStat(value: Fmt.compactDuration(heaviest), label: "heaviest week")
-                historyStat(value: "\(overLimit)", label: "weeks over the limit")
-                historyStat(value: "\(withData.count)", label: "weeks with data")
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
-    }
-
-    private func historyStat(value: String, label: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(value)
-                .font(.system(size: 14, weight: .semibold))
-                .monospacedDigit()
-            Text(label)
-                .font(.system(size: 10))
-                .foregroundStyle(DL.muted)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func meetingExceptionsCard(_ week: MeetingWeekStats) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Eyebrow(text: "Exceptions")
-                Spacer()
-                Text("\(week.exceptions.count) left out")
-                    .font(.system(size: 10))
-                    .foregroundStyle(DL.muted)
-            }
-            if week.exceptions.isEmpty {
-                Text("No solo blocks, declined or cancelled events this week.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(DL.muted)
-            } else {
-                ForEach(week.exceptions.prefix(10)) { exception in
-                    HStack(spacing: 7) {
-                        Image(systemName: exception.reason.symbol)
-                            .font(.system(size: 10))
-                            .foregroundStyle(DL.muted)
-                            .frame(width: 14)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(exception.title)
-                                .font(.system(size: 11.5))
-                                .lineLimit(1)
-                            Text("\(Fmt.weekdayShort.string(from: exception.start)) \(Fmt.time.string(from: exception.start)) · \(exception.minutes) min")
-                                .font(.system(size: 9.5))
-                                .foregroundStyle(DL.muted)
-                        }
-                        Spacer()
-                        Chip(text: exception.reason.title, style: .plain)
-                    }
-                }
-            }
-            Text("Solo blocks never count. All-day, free, declined, cancelled and unanswered events are left out too.")
-                .font(.system(size: 10))
-                .foregroundStyle(DL.muted)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
-    }
-
-    private func detectedCallsCard(_ week: MeetingWeekStats) -> some View {
-        let end = Meetings.weekEnd(for: week.weekStart)
-        var calls = model.state.talkSessions
-            .filter { $0.end > week.weekStart && $0.start < end }
-        if let active = model.state.activeTalkSession, active.start < end {
-            calls.append(active)
-        }
-        calls.sort { $0.start < $1.start }
-        let enabled = model.settings.meetingCountDetectedCalls
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Eyebrow(text: "Detected calls")
-                Spacer()
-                Text(String(format: "%.1f h camera/mic · %.1f h ad-hoc",
-                            week.actualTalkHours, week.adHocHours))
-                    .font(.system(size: 10))
-                    .foregroundStyle(DL.muted)
-            }
-            if !enabled {
-                Text("Call detection is off. Turn it on in Settings → Calendar.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(DL.muted)
-            } else if calls.isEmpty {
-                Text("No calls detected this week.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(DL.muted)
-            } else {
-                ForEach(calls.suffix(8)) { call in
-                    HStack(spacing: 7) {
-                        Image(systemName: call.usedCamera ? "video.fill" : "mic.fill")
-                            .font(.system(size: 10))
-                            .foregroundStyle(DL.accent)
-                            .frame(width: 14)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(call.appName)
-                                .font(.system(size: 11.5))
-                                .lineLimit(1)
-                            Text("\(Fmt.weekdayShort.string(from: call.start)) \(Fmt.time.string(from: call.start)) · \(Fmt.time.string(from: call.end))")
-                                .font(.system(size: 9.5))
-                                .foregroundStyle(DL.muted)
-                        }
-                        Spacer()
-                        Text(Fmt.compactDuration(call.minutes))
-                            .font(.system(size: 10.5, design: .monospaced))
-                            .foregroundStyle(DL.ink)
-                    }
-                }
-            }
-            Text("A detected call replaces the scheduled block when it overlaps a calendar meeting. Everything else counts as an ad-hoc call.")
-                .font(.system(size: 10))
-                .foregroundStyle(DL.muted)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
-    }
-
     // MARK: - Year
 
     private var yearView: some View {
         let heatmap = Summarizer.heatmap(state: model.state, endingAt: model.now)
-        let selected = heatmap.allCells.first { $0.dayKey == ui.selectedCellKey }
-            ?? heatmap.allCells.last { $0.hasData }
+        // A remembered key can fall outside the rolling 12-month window; fall
+        // back to the latest day with data and use that same key for the
+        // highlight and the detail card.
+        let selectedKey = heatmap.allCells.contains { $0.dayKey == ui.selectedCellKey }
+            ? ui.selectedCellKey
+            : heatmap.allCells.last { $0.hasData }?.dayKey
+        let selected = heatmap.allCells.first { $0.dayKey == selectedKey }
         return VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -961,7 +586,7 @@ struct SummariesView: View {
             }
 
             HStack(alignment: .top, spacing: 12) {
-                heatmapGrid(heatmap, targets: heatmap.targets)
+                heatmapGrid(heatmap, targets: heatmap.targets, selectedKey: selectedKey)
                 if let cell = selected {
                     cellDetail(cell, metric: ui.heatMetric, targets: heatmap.targets)
                 }
@@ -998,7 +623,7 @@ struct SummariesView: View {
         }
     }
 
-    private func heatmapGrid(_ heatmap: Heatmap, targets: DayTargets) -> some View {
+    private func heatmapGrid(_ heatmap: Heatmap, targets: DayTargets, selectedKey: String?) -> some View {
         HStack(alignment: .top, spacing: 6) {
             VStack(alignment: .trailing, spacing: 2) {
                 ForEach(["Mon", "Tue", "Wed", "Thu", "Fri"], id: \.self) { day in
@@ -1027,7 +652,8 @@ struct SummariesView: View {
                     ForEach(heatmap.weeks) { week in
                         VStack(spacing: 2) {
                             ForEach(0..<5, id: \.self) { index in
-                                cellView(week.cells[index], metric: ui.heatMetric, targets: targets)
+                                cellView(week.cells[index], metric: ui.heatMetric, targets: targets,
+                                         selectedKey: selectedKey)
                             }
                         }
                     }
@@ -1040,8 +666,9 @@ struct SummariesView: View {
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
     }
 
-    private func cellView(_ cell: HeatmapCell?, metric: HeatmapMetric, targets: DayTargets) -> some View {
-        let selected = cell?.dayKey == ui.selectedCellKey
+    private func cellView(_ cell: HeatmapCell?, metric: HeatmapMetric, targets: DayTargets,
+                          selectedKey: String?) -> some View {
+        let selected = cell?.dayKey == selectedKey
         return Button {
             if let cell { ui.selectedCellKey = cell.dayKey }
         } label: {
@@ -1182,17 +809,19 @@ struct SummariesView: View {
                     .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
                     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
                 Button(model.aiBusy ? "Thinking…" : "Ask") {
+                    let question = ui.question.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !question.isEmpty else { return }
                     let period: InsightPeriod
                     switch ui.insightRange {
                     case .week: period = .week(containing: model.now)
                     case .last7: period = .lastDays(7, endingAt: model.now)
                     case .last30: period = .lastDays(30, endingAt: model.now)
                     }
-                    model.runInsights(period: period, question: ui.question)
+                    model.runInsights(period: period, question: question)
                     ui.question = ""
                 }
                 .buttonStyle(PrimaryButtonStyle())
-                .disabled(model.aiBusy)
+                .disabled(model.aiBusy || ui.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .padding(12)

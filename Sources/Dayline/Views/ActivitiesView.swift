@@ -2,10 +2,18 @@ import AppKit
 import DaylineCore
 import SwiftUI
 
+/// The row being composed by "Add activity". Nothing is logged until it is
+/// confirmed, so a half-filled activity never lands in the day.
+@MainActor
+private final class ActivitiesUI: ObservableObject {
+    @Published var draft: ActivityDraft?
+}
+
 /// A day's logged activities, editable: change the time, the exercise, the
 /// length or the outcome, remove one, or add one that was never logged.
 struct ActivitiesView: View {
     @EnvironmentObject private var model: AppModel
+    @StateObject private var ui = ActivitiesUI()
 
     private var dayKey: String { model.activitiesDayKey }
     private var date: Date { DayKey.date(from: dayKey) ?? model.now }
@@ -13,7 +21,7 @@ struct ActivitiesView: View {
 
     var body: some View {
         let items = model.activities(on: dayKey)
-        let metrics = Summarizer.metrics(dayKey: dayKey, state: model.state)
+        let metrics = model.metrics(for: dayKey)
         return ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 HStack(alignment: .bottom) {
@@ -33,14 +41,19 @@ struct ActivitiesView: View {
                         HStack {
                             Eyebrow(text: "Logged")
                             Spacer()
-                            Button {
-                                addActivity()
-                            } label: {
-                                Label("Add activity", systemImage: "plus")
+                            if ui.draft == nil {
+                                Button {
+                                    beginAdd()
+                                } label: {
+                                    Label("Add activity", systemImage: "plus")
+                                }
+                                .buttonStyle(SecondaryButtonStyle())
                             }
-                            .buttonStyle(SecondaryButtonStyle())
                         }
                         .padding(.bottom, 6)
+                        if let draft = ui.draft {
+                            draftEditor(draft)
+                        }
                         if items.isEmpty {
                             Text("Nothing logged on this day.")
                                 .font(.system(size: 12)).foregroundStyle(DL.muted)
@@ -87,7 +100,7 @@ struct ActivitiesView: View {
 
     private var columnTitles: some View {
         HStack(spacing: 10) {
-            Text("Start").frame(width: 56, alignment: .leading)
+            Text("Start").frame(width: 74, alignment: .leading)
             Text("Activity").frame(maxWidth: .infinity, alignment: .leading)
             Text("Minutes").frame(width: 62, alignment: .leading)
             Text("Outcome").frame(width: 150, alignment: .leading)
@@ -102,9 +115,9 @@ struct ActivitiesView: View {
         let start = item.startedAt ?? item.plannedAt
         let isRunning = item.id == model.session?.eventID
         return HStack(spacing: 10) {
-            TimeField(value: Fmt.time.string(from: start)) { parsed in
+            TimeField(value: TimeOfDay.now(start).display) { parsed in
                 // The field reports its initial text too; only a different time is an edit.
-                guard parsed.display != Fmt.time.string(from: start) else { return }
+                guard parsed.display != TimeOfDay.now(start).display else { return }
                 let moved = parsed.date(on: date)
                 model.updateActivity(id: item.id) {
                     $0.plannedAt = moved
@@ -170,19 +183,80 @@ struct ActivitiesView: View {
             .accessibilityLabel("Minutes")
     }
 
+    /// The open draft row: choose the time, activity and length, then confirm
+    /// with "Add activity" or throw it away with "Cancel".
+    private func draftEditor(_ draft: ActivityDraft) -> some View {
+        HStack(spacing: 10) {
+            TimeField(value: draft.time.display) { parsed in
+                ui.draft?.time = parsed
+            }
+            Menu {
+                ForEach(model.loggableExercises) { exercise in
+                    Button(exercise.name) {
+                        ui.draft?.exerciseID = exercise.id
+                        ui.draft?.minutes = exercise.minutesLow
+                    }
+                }
+            } label: {
+                Text(draftExerciseName(draft))
+                    .font(.system(size: 12.5))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .menuStyle(.borderlessButton)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityLabel("Activity")
+            minutesField(Binding(
+                get: { draft.minutes },
+                set: { value in ui.draft?.minutes = max(0, min(600, value)) }
+            ))
+            Spacer(minLength: 8)
+            Button("Cancel") { ui.draft = nil }
+                .buttonStyle(SecondaryButtonStyle())
+            Button {
+                commitDraft()
+            } label: {
+                Label("Add activity", systemImage: "checkmark")
+            }
+            .buttonStyle(PrimaryButtonStyle())
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .strokeBorder(DL.accentBorder, lineWidth: 1))
+        .padding(.bottom, 6)
+    }
+
+    private func draftExerciseName(_ draft: ActivityDraft) -> String {
+        ExerciseLibrary.find(draft.exerciseID, settings: model.settings)?.name ?? "Activity"
+    }
+
     private func shiftDay(_ offset: Int) {
         let moved = DayKey.adding(days: offset, to: date)
         guard moved <= DayKey.startOfDay(model.now) else { return }
         model.activitiesDayKey = DayKey.make(moved)
     }
 
-    /// New activities start at the current time today, or at noon on a past day,
-    /// and are then edited in place.
-    private func addActivity() {
+    /// Opens a draft row at the current time today, or at noon on a past day.
+    private func beginAdd() {
         guard let exercise = model.loggableExercises.first(where: { $0.kind != .lunch })
                 ?? model.loggableExercises.first else { return }
         let start = isToday ? model.now : TimeOfDay(hour: 12).date(on: date)
-        model.addActivity(dayKey: dayKey, exerciseID: exercise.id, start: start,
-                          minutes: exercise.minutesLow)
+        ui.draft = ActivityDraft(time: TimeOfDay.now(start),
+                                 exerciseID: exercise.id,
+                                 minutes: exercise.minutesLow)
     }
+
+    /// Logs the draft and closes it. Only this confirmation writes the activity.
+    private func commitDraft() {
+        guard let draft = ui.draft else { return }
+        model.addActivity(dayKey: dayKey, exerciseID: draft.exerciseID,
+                          start: draft.time.date(on: date), minutes: draft.minutes)
+        ui.draft = nil
+    }
+}
+
+private struct ActivityDraft {
+    var time: TimeOfDay
+    var exerciseID: String
+    var minutes: Int
 }

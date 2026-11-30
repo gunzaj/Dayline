@@ -46,6 +46,12 @@ func baseSettings() -> AppSettings {
 
 check(TimeOfDay("09:30") == TimeOfDay(hour: 9, minute: 30), "TimeOfDay parses")
 check(TimeOfDay("24:00") == nil, "TimeOfDay rejects 24:00")
+check(TimeOfDay(typed: "0930") == TimeOfDay(hour: 9, minute: 30), "typed 0930")
+check(TimeOfDay(typed: "930") == TimeOfDay(hour: 9, minute: 30), "typed 930")
+check(TimeOfDay(typed: "9") == TimeOfDay(hour: 9), "typed hour only")
+check(TimeOfDay(typed: "09:30") == TimeOfDay(hour: 9, minute: 30), "typed with colon")
+check(TimeOfDay(typed: "2400") == nil, "typed rejects 24:00")
+check(TimeOfDay(typed: "0960") == nil, "typed rejects minutes above 59")
 check(TimeRange.minutesBetween(at("2026-11-27", 9), at("2026-11-27", 10, 30)) == 90, "minutesBetween")
 check(DayKey.mondayIndex(at("2026-11-27", 9)) == 4, "Friday is monday index 4")
 
@@ -88,6 +94,28 @@ check(Planner.standingSuggestion(for: workshop, rules: settings.standingRules) =
       "exclude rule wins over attendee rule")
 check(Planner.plan(events: sampleEvents(), date: day("2026-11-28"), settings: settings) == nil,
       "no plan on Saturday")
+
+let repeatedPlan = Planner.plan(events: sampleEvents(), date: day("2026-11-27"),
+                                settings: settings, calendar: cal)!
+equal(plan.timeline.map(\.id), repeatedPlan.timeline.map(\.id),
+      "plan item IDs are deterministic")
+check(Set(plan.timeline.map(\.id)).count == plan.timeline.count,
+      "plan item IDs are unique")
+check(plan.timeline.allSatisfy { !$0.id.isEmpty }, "every plan item has an ID")
+check(plan.standingSuggestions.allSatisfy { !$0.id.isEmpty },
+      "every standing suggestion has an ID")
+
+let checkInJSON = """
+{"id":"c1","at":"2026-11-27T09:00:00Z","energy":9,"mood":-2,
+ "word":"tired","note":"n","source":"morning","quadrant":"calm"}
+""".data(using: .utf8)!
+let checkInDecoder = JSONDecoder()
+checkInDecoder.dateDecodingStrategy = .iso8601
+let clampedCheckIn = try checkInDecoder.decode(CheckIn.self, from: checkInJSON)
+equal(clampedCheckIn.energy, 4, "check-in energy clamped on decode")
+equal(clampedCheckIn.mood, 1, "check-in mood clamped on decode")
+equal(clampedCheckIn.quadrant, MoodQuadrant.quadrant(energy: 4, mood: 1),
+      "check-in quadrant follows clamped values")
 
 // MARK: - Confirmed session windows
 
@@ -386,6 +414,11 @@ for key in ["2026-11-19", "2026-11-20", "2026-11-23", "2026-11-24", "2026-11-25"
 let skippedStreak = Summarizer.streak(.reflection, state: streakState, today: at("2026-11-27", 12), calendar: cal)
 equal(skippedStreak.current, 5, "off day does not break a streak")
 
+// A week in the past shows the streak as it stood then, not today's.
+let pastWeek = Summarizer.week(containing: at("2026-11-11", 12), state: streakState, calendar: cal)
+equal(pastWeek.streaks.first { $0.goal == .reflection }?.current, 0,
+      "a past week keeps its own streak")
+
 // MARK: - Store and export
 
 let temp = FileManager.default.temporaryDirectory.appendingPathComponent("dayline-check-\(UUID().uuidString)")
@@ -400,16 +433,47 @@ let exportFolder = temp.appendingPathComponent("exports")
 equal(store.exportJournal(saved, to: exportFolder), 1, "one markdown file per day")
 let markdown = JournalExport.markdown(dayKey: "2026-11-27", state: saved)
 check(markdown.contains("A real thought"), "markdown export contains the entry")
+
+// Sample data parks the real state instead of overwriting it.
+check(store.saveDemoBackup(saved), "pre-demo backup saves")
+check(store.loadDemoBackup()?.journal.first?.text == "A real thought",
+      "pre-demo backup restores the real journal")
+store.removeDemoBackup()
+check(store.loadDemoBackup() == nil, "pre-demo backup is removable")
+
+// A session that was running at quit is persisted and can be restored.
+saved.liveSession = LiveSession(eventID: "break-1", exerciseID: "standUpStretch",
+                                kind: .standUpStretch, startedAt: at("2026-11-27", 9),
+                                endsAt: at("2026-11-27", 9, 5),
+                                plannedAt: at("2026-11-27", 9), pausedSeconds: 12)
+check(store.save(saved), "state with a live session saves")
+let reloaded = store.load()
+check(reloaded.liveSession?.eventID == "break-1", "live session survives a round-trip")
+
+// One malformed element must not erase the rest of its collection.
+let lossyJSON = """
+{"version":4,"checkIns":[
+ {"id":"ok","at":"2026-11-27T09:00:00Z","energy":2,"mood":2},
+ {"id":"broken"}]}
+""".data(using: .utf8)!
+let lossyDecoder = JSONDecoder()
+lossyDecoder.dateDecodingStrategy = .iso8601
+let lossyState = try lossyDecoder.decode(AppState.self, from: lossyJSON)
+equal(lossyState.checkIns.map(\.id), ["ok"], "a malformed element is dropped, not the array")
 try? FileManager.default.removeItem(at: temp)
 
 // MARK: - AI request and privacy
 
 var aiSettings = AISettings()
 aiSettings.provider = .custom
-aiSettings.baseURL = "http://beast.local:8080/v1"
+aiSettings.baseURL = "http://127.0.0.1:8080/v1"
 aiSettings.model = "local-model"
 let endpoint = AIClient.endpoint(for: aiSettings)
-equal(endpoint?.absoluteString, "http://beast.local:8080/v1/chat/completions", "custom endpoint")
+equal(endpoint?.absoluteString, "http://127.0.0.1:8080/v1/chat/completions", "custom endpoint")
+
+var remoteCleartext = aiSettings
+remoteCleartext.baseURL = "http://beast.local:8080/v1"
+check(AIClient.endpoint(for: remoteCleartext) == nil, "cleartext remote endpoint rejected")
 
 var anthropic = AISettings()
 anthropic.provider = .anthropic
@@ -434,7 +498,11 @@ privacyState.settings.ai.shareCalendarTitles = false
 let privateDataset = AIPrompt.dataset(state: privacyState,
                                       period: InsightPeriod.lastDays(7, endingAt: at("2026-11-27", 12)))
 check(!privateDataset.contains("Secret Acquisition"), "calendar titles stay local by default")
-check(privateDataset.contains("Private note"), "journal text is shared when enabled")
+check(!privateDataset.contains("Private note"), "journal text stays local by default")
+privacyState.settings.ai.shareJournalText = true
+let journalDataset = AIPrompt.dataset(state: privacyState,
+                                      period: InsightPeriod.lastDays(7, endingAt: at("2026-11-27", 12)))
+check(journalDataset.contains("Private note"), "journal text is shared when enabled")
 privacyState.settings.ai.shareCalendarTitles = true
 let sharedDataset = AIPrompt.dataset(state: privacyState,
                                      period: InsightPeriod.lastDays(7, endingAt: at("2026-11-27", 12)))

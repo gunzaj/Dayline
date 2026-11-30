@@ -22,6 +22,36 @@ public struct TimeOfDay: Codable, Hashable, Comparable, Sendable {
         self.init(hour: h, minute: m)
     }
 
+    /// Parses a time the way it is typed into a compact field: "09:30",
+    /// "0930" or "930". Without a colon, up to four digits are read as a
+    /// time; one or two digits are read as the hour.
+    public init?(typed string: String) {
+        let trimmed = string.trimmingCharacters(in: .whitespaces)
+        if trimmed.contains(":") {
+            guard let parsed = TimeOfDay(trimmed) else { return nil }
+            self = parsed
+            return
+        }
+        let digits = trimmed.filter { $0.isASCII && $0.isNumber }
+        guard !digits.isEmpty, digits.count == trimmed.count,
+              digits.count <= 4 else { return nil }
+        let hour: Int
+        let minute: Int
+        switch digits.count {
+        case 1, 2:
+            hour = Int(digits) ?? 0
+            minute = 0
+        case 3:
+            hour = Int(digits.prefix(1)) ?? 0
+            minute = Int(digits.suffix(2)) ?? 0
+        default:
+            hour = Int(digits.prefix(2)) ?? 0
+            minute = Int(digits.suffix(2)) ?? 0
+        }
+        guard (0...23).contains(hour), (0...59).contains(minute) else { return nil }
+        self.init(hour: hour, minute: minute)
+    }
+
     public var hour: Int { minutes / 60 }
     public var minute: Int { minutes % 60 }
     public var display: String { String(format: "%02d:%02d", hour, minute) }

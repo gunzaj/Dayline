@@ -43,43 +43,66 @@ public enum AIError: LocalizedError {
 public enum Keychain {
     public static let service = "com.gunther.dayline"
 
+    private static func query(_ account: String, dataProtection: Bool) -> [String: Any] {
+        var q: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+        if dataProtection {
+            q[kSecUseDataProtectionKeychain as String] = true
+        }
+        return q
+    }
+
+    /// Updates the item where it already lives, otherwise adds it to the
+    /// data-protection keychain. Returns false so callers cannot claim a token
+    /// was stored when the Keychain refused it.
     @discardableResult
     public static func set(_ value: String, account: String) -> Bool {
         let data = Data(value.utf8)
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-        ]
-        SecItemDelete(query as CFDictionary)
-        var add = query
+        let updateAttributes: [String: Any] = [kSecValueData as String: data]
+        for protection in [true, false] {
+            let status = SecItemUpdate(query(account, dataProtection: protection) as CFDictionary,
+                                       updateAttributes as CFDictionary)
+            if status == errSecSuccess { return true }
+        }
+        var add = query(account, dataProtection: true)
         add[kSecValueData as String] = data
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+        if SecItemAdd(add as CFDictionary, nil) == errSecSuccess { return true }
+
+        // An ad-hoc build without a team identifier can be refused by the
+        // data-protection keychain; the file-based keychain still works there.
+        var legacy = query(account, dataProtection: false)
+        legacy[kSecValueData as String] = data
+        legacy[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        return SecItemAdd(legacy as CFDictionary, nil) == errSecSuccess
     }
 
     public static func get(_ account: String) -> String? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-              let data = item as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+        for protection in [true, false] {
+            var q = query(account, dataProtection: protection)
+            q[kSecReturnData as String] = true
+            q[kSecMatchLimit as String] = kSecMatchLimitOne
+            var item: CFTypeRef?
+            if SecItemCopyMatching(q as CFDictionary, &item) == errSecSuccess,
+               let data = item as? Data {
+                return String(data: data, encoding: .utf8)
+            }
+        }
+        return nil
     }
 
     @discardableResult
     public static func delete(_ account: String) -> Bool {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-        ]
-        return SecItemDelete(query as CFDictionary) == errSecSuccess
+        var deleted = false
+        for protection in [true, false] {
+            if SecItemDelete(query(account, dataProtection: protection) as CFDictionary) == errSecSuccess {
+                deleted = true
+            }
+        }
+        return deleted
     }
 }
 
@@ -137,6 +160,10 @@ public enum AIPrompt {
         lines.append("Targets: standing \(settings.standingTargetMinutes) min, \(settings.breaksTarget) breaks, lunch \(settings.lunchTargetMinutes) min, breathing \(settings.breathingTarget).")
         lines.append("")
 
+        // Bound what leaves the Mac: journal text is the most sensitive part of
+        // the dataset and a long period could otherwise upload an entire diary.
+        var journalBudget = 6_000
+
         var cursor = DayKey.startOfDay(period.start)
         let end = DayKey.startOfDay(period.end)
         while cursor <= end {
@@ -161,15 +188,23 @@ public enum AIPrompt {
                 parts.append("goals \(m.goalsHit)/5")
                 lines.append("- " + parts.joined(separator: ", "))
 
-                if settings.ai.shareJournalText {
+                if settings.ai.shareJournalText, journalBudget > 0 {
                     for entry in state.journal(on: key) {
                         var text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
                         if !text.isEmpty {
                             if text.count > 700 { text = String(text.prefix(700)) + "…" }
-                            lines.append("  journal \(Fmt.time.string(from: entry.at)) [\(entry.kind.rawValue)]: \(text.replacingOccurrences(of: "\n", with: " "))")
+                            let line = "  journal \(Fmt.time.string(from: entry.at)) [\(entry.kind.rawValue)]: \(text.replacingOccurrences(of: "\n", with: " "))"
+                            if line.count <= journalBudget {
+                                lines.append(line)
+                                journalBudget -= line.count
+                            }
                         }
-                        for answer in entry.promptAnswers where !answer.answer.isEmpty {
-                            lines.append("  prompt '\(answer.prompt)': \(answer.answer.replacingOccurrences(of: "\n", with: " "))")
+                        for answer in entry.promptAnswers where !answer.answer.isEmpty && journalBudget > 0 {
+                            let line = "  prompt '\(answer.prompt)': \(answer.answer.replacingOccurrences(of: "\n", with: " "))"
+                            if line.count <= journalBudget {
+                                lines.append(line)
+                                journalBudget -= line.count
+                            }
                         }
                     }
                 }
@@ -218,7 +253,7 @@ public final class AIClient {
         let request = try Self.buildRequest(settings: settings, apiKey: apiKey,
                                             system: "You are a connection test.",
                                             user: "Reply with exactly: OK")
-        let (data, http) = try await transport.send(request)
+        let (data, http) = try await sendWithRetry(request)
         try Self.checkHTTP(http, data: data)
         let text = try Self.extractText(provider: settings.provider, data: data)
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -232,10 +267,34 @@ public final class AIClient {
         let request = try Self.buildRequest(settings: settings, apiKey: key,
                                             system: AIPrompt.system(),
                                             user: AIPrompt.userMessage(state: state, period: period))
-        let (data, http) = try await transport.send(request)
+        let (data, http) = try await sendWithRetry(request)
         try Self.checkHTTP(http, data: data)
         let text = try Self.extractText(provider: settings.provider, data: data)
         return try Self.parseInsight(text, period: period, settings: settings)
+    }
+
+    /// A transient 429, 5xx or dropped connection is retried twice with a
+    /// short backoff instead of losing the whole period's insight.
+    private func sendWithRetry(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        var attempt = 0
+        while true {
+            do {
+                let (data, http) = try await transport.send(request)
+                if (http.statusCode == 429 || http.statusCode >= 500), attempt < 2 {
+                    attempt += 1
+                    try await Task.sleep(nanoseconds: UInt64(attempt) * 1_500_000_000)
+                    continue
+                }
+                return (data, http)
+            } catch {
+                if attempt < 2, !(error is CancellationError) {
+                    attempt += 1
+                    try await Task.sleep(nanoseconds: UInt64(attempt) * 1_500_000_000)
+                    continue
+                }
+                throw error
+            }
+        }
     }
 
     // MARK: Request building (public for checks)
@@ -250,8 +309,17 @@ public final class AIClient {
             var raw = settings.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
             if raw.isEmpty { return nil }
             if raw.hasSuffix("/") { raw.removeLast() }
-            if raw.hasSuffix("/chat/completions") { return URL(string: raw) }
-            return URL(string: raw + "/chat/completions")
+            let full = raw.hasSuffix("/chat/completions") ? raw : raw + "/chat/completions"
+            guard let url = URL(string: full) else { return nil }
+            // The API key travels in a header, so cleartext is only acceptable
+            // to a server on this machine.
+            if url.scheme?.lowercased() != "https" {
+                let host = url.host?.lowercased()
+                guard host == "localhost" || host == "127.0.0.1" || host == "::1" else {
+                    return nil
+                }
+            }
+            return url
         }
     }
 
@@ -304,11 +372,19 @@ public final class AIClient {
             throw AIError.decoding("not JSON")
         }
         if provider == .anthropic {
+            if (root["stop_reason"] as? String) == "max_tokens" {
+                throw AIError.decoding("the answer was cut off by the token limit")
+            }
             if let content = root["content"] as? [[String: Any]] {
                 let text = content.compactMap { $0["text"] as? String }.joined(separator: "\n")
                 if !text.isEmpty { return text }
             }
         } else {
+            if let choices = root["choices"] as? [[String: Any]],
+               let first = choices.first,
+               (first["finish_reason"] as? String) == "length" {
+                throw AIError.decoding("the answer was cut off by the token limit")
+            }
             if let choices = root["choices"] as? [[String: Any]],
                let message = choices.first?["message"] as? [String: Any],
                let content = message["content"] as? String {
@@ -323,26 +399,71 @@ public final class AIClient {
 
     public static func parseInsight(_ text: String, period: InsightPeriod,
                                     settings: AISettings) throws -> Insight {
-        guard let start = text.firstIndex(of: "{"),
-              let end = text.lastIndex(of: "}") else {
-            throw AIError.decoding("expected a JSON object")
+        // Scan for balanced objects instead of taking everything between the
+        // first `{` and the last `}`: the model may wrap the answer in prose or
+        // return a second object, and a truncated tail must not poison a valid
+        // one.
+        for json in balancedObjects(in: text) {
+            guard let data = json.data(using: .utf8),
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let observations = root["observations"] as? [String],
+                  !observations.isEmpty else {
+                continue
+            }
+            let suggestions = (root["suggestions"] as? [String]) ?? []
+            let days = (root["days"] as? [String]) ?? []
+            return Insight(periodStart: period.start, periodEnd: period.end,
+                           periodLabel: period.label,
+                           provider: settings.provider.shortTitle,
+                           model: settings.effectiveModel,
+                           observations: observations,
+                           suggestions: suggestions,
+                           basedOnDays: days,
+                           question: period.question)
         }
-        let json = String(text[start...end])
-        guard let data = json.data(using: .utf8),
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw AIError.decoding("invalid JSON")
+        if text.contains("{") { throw AIError.decoding("invalid or incomplete JSON") }
+        throw AIError.decoding("expected a JSON object")
+    }
+
+    /// Every top-level `{...}` slice, respecting strings and escapes.
+    static func balancedObjects(in text: String) -> [String] {
+        var results: [String] = []
+        var depth = 0
+        var start: String.Index?
+        var inString = false
+        var escaped = false
+        var index = text.startIndex
+        while index < text.endIndex {
+            let ch = text[index]
+            if inString {
+                if escaped {
+                    escaped = false
+                } else if ch == "\\" {
+                    escaped = true
+                } else if ch == "\"" {
+                    inString = false
+                }
+            } else {
+                switch ch {
+                case "\"":
+                    inString = true
+                case "{":
+                    if depth == 0 { start = index }
+                    depth += 1
+                case "}":
+                    if depth > 0 {
+                        depth -= 1
+                        if depth == 0, let begin = start {
+                            results.append(String(text[begin...index]))
+                            start = nil
+                        }
+                    }
+                default:
+                    break
+                }
+            }
+            index = text.index(after: index)
         }
-        let observations = (root["observations"] as? [String]) ?? []
-        let suggestions = (root["suggestions"] as? [String]) ?? []
-        let days = (root["days"] as? [String]) ?? []
-        guard !observations.isEmpty else { throw AIError.empty }
-        return Insight(periodStart: period.start, periodEnd: period.end,
-                       periodLabel: period.label,
-                       provider: settings.provider.shortTitle,
-                       model: settings.effectiveModel,
-                       observations: observations,
-                       suggestions: suggestions,
-                       basedOnDays: days,
-                       question: period.question)
+        return results
     }
 }

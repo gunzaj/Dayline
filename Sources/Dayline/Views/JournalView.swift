@@ -4,6 +4,8 @@ import SwiftUI
 
 @MainActor
 final class JournalUI: ObservableObject {
+    static let shared = JournalUI()
+
     @Published var selectedDay: String = DayKey.make(Date())
     @Published var draft = ""
     @Published var tags = ""
@@ -13,7 +15,7 @@ final class JournalUI: ObservableObject {
 
 struct JournalView: View {
     @EnvironmentObject private var model: AppModel
-    @StateObject private var ui = JournalUI()
+    @StateObject private var ui = JournalUI.shared
 
     private var allDays: [String] {
         let journalDays = model.state.journal.map { DayKey.make($0.at) }
@@ -107,7 +109,7 @@ struct JournalView: View {
                 ForEach(allDays, id: \.self) { dayKey in
                     let date = DayKey.date(from: dayKey) ?? model.now
                     let entries = model.state.journal(on: dayKey)
-                    let metrics = Summarizer.metrics(dayKey: dayKey, state: model.state)
+                    let metrics = model.metrics(for: dayKey)
                     Button {
                         ui.selectedDay = dayKey
                     } label: {
@@ -173,7 +175,7 @@ struct JournalView: View {
 
     private var dayHeader: some View {
         let date = DayKey.date(from: ui.selectedDay) ?? model.now
-        let metrics = Summarizer.metrics(dayKey: ui.selectedDay, state: model.state)
+        let metrics = model.metrics(for: ui.selectedDay)
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
                 Text(Fmt.weekdayLong.string(from: date))

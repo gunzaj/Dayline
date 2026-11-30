@@ -98,8 +98,8 @@ struct CheckInView: View {
 
     private var footer: some View {
         HStack(spacing: 10) {
-            if ui.selection?.word.isEmpty == false {
-                Text("\(ui.selection!.quadrant.name) · \(ui.selection!.word)")
+            if let selection = ui.selection, !selection.word.isEmpty {
+                Text("\(selection.quadrant.name) · \(selection.word)")
                     .font(.system(size: 13))
                     .foregroundStyle(DL.ink)
             } else {

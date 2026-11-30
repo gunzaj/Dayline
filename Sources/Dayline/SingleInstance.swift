@@ -26,7 +26,8 @@ enum SingleInstance {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let path = directory.appendingPathComponent("dayline.lock").path
         let handle = open(path, O_CREAT | O_RDWR, 0o644)
-        guard handle >= 0 else { return true }
+        // Failing open here would allow two writers to the same state file.
+        guard handle >= 0 else { return false }
         if flock(handle, LOCK_EX | LOCK_NB) != 0 {
             close(handle)
             return false

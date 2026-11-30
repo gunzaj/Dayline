@@ -18,6 +18,7 @@ struct MainWindowView: View {
                 case .activities: ActivitiesView()
                 case .journal: JournalView()
                 case .summaries: SummariesView()
+                case .meetings: MeetingsView()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -243,7 +244,7 @@ struct OverviewView: View {
     }
 
     private var streaksCard: some View {
-        let streaks = Summarizer.streaks(state: model.state, today: model.now)
+        let streaks = model.streaks
         return DlCard {
             VStack(alignment: .leading, spacing: 10) {
                 Eyebrow(text: "Streaks")
@@ -268,7 +269,7 @@ struct OverviewView: View {
     }
 
     private var weekCard: some View {
-        let week = Summarizer.week(containing: model.now, state: model.state)
+        let week = model.currentWeek
         return DlCard {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {

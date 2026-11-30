@@ -4,20 +4,24 @@ import SwiftUI
 
 @MainActor
 final class ReflectionUI: ObservableObject {
+    static let shared = ReflectionUI()
+
     @Published var selection: MoodSelection?
     @Published var prompts: [String] = []
     @Published var answers: [String] = []
     @Published var addToJournal = true
     @Published var saved = false
+    /// Which day the current prompts belong to.
+    @Published var loadedDayKey: String?
 }
 
 struct ReflectionView: View {
     @EnvironmentObject private var model: AppModel
-    @StateObject private var ui = ReflectionUI()
+    @StateObject private var ui = ReflectionUI.shared
 
     private var dayKey: String { model.reflectionDayKey }
     private var date: Date { DayKey.date(from: dayKey) ?? model.now }
-    private var metrics: DayMetrics { Summarizer.metrics(dayKey: dayKey, state: model.state) }
+    private var metrics: DayMetrics { model.metrics(for: dayKey) }
     private var day: WorkDay? { model.state.day(dayKey) }
     private var entries: [JournalEntry] { model.state.journal(on: dayKey) }
     private var breaks: [BreakEvent] { model.state.breaks(on: dayKey) }
@@ -54,12 +58,19 @@ struct ReflectionView: View {
             footer
         }
         .background(DL.window)
-        .onAppear {
-            if ui.prompts.isEmpty {
-                ui.prompts = model.reflectionPrompts(dayKey: dayKey)
-                ui.answers = Array(repeating: "", count: ui.prompts.count)
-            }
-        }
+        .onAppear { loadPromptsIfNeeded() }
+        .onChange(of: dayKey) { _, _ in loadPromptsIfNeeded() }
+    }
+
+    /// Rebuild the draft when the target day changes, including while the
+    /// window stays open or after it was reopened.
+    private func loadPromptsIfNeeded() {
+        guard ui.loadedDayKey != dayKey else { return }
+        ui.loadedDayKey = dayKey
+        ui.prompts = model.reflectionPrompts(dayKey: dayKey)
+        ui.answers = Array(repeating: "", count: ui.prompts.count)
+        ui.selection = nil
+        ui.saved = false
     }
 
     private var header: some View {

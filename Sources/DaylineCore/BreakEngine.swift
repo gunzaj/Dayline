@@ -242,9 +242,9 @@ public enum BreakEngine {
         let currentMeeting = plan?.currentMeeting(at: now)
         let nextMeeting = plan?.nextMeeting(after: now)
         decision.waitingForMeeting = currentMeeting
-        if currentMeeting != nil {
+        if let currentMeeting {
             decision.menuLabel = "In call"
-            decision.why = "In a meeting until \(Fmt.time.string(from: currentMeeting!.end)). Waiting for the gap."
+            decision.why = "In a meeting until \(Fmt.time.string(from: currentMeeting.end)). Waiting for the gap."
             decision.isPausedByMedia = true
             decision.media = media
             // No escalation during a call. A due break waits.

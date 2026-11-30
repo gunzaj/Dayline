@@ -289,7 +289,12 @@ public enum Summarizer {
         }
         let weekEnd = DayKey.adding(days: 5, to: monday, calendar: calendar)
         let insights = state.insights.filter { $0.periodStart >= monday && $0.periodStart < weekEnd }
-        return WeekSummary(monday: monday, days: days, streaks: streaks(state: state), insights: insights)
+        // A past week shows the streak as it stood then, not today's streak.
+        // For the current week, stop at now so future days do not break it.
+        let streakDate = min(weekEnd.addingTimeInterval(-1), Date())
+        return WeekSummary(monday: monday, days: days,
+                           streaks: streaks(state: state, today: streakDate),
+                           insights: insights)
     }
 
     // MARK: Heat map
@@ -547,14 +552,17 @@ public struct Heatmap: Sendable {
         case .standing:
             let avg = average { Double($0.standingMinutes) }
             let target = cells.filter { $0.standingMinutes >= targets.standingMinutes }.count
-            let early = cells.filter { $0.date < DayKey.adding(days: 91, to: start) }
-            let late = cells.filter { $0.date >= DayKey.adding(days: -91, to: end) }
+            // Split the window into equal thirds so "first" and "last" never
+            // overlap, however long the range is.
+            let third = end.timeIntervalSince(start) / 3
+            let early = cells.filter { $0.date < start.addingTimeInterval(third) }
+            let late = cells.filter { $0.date >= end.addingTimeInterval(-third) }
             let earlyAvg = early.isEmpty ? 0 : early.map { Double($0.standingMinutes) }.reduce(0, +) / Double(early.count)
             let lateAvg = late.isEmpty ? 0 : late.map { Double($0.standingMinutes) }.reduce(0, +) / Double(late.count)
             return [("\(Int(avg.rounded())) min", "a day on average"),
                     ("\(target)", "days on the \(Fmt.duration(targets.standingMinutes)) target"),
-                    ("\(Int(earlyAvg.rounded())) min", "first three months"),
-                    ("\(Int(lateAvg.rounded())) min", "last three months")]
+                    ("\(Int(earlyAvg.rounded())) min", "first third"),
+                    ("\(Int(lateAvg.rounded())) min", "last third")]
         case .breaks:
             let avg = average { Double($0.breaks) }
             let target = cells.filter { $0.breaks >= targets.breaks }.count
@@ -631,12 +639,13 @@ public struct Heatmap: Sendable {
             let idx = extreme(counts.map(Double.init), max: true)
             return "Drained · flat days cluster on \(wdNames[idx]): \(counts[idx]) of \(drained.count)."
         case .standing:
-            let early = cells.filter { $0.date < DayKey.adding(days: 91, to: start) }
-            let late = cells.filter { $0.date >= DayKey.adding(days: -91, to: end) }
+            let third = end.timeIntervalSince(start) / 3
+            let early = cells.filter { $0.date < start.addingTimeInterval(third) }
+            let late = cells.filter { $0.date >= end.addingTimeInterval(-third) }
             guard !early.isEmpty, !late.isEmpty else { return "Standing time averages \(Int((Double(cells.map(\.standingMinutes).reduce(0, +)) / Double(cells.count)).rounded())) min a day." }
             let ea = Double(early.map(\.standingMinutes).reduce(0, +)) / Double(early.count)
             let la = Double(late.map(\.standingMinutes).reduce(0, +)) / Double(late.count)
-            return "Standing time went from \(Int(ea.rounded())) min a day in the first months to \(Int(la.rounded())) min in the last three."
+            return "Standing time went from \(Int(ea.rounded())) min a day in the first third to \(Int(la.rounded())) min in the last third."
         case .breaks:
             let values = weekdayNumbers { Double($0.breaks) }
             let idx = extreme(values, max: false)
