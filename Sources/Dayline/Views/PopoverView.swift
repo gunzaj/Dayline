@@ -19,12 +19,21 @@ struct PopoverView: View {
                     } else {
                         statusCard
                     }
+                    if model.windDownPrompt {
+                        windDownCard
+                    }
+                    if model.lunchReminder {
+                        lunchCard
+                    }
+                    if model.pendingConfirmation == nil, !model.unresolvedConfirmations.isEmpty {
+                        confirmationInbox
+                    }
                     if let wrap = model.pendingWrapUpDay {
                         wrapUpCard(wrap)
                     }
                     rings
                     garminRow
-                    if let suggestion = model.decision.suggestedStandingCall ?? model.todayStandingSuggestion {
+                    if let suggestion = model.standingSuggestionForDisplay {
                         standingCallCard(suggestion)
                     }
                     upNext
@@ -290,22 +299,112 @@ struct PopoverView: View {
 
     private func confirmationCard(_ pending: PendingConfirmation) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Chip(text: "One tap", style: .warn, symbol: "hand.raised")
+            Chip(text: "Confirm the end", style: .warn, symbol: "hand.raised")
             Text(pending.prompt)
                 .font(.system(size: 16, weight: .semibold))
-            Text("\(pending.kind.title) · \(pending.minutes) min. \(model.settings.verification == .honorSystem ? "Honor system." : "The signal was unclear.")")
+            Text("\(pending.kind.title) · \(Fmt.time.string(from: pending.startedAt))–\(Fmt.time.string(from: pending.endedAt)) · \(pending.minutes) min. Nothing has been counted yet.")
                 .font(.system(size: 12))
                 .foregroundStyle(DL.muted)
-            HStack {
-                Button("Yes, done") { model.confirmPending(done: true) }
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button("Count it") { model.confirmPending(done: true) }
                     .buttonStyle(PrimaryButtonStyle())
-                Button("No") { model.confirmPending(done: false) }
+                Button("Don't count") { model.confirmPending(done: false) }
                     .buttonStyle(SecondaryButtonStyle())
+                Button("Later") { model.deferConfirmation() }
+                    .buttonStyle(LinkButtonStyle())
             }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(cardBackground(DL.warnSoft, DL.warn))
+    }
+
+    /// Endings that were put off are never lost. Each one can be resolved from
+    /// here, and the queue spans days so a midnight roll does not drop one.
+    private var confirmationInbox: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Eyebrow(text: "Waiting to be counted")
+                Spacer()
+                Text("\(model.unresolvedConfirmations.count)")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(DL.warn)
+            }
+            ForEach(model.unresolvedConfirmations.suffix(3)) { event in
+                HStack(spacing: 8) {
+                    Image(systemName: event.kind.symbol)
+                        .font(.system(size: 11))
+                        .foregroundStyle(DL.warn)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("\(event.kind.shortTitle) · \(event.minutes) min")
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Text(event.endedAt.map { Fmt.dayMonth.string(from: $0) + " " + Fmt.time.string(from: $0) } ?? "")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(DL.muted)
+                    }
+                    Spacer()
+                    Button("Count") { model.confirmUnresolved(eventID: event.id, done: true) }
+                        .buttonStyle(LinkButtonStyle())
+                    Button("Drop") { model.confirmUnresolved(eventID: event.id, done: false) }
+                        .buttonStyle(LinkButtonStyle())
+                }
+                .padding(.vertical, 3)
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .strokeBorder(DL.line, lineWidth: 1))
+    }
+
+    private var windDownCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Chip(text: "End of the day", style: .calm, symbol: "sunset")
+            Text("Close the day?")
+                .font(.system(size: 16, weight: .semibold))
+            Text("\(model.todayMetrics.movedMinutes) min moving, \(model.todayMetrics.breaksTaken) breaks. Finish now, or keep working for a while.")
+                .font(.system(size: 12))
+                .foregroundStyle(DL.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                Button("End day") { model.endDayFromPrompt() }
+                    .buttonStyle(PrimaryButtonStyle())
+                Button("Keep working \(model.settings.extendWorkMinutes) min") {
+                    model.extendDaysWork()
+                }
+                .buttonStyle(SecondaryButtonStyle())
+                Button("Reflect") { model.openReflection() }
+                    .buttonStyle(LinkButtonStyle())
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(cardBackground(DL.calmSoft, DL.calm))
+    }
+
+    private var lunchCard: some View {
+        HStack(alignment: .top, spacing: 9) {
+            Image(systemName: "fork.knife")
+                .font(.system(size: 15))
+                .foregroundStyle(DL.accent)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Lunch window opens at \(model.settings.lunchWindowStart.display)")
+                    .font(.system(size: 12, weight: .semibold))
+                Text("Away from the desk counts. Eating at it does not.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(DL.muted)
+            }
+            Spacer()
+            Button("Start lunch") { model.startLunchNow() }
+                .buttonStyle(LinkButtonStyle())
+            Button("Later") {
+                model.lunchReminder = false
+            }
+            .buttonStyle(LinkButtonStyle())
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.accentSoft))
     }
 
     private func wrapUpCard(_ dayKey: String) -> some View {
@@ -332,6 +431,7 @@ struct PopoverView: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(DL.muted)
+            .accessibilityLabel("Dismiss wrap-up card")
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.calmSoft))
@@ -455,7 +555,11 @@ struct PopoverView: View {
     }
 
     private func standingCallCard(_ suggestion: StandingSuggestion) -> some View {
-        HStack(spacing: 9) {
+        let active = suggestion.isActive(at: model.now)
+        let remaining = suggestion.minutesRemaining(at: model.now)
+        let ranLate = suggestion.event.end <= model.now
+        let target = suggestion.target.title.lowercased()
+        return HStack(spacing: 9) {
             Image(systemName: suggestion.target == .pad ? "figure.walk" : "figure.stand")
                 .font(.system(size: 15))
                 .foregroundStyle(DL.accent)
@@ -463,13 +567,33 @@ struct PopoverView: View {
                 Text(suggestion.event.title)
                     .font(.system(size: 12, weight: .semibold))
                     .lineLimit(1)
-                Text("In \(max(0, TimeRange.minutesBetween(model.now, suggestion.event.start))) min · \(suggestion.target.title.lowercased())")
+                Text(active
+                     ? "Now · \(remaining) min left · \(target)"
+                     : ranLate
+                     ? "Ran late · a short standing break still counts"
+                     : "In \(max(0, TimeRange.minutesBetween(model.now, suggestion.event.start))) min · \(target)")
                     .font(.system(size: 10.5))
                     .foregroundStyle(DL.muted)
             }
             Spacer()
-            Button("Stand") { model.takeStandingCall() }
-                .buttonStyle(LinkButtonStyle())
+            Menu {
+                Button("Take it at the desk") { model.takeStandingCall(as: .desk) }
+                Button("Take it on the walking pad") { model.takeStandingCall(as: .pad) }
+                Divider()
+                Button("Not this one") { model.dismissStandingCall() }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 12))
+                    .foregroundStyle(DL.muted)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("Choose where to take it, or hide this occurrence")
+            Button(active ? (suggestion.target == .pad ? "I'm walking" : "I'm standing") : "Start standing") {
+                model.takeStandingCall()
+            }
+            .buttonStyle(LinkButtonStyle())
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.accentSoft))
@@ -522,11 +646,25 @@ struct PopoverView: View {
             Button("Settings") { model.openSettings() }.buttonStyle(LinkButtonStyle())
             Spacer()
             if let toast = model.toast {
-                Text(toast)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(DL.muted)
-                    .lineLimit(1)
-                    .onTapGesture { model.dismissToast() }
+                HStack(spacing: 6) {
+                    Text(toast)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(DL.muted)
+                        .lineLimit(1)
+                    if model.undo != nil {
+                        Button("Undo") { model.undoLast() }
+                            .buttonStyle(LinkButtonStyle())
+                    } else {
+                        Button {
+                            model.dismissToast()
+                        } label: {
+                            Image(systemName: "xmark").font(.system(size: 8, weight: .semibold))
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(DL.faint)
+                        .help("Dismiss")
+                    }
+                }
             }
             Button {
                 NSApp.terminate(nil)
@@ -536,6 +674,7 @@ struct PopoverView: View {
             .buttonStyle(.plain)
             .foregroundStyle(DL.muted)
             .help("Quit Dayline")
+            .accessibilityLabel("Quit Dayline")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)

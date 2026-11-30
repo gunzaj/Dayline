@@ -91,6 +91,38 @@ public enum DemoData {
             events.sort { $0.start < $1.start }
             if !events.isEmpty { state.calendarSnapshots[key] = events }
 
+            // A few detected calls make the meeting dashboard demonstrable.
+            if date < end, date > end.adding(days: -56),
+               let event = events.first(where: { ($0.attendeeCount ?? 0) > 1 }) {
+                let talkStart = event.start.adding(minutes: 1)
+                let talkEnd = min(event.end, talkStart.adding(minutes: max(2, event.minutes * 3 / 5)))
+                state.talkSessions.append(TalkSession(
+                    start: talkStart, end: talkEnd,
+                    appName: rng.chance(0.5) ? "Slack" : "Zoom",
+                    bundleID: rng.chance(0.5) ? "com.tinyspeck.slackmacgap" : "us.zoom.xos",
+                    usedCamera: rng.chance(0.35), usedMicrophone: true))
+            }
+            // Today has one call too, so the current-week card is not empty.
+            if date == end,
+               let event = events.first(where: { ($0.attendeeCount ?? 0) > 1 && $0.end < endingAt }) {
+                let talkStart = event.start.adding(minutes: 1)
+                let talkEnd = min(event.end, talkStart.adding(minutes: max(2, event.minutes * 3 / 5)))
+                state.talkSessions.append(TalkSession(
+                    start: talkStart, end: talkEnd,
+                    appName: "Slack", bundleID: "com.tinyspeck.slackmacgap",
+                    usedCamera: false, usedMicrophone: true))
+            }
+            if date < end, date > end.adding(days: -28), weekday == 2 {
+                let adHocStart = calendar.date(bySettingHour: 16, minute: 15, second: 0, of: date) ?? date
+                let adHocEnd = adHocStart.adding(minutes: 20)
+                if !events.contains(where: { $0.start < adHocEnd && $0.end > adHocStart }) {
+                    state.talkSessions.append(TalkSession(
+                        start: adHocStart, end: adHocEnd,
+                        appName: "Google Chrome", bundleID: "com.google.Chrome",
+                        usedCamera: true, usedMicrophone: true))
+                }
+            }
+
             var day = WorkDay(dayKey: key, date: date, targets: state.settings.targets)
             let startHour = 9
             day.start = calendar.date(bySettingHour: startHour, minute: rng.int(0...12), second: 0, of: date)
@@ -102,7 +134,6 @@ public enum DemoData {
             let yearProgress = Double(workingDays.firstIndex(of: date) ?? 0) / Double(max(1, workingDays.count - 1))
             let targetMoves = 70 + yearProgress * 65
             day.standingMinutes = Int(targetMoves * (0.55 + rng.next() * 0.45) * (weekday == 2 ? 0.72 : 1))
-            day.walkingMinutes = Int(Double(day.standingMinutes) * (0.28 + rng.next() * 0.2))
             day.seatedMinutes = Int(300 + Double(busyMinutes) * 1.1)
             day.longestSeatedMinutes = Int(65 + rng.next() * 55)
             day.lunchMinutes = rng.chance(0.82) ? (30 + rng.int(0...15)) : rng.int(0...20)
@@ -190,7 +221,8 @@ public enum DemoData {
                                   word: mood.3, note: "", source: .morning)
             state.checkIns.append(checkIn)
 
-            if !isToday && rng.chance(0.75) {
+            // The sample year should read as a lived-in streak, not a coin flip.
+            if !isToday {
                 let reflectionAt = (day.start ?? date).adding(minutes: 500 + rng.int(0...60))
                 let contexts: [(String, String)] = [
                     ("What drained you today?", "The long \(events.first?.title ?? "review") and the planning call back to back with only lunch between."),
@@ -236,6 +268,50 @@ public enum DemoData {
             state.days.append(day)
         }
 
+        // The rest of this week and next week, so the meeting forecast and the
+        // warning have something to show on a fresh sample store.
+        var upcoming = end.adding(days: 1)
+        let horizon = end.adding(days: 14)
+        while upcoming <= horizon {
+            if state.settings.schedule(for: upcoming, calendar: calendar) != nil {
+                let key = DayKey.make(upcoming, calendar: calendar)
+                let weekday = DayKey.mondayIndex(upcoming, calendar: calendar)
+                var events: [CalendarEvent] = []
+                var used = Set<Int>()
+                let count = weekday == 2 ? 5 : 4
+                for index in 0..<count {
+                    let pickIndex = rng.int(0...(meetings.count - 2))
+                    if used.contains(pickIndex) { continue }
+                    used.insert(pickIndex)
+                    let m = meetings[pickIndex]
+                    let start = calendar.date(bySettingHour: m.1, minute: rng.chance(0.5) ? 0 : 30,
+                                              second: 0, of: upcoming) ?? upcoming
+                    events.append(CalendarEvent(
+                        id: "\(key)-future-\(index)", title: m.0,
+                        start: start, end: start.adding(minutes: m.2),
+                        attendeeCount: m.3, otherAttendeeCount: max(0, m.3 - 1),
+                        myResponse: .accepted, isRecurring: m.4,
+                        calendarID: "work", calendarTitle: "Work"))
+                }
+                if weekday == 2, upcoming > end.adding(days: 7),
+                   let first = calendar.date(bySettingHour: 10, minute: 0, second: 0, of: upcoming),
+                   let second = calendar.date(bySettingHour: 10, minute: 30, second: 0, of: upcoming) {
+                    events.append(CalendarEvent(id: "\(key)-conflict-a", title: "Roadmap review",
+                                                start: first, end: first.adding(minutes: 60),
+                                                attendeeCount: 7, otherAttendeeCount: 6,
+                                                myResponse: .accepted,
+                                                calendarID: "work", calendarTitle: "Work"))
+                    events.append(CalendarEvent(id: "\(key)-conflict-b", title: "1:1 with Martin",
+                                                start: second, end: second.adding(minutes: 30),
+                                                attendeeCount: 2, otherAttendeeCount: 1,
+                                                myResponse: .accepted,
+                                                calendarID: "work", calendarTitle: "Work"))
+                }
+                state.calendarSnapshots[key] = events.sorted { $0.start < $1.start }
+            }
+            upcoming = upcoming.adding(days: 1)
+        }
+
         state.settings.showDemoData = true
         state.settings.garmin.connected = true
         state.settings.garmin.lastLoginAt = end.adding(days: -30)
@@ -267,6 +343,11 @@ public enum DemoData {
         state.healthSamples.removeAll()
         state.calendarSnapshots.removeAll()
         state.offDays.removeAll()
+        state.talkSessions.removeAll()
+        state.activeTalkSession = nil
+        state.meetingWeeks.removeAll()
+        state.meetingWarningNotifiedWeek = nil
+        state.meetingHistoryBackfilledAt = nil
         state.settings.showDemoData = false
     }
 }

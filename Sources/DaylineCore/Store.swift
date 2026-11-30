@@ -3,11 +3,30 @@ import Foundation
 public final class Store {
     public let directory: URL
     public let stateURL: URL
-    public private(set) var lastSaveError: String?
+    public var backupURL: URL { directory.appendingPathComponent("state.backup.json") }
+    private let lock = NSLock()
+    private var storedSaveError: String?
+    public var lastSaveError: String? {
+        lock.lock(); defer { lock.unlock() }
+        return storedSaveError
+    }
+    /// Set when the most recent load had to recover: corrupt file, missing
+    /// backup, or restored backup. The app surfaces this once.
+    public private(set) var lastLoadNote: String?
+
+    /// Writes run one at a time, in order, off the main thread.
+    private let writeQueue = DispatchQueue(label: "com.dayline.store.write", qos: .utility)
 
     private let encoder: JSONEncoder = {
         let e = JSONEncoder()
         e.outputFormatting = [.prettyPrinted, .sortedKeys]
+        e.dateEncodingStrategy = .iso8601
+        return e
+    }()
+
+    private let compactEncoder: JSONEncoder = {
+        let e = JSONEncoder()
+        e.outputFormatting = [.sortedKeys]
         e.dateEncodingStrategy = .iso8601
         return e
     }()
@@ -38,20 +57,50 @@ public final class Store {
         directory.appendingPathComponent("Garmin", isDirectory: true)
     }
 
+    private func setSaveError(_ message: String?) {
+        lock.lock(); storedSaveError = message; lock.unlock()
+    }
+
+    /// A quiet save for the periodic tick. The state is encoded on the caller
+    /// and written off the main thread so a large journal never stalls the UI.
+    public func saveSoon(_ state: AppState) {
+        guard let data = try? compactEncoder.encode(state) else { return }
+        let url = stateURL
+        writeQueue.async { [weak self] in
+            do {
+                try data.write(to: url, options: .atomic)
+                self?.setSaveError(nil)
+            } catch {
+                self?.setSaveError("Could not save: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// Block until every background write has landed. Used on quit and before
+    /// a restore so an older write cannot overtake a newer one.
+    public func flush() {
+        writeQueue.sync {}
+    }
+
     public func load() -> AppState {
+        lastLoadNote = nil
         guard FileManager.default.fileExists(atPath: stateURL.path) else {
             return AppState()
         }
         do {
             let data = try Data(contentsOf: stateURL)
-            var state = try decoder.decode(AppState.self, from: data)
-            state.settings.showDemoData = state.settings.showDemoData
-            return state
+            return try decoder.decode(AppState.self, from: data)
         } catch {
-            lastSaveError = "Could not read state.json: \(error.localizedDescription)"
+            setSaveError("Could not read state.json: \(error.localizedDescription)")
             let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
             let corrupt = directory.appendingPathComponent("state.corrupt-\(stamp).json")
             try? FileManager.default.moveItem(at: stateURL, to: corrupt)
+            if let recovered = loadBackup() {
+                lastLoadNote = "state.json was unreadable. Restored the last backup (\(recovered.days.count) days). The damaged file was kept as \(corrupt.lastPathComponent)."
+                _ = save(recovered)
+                return recovered
+            }
+            lastLoadNote = "state.json was unreadable and no backup existed. Started fresh. The damaged file was kept as \(corrupt.lastPathComponent)."
             return AppState()
         }
     }
@@ -61,31 +110,94 @@ public final class Store {
         do {
             let data = try encoder.encode(state)
             try data.write(to: stateURL, options: .atomic)
-            lastSaveError = nil
+            setSaveError(nil)
             return true
         } catch {
-            lastSaveError = "Could not save: \(error.localizedDescription)"
+            setSaveError("Could not save: \(error.localizedDescription)")
             return false
         }
     }
 
-    public func backupIfNeeded(_ state: AppState, minimumInterval: TimeInterval = 24 * 3600) {
+    /// A daily rolling backup. The main file stays human-readable; the backup
+    /// is compact so two copies fit in roughly the same space.
+    @discardableResult
+    public func backupIfNeeded(_ state: AppState, minimumInterval: TimeInterval = 24 * 3600,
+                               now: Date = Date()) -> Bool {
         let fm = FileManager.default
-        let backupURL = directory.appendingPathComponent("state.backup.json")
         if let attrs = try? fm.attributesOfItem(atPath: backupURL.path),
            let modified = attrs[.modificationDate] as? Date,
-           Date().timeIntervalSince(modified) < minimumInterval {
-            return
+           now.timeIntervalSince(modified) < minimumInterval {
+            return false
         }
-        if let data = try? encoder.encode(state) {
-            try? data.write(to: backupURL, options: .atomic)
+        return backupNow(state)
+    }
+
+    @discardableResult
+    public func backupNow(_ state: AppState) -> Bool {
+        do {
+            let data = try compactEncoder.encode(state)
+            try data.write(to: backupURL, options: .atomic)
+            return true
+        } catch {
+            setSaveError("Could not write backup: \(error.localizedDescription)")
+            return false
         }
     }
 
     public func loadBackup() -> AppState? {
-        let backupURL = directory.appendingPathComponent("state.backup.json")
         guard let data = try? Data(contentsOf: backupURL) else { return nil }
         return try? decoder.decode(AppState.self, from: data)
+    }
+
+    /// Copy the backup over state.json and return the restored state.
+    public func restoreBackup() -> AppState? {
+        flush()
+        guard let restored = loadBackup() else { return nil }
+        _ = save(restored)
+        lastLoadNote = "Restored from the last backup."
+        return restored
+    }
+
+    /// Diagnostics never include journal text, calendar titles or tokens.
+    @discardableResult
+    public func exportDiagnostics(_ state: AppState, to folder: URL) -> URL? {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let bundle = Bundle.main
+        let version = bundle.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
+        let build = bundle.infoDictionary?["CFBundleVersion"] as? String ?? "0"
+        let days = state.days.count
+        let breaks = state.breaks.count
+        let checkIns = state.checkIns.count
+        let journal = state.journal.count
+        let snapshots = state.calendarSnapshots.count
+        let samples = state.healthSamples.count
+        let stateBytes = (try? Data(contentsOf: stateURL).count) ?? 0
+        let backupExists = FileManager.default.fileExists(atPath: backupURL.path)
+        let text = """
+        Dayline diagnostics
+        Generated: \(Fmt.dayMonthYear.string(from: Date())) \(Fmt.time.string(from: Date()))
+        Version: \(version) (\(build))
+        macOS: \(ProcessInfo.processInfo.operatingSystemVersionString)
+
+        State
+        - days: \(days)
+        - breaks: \(breaks)
+        - check-ins: \(checkIns)
+        - journal entries: \(journal)
+        - calendar snapshot days: \(snapshots)
+        - health samples: \(samples)
+        - state.json bytes: \(stateBytes)
+        - backup exists: \(backupExists)
+        - last save error: \(lastSaveError ?? "none")
+
+        Calendar authorized: \(state.settings.calendarAccessRequested)
+        Garmin connected: \(state.settings.garmin.connected)
+        Garmin last error: \(state.settings.garmin.lastError ?? "none")
+        AI provider: \(state.settings.ai.provider.rawValue)
+        """
+        let url = folder.appendingPathComponent("dayline-diagnostics.txt")
+        try? text.write(to: url, atomically: true, encoding: .utf8)
+        return url
     }
 
     /// Writes one Markdown file per day plus a full JSON dump into `folder`.
@@ -126,7 +238,7 @@ public enum JournalExport {
             out.append("## Day")
             out.append("- Started: \(day.start.map { Fmt.time.string(from: $0) } ?? "—")")
             out.append("- Ended: \(day.end.map { Fmt.time.string(from: $0) } ?? "—")")
-            out.append("- Standing / walking: \(day.standingMinutes) / \(day.walkingMinutes) min (target \(day.targets.standingMinutes))")
+            out.append("- Moved (standing and walking): \(day.standingMinutes) min (target \(day.targets.standingMinutes))")
             out.append("- Breaks: \(metrics.breaksTaken) taken, \(metrics.breaksSkipped) skipped")
             out.append("- Lunch away: \(day.lunchMinutes) min")
             out.append("- Longest seated stretch: \(day.longestSeatedMinutes) min")

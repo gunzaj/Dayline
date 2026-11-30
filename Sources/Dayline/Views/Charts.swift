@@ -150,6 +150,67 @@ struct WeekBars: View {
     }
 }
 
+/// Occupied meeting hours per week with the next-week warning line.
+struct MeetingWeekBars: View {
+    var weeks: [MeetingWeekStats]
+    var limitMinutes: Int
+    var height: CGFloat = 150
+
+    var body: some View {
+        GeometryReader { proxy in
+            let values = weeks.map(\.occupiedMinutes)
+            let maxValue = max(limitMinutes, values.max() ?? limitMinutes, 60)
+            let count = max(1, weeks.count)
+            let barWidth = (proxy.size.width - CGFloat(count - 1) * 6) / CGFloat(count)
+            let h = proxy.size.height - 30
+            let limitY = h - CGFloat(limitMinutes) / CGFloat(maxValue) * h
+            ZStack(alignment: .bottomLeading) {
+                Path { p in
+                    p.move(to: CGPoint(x: 0, y: limitY))
+                    p.addLine(to: CGPoint(x: proxy.size.width, y: limitY))
+                }
+                .stroke(DL.warn.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+
+                HStack(alignment: .bottom, spacing: 6) {
+                    ForEach(Array(weeks.enumerated()), id: \.element.id) { index, week in
+                        VStack(spacing: 3) {
+                            if count <= 26 {
+                                Text(week.occupiedMinutes > 0
+                                     ? String(format: "%.1f", week.occupiedHours) : "—")
+                                    .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                                    .foregroundStyle(week.occupiedMinutes > limitMinutes ? DL.warn : DL.muted)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.7)
+                            }
+                            RoundedRectangle(cornerRadius: 3)
+                                .fill(week.occupiedMinutes > limitMinutes
+                                      ? DL.warn : DL.accent.opacity(0.62))
+                                .frame(width: barWidth * 0.62,
+                                       height: max(2, CGFloat(week.occupiedMinutes) / CGFloat(maxValue) * h))
+                                .frame(maxWidth: .infinity)
+                            if count <= 26 || index % 4 == 3 || index == count - 1 {
+                                Text(Fmt.dayMonth.string(from: week.weekStart))
+                                    .font(.system(size: 8))
+                                    .foregroundStyle(DL.muted)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.7)
+                            } else {
+                                Text(" ")
+                                    .font(.system(size: 8))
+                            }
+                        }
+                        .help("\(Fmt.dayMonthYear.string(from: week.weekStart)): "
+                              + "\(String(format: "%.1f", week.occupiedHours)) h occupied, "
+                              + "\(week.acceptedMeetings) accepted, "
+                              + "\(week.conflictCount) conflict\(week.conflictCount == 1 ? "" : "s")")
+                    }
+                }
+            }
+        }
+        .frame(height: height)
+    }
+}
+
 /// Four goals at a glance.
 struct GoalDots: View {
     var metrics: DayMetrics

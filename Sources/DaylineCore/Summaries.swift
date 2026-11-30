@@ -98,7 +98,9 @@ public struct DayMetrics: Identifiable, Hashable, Sendable {
     public var id: String { dayKey }
     public var goalsHit: Int { goals.filter(\.hit).count }
     public var goalsTotal: Int { goals.count }
-    public var movedMinutes: Int { standingMinutes + walkingMinutes }
+    /// Standing and walking are one bucket. `walkingMinutes` remains for
+    /// backward-compatible decoding only and is never added again.
+    public var movedMinutes: Int { standingMinutes }
     public var meetingHours: Double { Double(meetingMinutes) / 60.0 }
 
     public func goal(_ kind: GoalKind) -> GoalResult? { goals.first { $0.goal == kind } }
@@ -129,14 +131,34 @@ public struct WeekSummary: Sendable {
 
 public enum Summarizer {
 
+    /// One pass over the state, reused when a screen needs many days at once
+    /// (the year heat map, streaks and the weekly table).
+    public struct Index: Sendable {
+        public var days: [String: WorkDay]
+        public var breaks: [String: [BreakEvent]]
+        public var checkIns: [String: [CheckIn]]
+        public var journal: [String: [JournalEntry]]
+        public var health: [String: [HealthSample]]
+        public var daily: [String: DailyHealth]
+
+        public init(state: AppState) {
+            days = Dictionary(state.days.map { ($0.dayKey, $0) }, uniquingKeysWith: { _, last in last })
+            breaks = Dictionary(grouping: state.breaks, by: \.dayKey)
+            checkIns = Dictionary(grouping: state.checkIns) { DayKey.make($0.at) }
+            journal = Dictionary(grouping: state.journal) { DayKey.make($0.at) }
+            health = Dictionary(grouping: state.healthSamples) { DayKey.make($0.at) }
+            daily = Dictionary(state.healthDaily.map { ($0.dayKey, $0) }, uniquingKeysWith: { _, last in last })
+        }
+    }
+
     // MARK: Day
 
-    public static func metrics(dayKey: String, state: AppState) -> DayMetrics {
+    public static func metrics(dayKey: String, state: AppState, index: Index? = nil) -> DayMetrics {
         let date = DayKey.date(from: dayKey) ?? Date()
-        let day = state.day(dayKey)
-        let checkIns = state.checkIns(on: dayKey)
-        let entries = state.journal(on: dayKey)
-        let breaks = state.breaks(on: dayKey)
+        let day = index?.days[dayKey] ?? state.day(dayKey)
+        let checkIns = (index?.checkIns[dayKey] ?? state.checkIns(on: dayKey)).sorted { $0.at < $1.at }
+        let entries = (index?.journal[dayKey] ?? state.journal(on: dayKey)).sorted { $0.at < $1.at }
+        let breaks = index?.breaks[dayKey] ?? state.breaks(on: dayKey)
         let done = breaks.filter { $0.outcome == .done && $0.kind.countsAsBreak }
         let skipped = breaks.filter { $0.outcome == .skipped }
         let snoozes = breaks.filter { $0.outcome == .snoozed }.count
@@ -145,12 +167,11 @@ public enum Summarizer {
         let linkedCheckIn = reflection?.checkInID.flatMap { id in checkIns.first { $0.id == id } }
         let lastCheckIn = linkedCheckIn ?? checkIns.last
 
-        let samples = state.healthSamples
-            .filter { DayKey.make($0.at) == dayKey }
+        let samples = (index?.health[dayKey] ?? state.healthSamples.filter { DayKey.make($0.at) == dayKey })
             .sorted { $0.at < $1.at }
         let stresses = samples.compactMap(\.stress)
         let batteries = samples.compactMap(\.bodyBattery)
-        let daily = state.dailyHealth(dayKey)
+        let daily = index.map { $0.daily[dayKey] } ?? state.dailyHealth(dayKey)
 
         let breathing = done.filter { $0.kind == .boxBreathing }.count
         let lunch = max(day?.lunchMinutes ?? 0, done.filter { $0.kind == .lunch }.map(\.minutes).max() ?? 0)
@@ -163,7 +184,7 @@ public enum Summarizer {
         let batteryStart = batteries.first ?? daily?.bodyBatteryWake
         let batteryEnd = batteries.last ?? daily?.bodyBatteryEnd
 
-        let standing = (day?.standingMinutes ?? 0) + (day?.walkingMinutes ?? 0)
+        let standing = day?.standingMinutes ?? 0
         let standingProgress = targets.standingMinutes > 0 ? Double(standing) / Double(targets.standingMinutes) : 0
         let breaksProgress = targets.breaks > 0 ? Double(done.count) / Double(targets.breaks) : 0
         let lunchProgress = targets.lunchMinutes > 0 ? Double(lunch) / Double(targets.lunchMinutes) : 0
@@ -215,7 +236,9 @@ public enum Summarizer {
     // MARK: Streaks
 
     public static func streak(_ goal: GoalKind, state: AppState, today: Date = Date(),
-                              calendar: Calendar = .current, limitDays: Int = 365) -> Streak {
+                              calendar: Calendar = .current, limitDays: Int = 365,
+                              index: Index? = nil) -> Streak {
+        let index = index ?? Index(state: state)
         var count = 0
         var recent: [Bool] = []
         var cursor = DayKey.startOfDay(today, calendar: calendar)
@@ -228,7 +251,7 @@ public enum Summarizer {
             let workday = state.settings.schedule(for: cursor, calendar: calendar) != nil
             let off = state.isOffDay(key)
             if workday && !off {
-                let metrics = metrics(dayKey: key, state: state)
+                let metrics = metrics(dayKey: key, state: state, index: index)
                 let hit = metrics.goal(goal)?.hit ?? false
                 let isToday = key == todayKey
                 let dayRunning = state.day(key)?.end == nil && isToday
@@ -250,17 +273,19 @@ public enum Summarizer {
     }
 
     public static func streaks(state: AppState, today: Date = Date()) -> [Streak] {
-        GoalKind.allCases.map { streak($0, state: state, today: today) }
+        let index = Index(state: state)
+        return GoalKind.allCases.map { streak($0, state: state, today: today, index: index) }
     }
 
     // MARK: Week
 
     public static func week(containing date: Date, state: AppState, calendar: Calendar = .current) -> WeekSummary {
         let monday = DayKey.monday(of: date, calendar: calendar)
+        let index = Index(state: state)
         var days: [DayMetrics] = []
         for offset in 0..<5 {
             let d = DayKey.adding(days: offset, to: monday, calendar: calendar)
-            days.append(metrics(dayKey: DayKey.make(d, calendar: calendar), state: state))
+            days.append(metrics(dayKey: DayKey.make(d, calendar: calendar), state: state, index: index))
         }
         let weekEnd = DayKey.adding(days: 5, to: monday, calendar: calendar)
         let insights = state.insights.filter { $0.periodStart >= monday && $0.periodStart < weekEnd }
@@ -277,6 +302,7 @@ public enum Summarizer {
 
         var resultWeeks: [HeatmapWeek] = []
         var allCells: [HeatmapCell] = []
+        let index = Index(state: state)
 
         for w in 0..<weeks {
             let monday = DayKey.adding(days: 7 * w, to: firstMonday, calendar: calendar)
@@ -288,7 +314,7 @@ public enum Summarizer {
                     continue
                 }
                 let key = DayKey.make(date, calendar: calendar)
-                let metrics = metrics(dayKey: key, state: state)
+                let metrics = metrics(dayKey: key, state: state, index: index)
                 let cell = HeatmapCell(
                     dayKey: key, date: date,
                     isOff: metrics.isOff || !metrics.isWorkday,

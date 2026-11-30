@@ -12,6 +12,7 @@ final class SettingsUI: ObservableObject {
     @Published var aiTestFailed = false
     @Published var newPrompt = ""
     @Published var showKey = false
+    @Published var expandedExerciseID: String?
 }
 
 struct SettingsView: View {
@@ -60,7 +61,7 @@ struct SettingsView: View {
             ui.garminEmail = model.settings.garmin.email
             ui.apiKeyDraft = model.storedAPIKey()
         }
-        .onChange(of: model.settings.garmin.connected) { connected in
+        .onChange(of: model.settings.garmin.connected) { _, connected in
             if connected { ui.garminPassword = ""; ui.garminMFA = "" }
         }
     }
@@ -160,7 +161,7 @@ struct SettingsView: View {
         case .garmin: return "Stress, Body Battery and sleep set the intensity of the day."
         case .journal: return "Private notes, the 4×4 mood grid and the guided prompts."
         case .ai: return "Only the aggregates you allow leave this Mac. Keys live in the Keychain."
-        case .general: return "Startup, appearance, sounds and data."
+        case .general: return "Startup, sounds, backups and data."
         }
     }
 
@@ -325,10 +326,8 @@ struct SettingsView: View {
                             Text("min").font(.system(size: 11)).foregroundStyle(DL.muted)
                         }
                     }
-                    SettingRow("Verification", subtitle: "Honor system credits the timer; auto + confirm waits for a signal.") {
-                        SegmentedPicker(options: VerificationMode.allCases.map { ($0, $0.rawValue) },
-                                        selection: bind(\.verification))
-                            .frame(width: 230)
+                    SettingRow("Session confirmation", subtitle: "Every session starts with your Start and ends with your confirmation. Suggested blocks are never counted on their own.") {
+                        Chip(text: "Always", style: .calm)
                     }
                     ToggleRow(title: "Pause while media plays",
                               subtitle: "Escalation stops while audio or video is playing. The time still counts.",
@@ -372,37 +371,181 @@ struct SettingsView: View {
                             .font(.system(size: 10.5)).foregroundStyle(DL.muted)
                     }
                     ForEach(ExerciseLibrary.all) { exercise in
-                        HStack(spacing: 8) {
-                            Toggle("", isOn: Binding(
-                                get: { !model.settings.disabledExerciseIDs.contains(exercise.id) },
-                                set: { on in
-                                    model.updateSettings { settings in
-                                        if on {
-                                            settings.disabledExerciseIDs.removeAll { $0 == exercise.id }
-                                        } else if !settings.disabledExerciseIDs.contains(exercise.id) {
-                                            settings.disabledExerciseIDs.append(exercise.id)
-                                        }
-                                    }
-                                }
-                            ))
-                            .toggleStyle(.checkbox)
-                            .labelsHidden()
-                            .tint(DL.calm)
-                            Text(exercise.name)
-                                .font(.system(size: 12))
-                            if let equipment = exercise.equipment {
-                                Chip(text: equipment.title, style: .plain)
-                            }
-                            Spacer()
-                            Text("\(exercise.minutesLow)–\(exercise.minutesHigh) min")
-                                .font(.system(size: 10.5, design: .monospaced))
-                                .foregroundStyle(DL.muted)
-                        }
-                        .padding(.vertical, 2)
+                        exerciseRow(exercise)
                     }
                 }
             }
+
+            NoticeCard(title: "Tune any exercise",
+                       message: "Lengths and rhythms are yours to adjust. A shorter box-breathing session still follows the same square; only the four phases and the total length change. Reset brings the library default back.")
         }
+    }
+
+    private func exerciseRow(_ exercise: ExerciseDef) -> some View {
+        let resolved = model.settings.resolved(exercise)
+        let expanded = ui.expandedExerciseID == exercise.id
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Toggle("", isOn: Binding(
+                    get: { !model.settings.disabledExerciseIDs.contains(exercise.id) },
+                    set: { on in
+                        model.updateSettings { settings in
+                            if on {
+                                settings.disabledExerciseIDs.removeAll { $0 == exercise.id }
+                            } else if !settings.disabledExerciseIDs.contains(exercise.id) {
+                                settings.disabledExerciseIDs.append(exercise.id)
+                            }
+                        }
+                    }
+                ))
+                .toggleStyle(.checkbox)
+                .labelsHidden()
+                .tint(DL.calm)
+                Text(exercise.name)
+                    .font(.system(size: 12))
+                if let equipment = exercise.equipment {
+                    Chip(text: equipment.title, style: .plain)
+                }
+                if model.settings.isCustomized(exercise.id) {
+                    Chip(text: "Custom", style: .calm)
+                }
+                Spacer()
+                Text("\(resolved.minutesLow)–\(resolved.minutesHigh) min")
+                    .font(.system(size: 10.5, design: .monospaced))
+                    .foregroundStyle(DL.muted)
+                Button(expanded ? "Done" : "Adjust") {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        ui.expandedExerciseID = expanded ? nil : exercise.id
+                    }
+                }
+                .buttonStyle(LinkButtonStyle())
+                .fixedSize()
+            }
+            .padding(.vertical, 3)
+
+            if expanded {
+                exerciseEditor(exercise)
+                    .padding(.bottom, 6)
+            }
+        }
+    }
+
+    private func exerciseEditor(_ exercise: ExerciseDef) -> some View {
+        let resolved = model.settings.resolved(exercise)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                fieldLabel("Length")
+                exerciseDurationField(exercise, low: true)
+                Text("to").font(.system(size: 11)).foregroundStyle(DL.muted)
+                exerciseDurationField(exercise, low: false)
+                Text("min").font(.system(size: 11)).foregroundStyle(DL.muted)
+                Spacer()
+                if model.settings.isCustomized(exercise.id) {
+                    Button("Reset") {
+                        model.updateSettings {
+                            $0.exerciseCustomizations.removeValue(forKey: exercise.id)
+                        }
+                    }
+                    .buttonStyle(LinkButtonStyle())
+                    .fixedSize()
+                }
+            }
+
+            if let breath = resolved.breath {
+                HStack(spacing: 6) {
+                    fieldLabel("Breath")
+                    exerciseParameterField(exercise, \.inhaleSeconds, fallback: breath.inhale)
+                    Text("in").font(.system(size: 11)).foregroundStyle(DL.muted)
+                    exerciseParameterField(exercise, \.holdSeconds, fallback: breath.hold)
+                    Text("hold").font(.system(size: 11)).foregroundStyle(DL.muted)
+                    exerciseParameterField(exercise, \.exhaleSeconds, fallback: breath.exhale)
+                    Text("out").font(.system(size: 11)).foregroundStyle(DL.muted)
+                    exerciseParameterField(exercise, \.holdAfterExhaleSeconds, fallback: breath.holdAfterExhale)
+                    Text("hold (s)").font(.system(size: 11)).foregroundStyle(DL.muted)
+                }
+            }
+
+            if let target = resolved.targetReps {
+                HStack(spacing: 6) {
+                    fieldLabel("Reps")
+                    exerciseParameterField(exercise, \.targetReps, fallback: target)
+                    Text("per set").font(.system(size: 11)).foregroundStyle(DL.muted)
+                }
+            }
+
+            if let sets = resolved.sets {
+                HStack(spacing: 6) {
+                    fieldLabel("Sets")
+                    exerciseParameterField(exercise, \.sets, fallback: sets)
+                    Text("with").font(.system(size: 11)).foregroundStyle(DL.muted)
+                    exerciseParameterField(exercise, \.restSeconds, fallback: resolved.restSeconds ?? 30,
+                                           minimum: 0)
+                    Text("s rest").font(.system(size: 11)).foregroundStyle(DL.muted)
+                }
+            }
+
+            if let interval = resolved.interval {
+                HStack(spacing: 6) {
+                    fieldLabel("Rounds")
+                    exerciseParameterField(exercise, \.intervalWorkSeconds, fallback: interval.work)
+                    Text("s on").font(.system(size: 11)).foregroundStyle(DL.muted)
+                    exerciseParameterField(exercise, \.intervalRestSeconds, fallback: interval.rest)
+                    Text("s off").font(.system(size: 11)).foregroundStyle(DL.muted)
+                    exerciseParameterField(exercise, \.intervalRounds, fallback: interval.rounds)
+                    Text("rounds").font(.system(size: 11)).foregroundStyle(DL.muted)
+                }
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+    }
+
+    private func fieldLabel(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 10.5, weight: .medium))
+            .foregroundStyle(DL.muted)
+            .frame(width: 42, alignment: .leading)
+    }
+
+    private func exerciseDurationField(_ exercise: ExerciseDef, low: Bool) -> some View {
+        numberField(Binding(
+            get: {
+                let resolved = model.settings.resolved(exercise)
+                return low ? resolved.minutesLow : resolved.minutesHigh
+            },
+            set: { value in
+                model.updateSettings { settings in
+                    let newValue = max(1, value)
+                    let resolved = settings.resolved(exercise)
+                    settings.customize(exercise.id) { customization in
+                        if low {
+                            customization.minutesLow = newValue
+                            customization.minutesHigh = max(resolved.minutesHigh, newValue)
+                        } else {
+                            customization.minutesHigh = newValue
+                            customization.minutesLow = min(resolved.minutesLow, newValue)
+                        }
+                    }
+                }
+            }
+        ), width: 42)
+    }
+
+    private func exerciseParameterField(_ exercise: ExerciseDef,
+                                        _ keyPath: WritableKeyPath<ExerciseCustomization, Int?>,
+                                        fallback: Int,
+                                        minimum: Int = 1) -> some View {
+        numberField(Binding(
+            get: { model.settings.customization(for: exercise.id)[keyPath: keyPath] ?? fallback },
+            set: { value in
+                model.updateSettings { settings in
+                    settings.customize(exercise.id) {
+                        $0[keyPath: keyPath] = max(minimum, value)
+                    }
+                }
+            }
+        ), width: 42)
     }
 
     private func targetBox(_ label: String, value: Binding<Int>, unit: String) -> some View {
@@ -470,7 +613,7 @@ struct SettingsView: View {
                         Chip(text: model.calendarService.authorized ? "Read-only access" : (model.calendarService.accessDenied ? "Denied" : "Not requested"),
                              style: model.calendarService.authorized ? .calm : (model.calendarService.accessDenied ? .crit : .warn))
                     }
-                    Text("Dayline reads event times, titles and attendee counts to find gaps. It never creates, edits or deletes an event.")
+                    Text("Dayline reads event times, titles, attendee counts and your response to find gaps and count meetings. It never creates, edits or deletes an event.")
                         .font(.system(size: 11.5))
                         .foregroundStyle(DL.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -559,6 +702,35 @@ struct SettingsView: View {
                     ToggleRow(title: "Ignore all-day events",
                               subtitle: "All-day entries do not make the day busy.",
                               isOn: bind(\.ignoreAllDay))
+                }
+            }
+
+            DlCard {
+                VStack(alignment: .leading, spacing: 0) {
+                    Eyebrow(text: "Meeting load").padding(.bottom, 4)
+                    Text("Weeks run Monday to Friday and load is measured against a fixed 40-hour week, so weeks stay comparable.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(DL.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.bottom, 6)
+                    SettingRow("Warn about next week above", subtitle: "A warning appears when either limit is crossed.") {
+                        HStack(spacing: 6) {
+                            numberField(bind(\.meetingWarningHours), width: 44)
+                            Text("h").font(.system(size: 11)).foregroundStyle(DL.muted)
+                            Text("or").font(.system(size: 11)).foregroundStyle(DL.muted)
+                            numberField(bind(\.meetingWarningLoadPercent), width: 44)
+                            Text("%").font(.system(size: 11)).foregroundStyle(DL.muted)
+                        }
+                    }
+                    ToggleRow(title: "Count calls detected from camera or microphone",
+                              subtitle: "Only known call apps and browsers. A call must last at least the minimum below.",
+                              isOn: bind(\.meetingCountDetectedCalls))
+                    SettingRow("Minimum detected call", subtitle: "Shorter signals are treated as noise, not a call.") {
+                        HStack(spacing: 6) {
+                            numberField(bind(\.meetingMinimumCallMinutes), width: 44)
+                            Text("min").font(.system(size: 11)).foregroundStyle(DL.muted)
+                        }
+                    }
                 }
             }
 
@@ -728,6 +900,27 @@ struct SettingsView: View {
             DlCard {
                 VStack(alignment: .leading, spacing: 0) {
                     Eyebrow(text: "Sync and thresholds").padding(.bottom, 4)
+                    if let device = model.state.lastDeviceSync {
+                        SettingRow("Last device sync", subtitle: "Reported by the Garmin helper.") {
+                            Text(device).font(.system(size: 11, design: .monospaced)).foregroundStyle(DL.muted)
+                        }
+                    }
+                    if !model.state.lastGarminWarnings.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(model.state.lastGarminWarnings, id: \.self) { warning in
+                                HStack(alignment: .top, spacing: 6) {
+                                    Image(systemName: "exclamationmark.triangle")
+                                        .font(.system(size: 10))
+                                        .foregroundStyle(DL.warn)
+                                    Text(warning)
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(DL.muted)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        }
+                        .padding(.vertical, 8)
+                    }
                     SettingRow("Sync every", subtitle: "Stress and Body Battery refresh in the background.") {
                         HStack(spacing: 6) {
                             numberField(bind(\.garmin.syncMinutes))
@@ -988,6 +1181,26 @@ struct SettingsView: View {
 
             DlCard {
                 VStack(alignment: .leading, spacing: 8) {
+                    Eyebrow(text: "Data safety")
+                    Text("state.json is human-readable. A compact backup is written once a day.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(DL.muted)
+                    HStack(spacing: 8) {
+                        Button("Back up now") { model.backupNow() }
+                            .buttonStyle(SecondaryButtonStyle())
+                        Button("Restore backup…") { model.restoreBackup() }
+                            .buttonStyle(SecondaryButtonStyle())
+                        Button("Save diagnostics…") { model.exportDiagnostics() }
+                            .buttonStyle(SecondaryButtonStyle())
+                        Spacer()
+                    }
+                    Divider().overlay(DL.line)
+                    healthCheckRows
+                }
+            }
+
+            DlCard {
+                VStack(alignment: .leading, spacing: 8) {
                     Eyebrow(text: "Data")
                     Text("State lives in ~/Library/Application Support/Dayline. Exports are plain Markdown and JSON.")
                         .font(.system(size: 11.5))
@@ -1024,13 +1237,72 @@ struct SettingsView: View {
                         .font(.system(size: 11.5))
                         .foregroundStyle(DL.muted)
                     HStack(spacing: 8) {
-                        Chip(text: "Version 1.0", style: .plain)
+                        Chip(text: "Version \(appVersion)", style: .plain)
                         Chip(text: "macOS 14+", style: .plain)
                         Chip(text: "Menu bar only", style: .plain)
                     }
                 }
             }
         }
+    }
+
+    // MARK: Health
+
+    private var appVersion: String {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"
+        return version == "dev" ? "dev" : "\(version) (\(build))"
+    }
+
+    private var healthCheckRows: some View {
+        VStack(spacing: 0) {
+            healthRow("State file",
+                      value: byteLabel(for: model.store.stateURL),
+                      ok: FileManager.default.fileExists(atPath: model.store.stateURL.path))
+            healthRow("Last backup",
+                      value: model.state.lastBackupAt.map { Fmt.dayMonth.string(from: $0) + " " + Fmt.time.string(from: $0) } ?? "Never",
+                      ok: FileManager.default.fileExists(atPath: model.store.backupURL.path))
+            healthRow("Last save error",
+                      value: model.store.lastSaveError ?? "None",
+                      ok: model.store.lastSaveError == nil)
+            healthRow("Calendar",
+                      value: model.calendarService.authorized ? "Read-only access" : "Not connected",
+                      ok: model.calendarService.authorized)
+            healthRow("Garmin",
+                      value: model.settings.garmin.connected
+                        ? (model.state.lastGarminSync.map { "Last sync " + Fmt.time.string(from: $0) } ?? "Connected")
+                        : "Optional, not connected",
+                      ok: true)
+            healthRow("Data",
+                      value: "\(model.state.days.count) days · \(model.state.breaks.count) sessions · \(model.state.journal.count) entries",
+                      ok: true)
+        }
+    }
+
+    private func healthRow(_ title: String, value: String, ok: Bool) -> some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(ok ? DL.calm : DL.warnFill)
+                .frame(width: 6, height: 6)
+            Text(title)
+                .font(.system(size: 11.5))
+                .foregroundStyle(DL.muted)
+                .frame(width: 110, alignment: .leading)
+            Text(value)
+                .font(.system(size: 11.5, design: .monospaced))
+                .foregroundStyle(ok ? DL.ink : DL.warn)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer()
+        }
+        .padding(.vertical, 5)
+        .overlay(alignment: .bottom) { Rectangle().fill(DL.line.opacity(0.6)).frame(height: 1) }
+    }
+
+    private func byteLabel(for url: URL) -> String {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let size = attrs[.size] as? Int else { return "Missing" }
+        return ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
     }
 }
 
@@ -1060,10 +1332,10 @@ struct TimeField: View {
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
             .onAppear { ui.text = value }
-            .onChange(of: value) { next in
+            .onChange(of: value) { _, next in
                 if next != ui.text { ui.text = next }
             }
-            .onChange(of: ui.text) { next in
+            .onChange(of: ui.text) { _, next in
                 guard let parsed = TimeOfDay(next) else { return }
                 onCommit(parsed)
                 if parsed.display != next { ui.text = parsed.display }

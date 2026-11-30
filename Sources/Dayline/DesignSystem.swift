@@ -420,9 +420,7 @@ struct MoodGridView: View {
         }
         .opacity(disabled ? 0.6 : 1)
         .allowsHitTesting(!disabled)
-        .focusable(!disabled, onFocusChange: { focused in
-            if !focused { ui.keyboardActive = false }
-        })
+        .focusable(!disabled)
         .onMoveCommand { direction in
             moveFocus(direction)
         }

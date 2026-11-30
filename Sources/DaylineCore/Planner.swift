@@ -103,8 +103,9 @@ public enum Planner {
 
         let suggestions: [StandingSuggestion] = relevant.compactMap { event in
             guard let match = standingSuggestion(for: event, rules: settings.standingRules),
-                  event.start > workStart else { return nil }
-            return StandingSuggestion(event: event, target: match.target, rule: match.rule)
+                  event.start >= workStart else { return nil }
+            return StandingSuggestion(event: event, target: match.target, rule: match.rule,
+                                      leadMinutes: settings.standingLeadMinutes)
         }
 
         var timeline: [PlanItem] = []
@@ -136,7 +137,7 @@ public enum Planner {
             let end = start.adding(minutes: min(length, gap.minutes))
             var item = PlanItem(kind: .breakOpportunity, start: start, end: end,
                                 title: length >= 30 ? "Standing block or walk" : "Movement break",
-                                detail: "Fits the gap", chip: "Break", chipStyle: "plain")
+                                detail: "Suggested · confirm to count", chip: "Break", chipStyle: "plain")
             if let lb = longBlockEnd, abs(gap.start.timeIntervalSince(lb.end)) < 60 {
                 item.title = "Break after a long block"
                 item.detail = "\(lb.minutes) min of calls"

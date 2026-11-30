@@ -38,6 +38,32 @@ public struct TimeOfDay: Codable, Hashable, Comparable, Sendable {
     }
 }
 
+// MARK: - Session timing
+
+/// A session counts only the time between an explicit start and an explicit
+/// end. Suggested blocks are never credited on their own.
+public enum SessionTiming {
+    /// The end of a session: the requested length, never past a hard boundary
+    /// such as the end of the standing call it belongs to.
+    public static func end(start: Date, requestedMinutes: Int, hardEnd: Date?) -> Date {
+        let requested = start.adding(minutes: max(1, requestedMinutes))
+        guard let hardEnd else { return requested }
+        return min(requested, hardEnd)
+    }
+
+    /// Whole minutes to credit once both ends are confirmed. A manual end after
+    /// the planned end credits the planned length, not the delay. Paused time is
+    /// never part of the confirmed window.
+    public static func confirmedMinutes(startedAt: Date, endedAt: Date,
+                                        plannedMinutes: Int? = nil,
+                                        pausedSeconds: TimeInterval = 0) -> Int {
+        let seconds = max(0, endedAt.timeIntervalSince(startedAt) - max(0, pausedSeconds))
+        let elapsed = max(0, Int((seconds / 60).rounded()))
+        let capped = plannedMinutes.map { min(elapsed, max(0, $0)) } ?? elapsed
+        return max(1, capped)
+    }
+}
+
 public struct TimeRange: Codable, Hashable, Sendable {
     public var start: Date
     public var end: Date
@@ -111,8 +137,20 @@ public enum DayKey {
 // MARK: - Small formatting helpers
 
 public enum Fmt {
+    /// Follows the user's locale. A 24-hour Mac gets 09:30, a 12-hour Mac gets
+    /// 9:30 AM, without a second setting to keep in sync.
     public static let time: DateFormatter = {
         let f = DateFormatter()
+        f.locale = .current
+        f.dateStyle = .none
+        f.timeStyle = .short
+        return f
+    }()
+
+    /// Always 24-hour. Used where columns need a stable width.
+    public static let time24: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "HH:mm"
         return f
     }()

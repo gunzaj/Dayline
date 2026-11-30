@@ -1,10 +1,12 @@
-import AppKit
-import DaylineCore
 import SwiftUI
+import AppKit
+import Combine
+import DaylineCore
 
 @MainActor
 final class SessionUI: ObservableObject {
     @Published var elapsed: TimeInterval = 0
+    @Published var clock = Date()
     @Published var reps = 0
     @Published var sets = 1
     @Published var restUntil: Date?
@@ -20,6 +22,8 @@ struct SessionView: View {
         Group {
             if let session = model.session {
                 content(session)
+            } else if let pending = model.pendingConfirmation {
+                confirmation(pending)
             } else {
                 VStack(spacing: 10) {
                     Image(systemName: "checkmark.circle.fill").font(.system(size: 36)).foregroundStyle(DL.calm)
@@ -32,10 +36,25 @@ struct SessionView: View {
         }
         .frame(minWidth: 520, minHeight: 600)
         .background(DL.window)
-        .onAppear { ui.elapsed = 0 }
+        .onAppear {
+            ui.elapsed = 0
+            ui.clock = Date()
+        }
+        .onChange(of: model.session?.id) { _, _ in
+            ui.elapsed = 0
+            ui.clock = Date()
+            ui.reps = 0
+            ui.sets = 1
+            ui.restUntil = nil
+        }
         .onReceive(ticker) { date in
+            ui.clock = date
             guard let session = model.session else { return }
-            ui.elapsed = max(0, date.timeIntervalSince(session.startedAt))
+            // While paused the elapsed time is frozen as well, so the
+            // animation stops with the clock instead of running ahead.
+            let pausedNow = session.pausedAt.map { max(0, date.timeIntervalSince($0)) } ?? 0
+            ui.elapsed = max(0, date.timeIntervalSince(session.startedAt)
+                                - session.pausedSeconds - pausedNow)
             if let rest = ui.restUntil, date >= rest {
                 ui.restUntil = nil
             }
@@ -43,8 +62,7 @@ struct SessionView: View {
     }
 
     private func content(_ session: BreakSession) -> some View {
-        let total = max(1, session.endsAt.timeIntervalSince(session.startedAt))
-        let remaining = max(0, total - ui.elapsed)
+        let remaining = TimeInterval(session.secondsRemaining(at: ui.clock))
         return VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -56,29 +74,34 @@ struct SessionView: View {
                     Text("\(session.minutes) min · \(session.kind.title)\(session.meetingTitle.map { " · during \($0)" } ?? "")")
                         .font(.system(size: 12))
                         .foregroundStyle(DL.muted)
+                    Text("Started \(Fmt.time.string(from: session.startedAt)) · ends \(Fmt.time.string(from: session.effectiveEnd))")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundStyle(DL.muted)
                 }
                 Spacer()
                 Button {
                     model.abandonSession()
                 } label: {
-                    Text("End early")
+                    Text("Stop")
                 }
                 .buttonStyle(SecondaryButtonStyle())
+                .help("Stop now without counting anything")
             }
 
             HStack(spacing: 16) {
                 ZStack {
                     Circle().stroke(DL.line, lineWidth: 8)
                     Circle()
-                        .trim(from: 0, to: min(1, max(0, 1 - remaining / total)))
-                        .stroke(DL.calm, style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                        .trim(from: 0, to: session.progress(at: ui.clock))
+                        .stroke(session.isPaused ? DL.warnFill : DL.calm,
+                                style: StrokeStyle(lineWidth: 8, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                     VStack(spacing: 1) {
                         Text(clockString(remaining))
                             .font(.system(size: 24, weight: .semibold, design: .rounded))
                             .monospacedDigit()
                             .foregroundStyle(DL.ink)
-                        Text("left").font(.system(size: 10.5)).foregroundStyle(DL.muted)
+                        Text(session.isPaused ? "paused" : "left").font(.system(size: 10.5)).foregroundStyle(DL.muted)
                     }
                 }
                 .frame(width: 104, height: 104)
@@ -90,7 +113,7 @@ struct SessionView: View {
                         .font(.system(size: 13))
                         .foregroundStyle(DL.ink)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text("Auto-verified in \(model.settings.verification == .honorSystem ? "honor system" : "auto + confirm") mode.")
+                    Text("Only the time from your start to your confirmed end counts.")
                         .font(.system(size: 10.5))
                         .foregroundStyle(DL.muted)
                 }
@@ -99,10 +122,10 @@ struct SessionView: View {
 
             guidance(session)
 
-            if !session.exercise.steps.isEmpty {
+            if !displaySteps(session.exercise).isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Eyebrow(text: "How")
-                    ForEach(Array(session.exercise.steps.enumerated()), id: \.offset) { index, step in
+                    ForEach(Array(displaySteps(session.exercise).enumerated()), id: \.offset) { index, step in
                         HStack(alignment: .top, spacing: 7) {
                             Text("\(index + 1)")
                                 .font(.system(size: 9.5, weight: .semibold))
@@ -119,19 +142,102 @@ struct SessionView: View {
 
             Spacer(minLength: 0)
 
-            HStack {
-                Button("Skip this break") { model.abandonSession() }
-                    .buttonStyle(GhostDestructiveButtonStyle())
+            HStack(spacing: 8) {
+                if session.isPaused {
+                    Button("Resume") { model.resumeSession() }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .accessibilityIdentifier("session.resume")
+                } else {
+                    Button("Pause") { model.pauseSession() }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .accessibilityIdentifier("session.pause")
+                }
+                Button("+5 min") { model.extendSession(minutes: 5) }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .accessibilityIdentifier("session.extend")
                 Spacer()
-                Button(session.isLunch ? "I'm back" : "Done") { model.endSession(early: true) }
-                    .buttonStyle(PrimaryButtonStyle())
+                Button("Stop without credit") { model.abandonSession() }
+                    .buttonStyle(GhostDestructiveButtonStyle())
+                    .accessibilityIdentifier("session.abandon")
             }
 
-            Text("A break counts once it ends. Closing this window ends the session without credit.")
-                .font(.system(size: 10))
-                .foregroundStyle(DL.muted)
+            HStack {
+                Text("Closing this window keeps the timer running.")
+                    .font(.system(size: 10))
+                    .foregroundStyle(DL.muted)
+                Spacer()
+                Button(endButtonLabel(session)) { model.endSession() }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .accessibilityIdentifier("session.finish")
+            }
         }
         .padding(24)
+    }
+
+    /// The "How" list reflects any tuned numbers instead of the library copy.
+    private func displaySteps(_ exercise: ExerciseDef) -> [String] {
+        switch exercise.guidance {
+        case .breathingSquare:
+            guard let breath = exercise.breath else { return exercise.steps }
+            return ["Inhale \(breath.inhale)", "Hold \(breath.hold)",
+                    "Exhale \(breath.exhale)", "Hold \(breath.holdAfterExhale)"]
+        case .intervalTimer:
+            guard let interval = exercise.interval else { return exercise.steps }
+            return ["\(interval.work) s rock, \(interval.rest) s rest",
+                    "\(interval.rounds) rounds", "Keep knees soft"]
+        case .setsReps:
+            let reps = exercise.targetReps ?? 10
+            let sets = exercise.sets ?? 3
+            let rest = exercise.restSeconds ?? 30
+            return ["\(reps) reps per hand", "Rest \(rest) s", "\(sets) sets"]
+        default:
+            return exercise.steps
+        }
+    }
+
+    private func endButtonLabel(_ session: BreakSession) -> String {
+        switch session.kind {
+        case .standingBlock: return "I'm sitting down"
+        case .walkingPad: return "Done walking"
+        case .lunch: return "I'm back"
+        default: return "Done"
+        }
+    }
+
+    private func confirmation(_ pending: PendingConfirmation) -> some View {
+        VStack(spacing: 16) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 42))
+                .foregroundStyle(DL.calm)
+            Text(pending.prompt)
+                .font(.system(size: 22, weight: .bold))
+                .tracking(-0.3)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(DL.ink)
+            Text("\(pending.kind.title) · \(Fmt.time.string(from: pending.startedAt))–\(Fmt.time.string(from: pending.endedAt))")
+                .font(.system(size: 13, design: .monospaced))
+                .foregroundStyle(DL.muted)
+            Text("\(pending.minutes) min will count. Nothing has been counted yet.")
+                .font(.system(size: 12))
+                .foregroundStyle(DL.muted)
+            HStack(spacing: 10) {
+                Button("Count it") { model.confirmPending(done: true) }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .accessibilityIdentifier("confirmation.count")
+                Button("Don't count") { model.confirmPending(done: false) }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .accessibilityIdentifier("confirmation.discard")
+                Button("Decide later") {
+                    model.deferConfirmation()
+                    model.closeSessionWindow()
+                }
+                .buttonStyle(LinkButtonStyle())
+            }
+            .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(32)
+        .background(DL.window)
     }
 
     // MARK: Guidance
@@ -140,7 +246,11 @@ struct SessionView: View {
     private func guidance(_ session: BreakSession) -> some View {
         switch session.exercise.guidance {
         case .breathingSquare:
-            BreathingSquare(elapsed: ui.elapsed, accent: DL.calm)
+            BreathingSquare(startedAt: session.startedAt,
+                            pausedSeconds: session.pausedSeconds,
+                            pausedAt: session.pausedAt,
+                            pattern: session.exercise.breath ?? .box,
+                            accent: DL.calm)
                 .frame(height: 230)
         case .repCounter:
             repContent(session)
@@ -149,9 +259,9 @@ struct SessionView: View {
         case .countdown, .lunchTimer:
             countdownContent(session)
         case .intervalTimer:
-            intervalContent()
+            intervalContent(session)
         case .setsReps:
-            gripsContent()
+            gripsContent(session)
         }
     }
 
@@ -255,24 +365,27 @@ struct SessionView: View {
 
     private func countdownDetail(_ session: BreakSession) -> String {
         switch session.kind {
-        case .standingBlock: return "Shift your weight every minute. The sit-down cue comes at the end."
-        case .walkingPad: return "2 km/h to start. Timer and your confirmation verify this one."
+        case .standingBlock: return "Shift your weight every minute. Only the time until you confirm the end counts."
+        case .walkingPad: return "2 km/h to start. Only the time until you confirm the end counts."
         case .lunch: return "Eat away from the screen. Come back when you are done; the welcome-back check-in follows."
         default: return "The timer keeps running if you close this window."
         }
     }
 
-    private func intervalContent() -> some View {
-        let cycle = 60.0
+    private func intervalContent(_ session: BreakSession) -> some View {
+        let pattern = session.exercise.interval ?? .balance
+        let work = Double(pattern.work)
+        let rest = Double(pattern.rest)
+        let cycle = work + rest
         let inCycle = ui.elapsed.truncatingRemainder(dividingBy: cycle)
-        let isWork = inCycle < 40
-        let round = min(5, Int(ui.elapsed / cycle) + 1)
-        let remaining = isWork ? 40 - inCycle : 60 - inCycle
+        let isWork = inCycle < work
+        let round = min(pattern.rounds, Int(ui.elapsed / cycle) + 1)
+        let remaining = isWork ? work - inCycle : cycle - inCycle
         return VStack(spacing: 10) {
             HStack {
                 Chip(text: isWork ? "Rock" : "Rest", style: isWork ? .accent : .calm)
                 Spacer()
-                Text("Round \(round) of 5")
+                Text("Round \(round) of \(pattern.rounds)")
                     .font(.system(size: 11.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(DL.muted)
             }
@@ -283,7 +396,7 @@ struct SessionView: View {
             Text(isWork ? "Small circles, knees soft." : "Step off if you need to.")
                 .font(.system(size: 11.5))
                 .foregroundStyle(DL.muted)
-            Meter(progress: isWork ? inCycle / 40 : (inCycle - 40) / 20,
+            Meter(progress: isWork ? inCycle / work : (inCycle - work) / rest,
                   tint: isWork ? DL.accent : DL.calm, height: 7)
         }
         .padding(16)
@@ -292,12 +405,14 @@ struct SessionView: View {
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
     }
 
-    private func gripsContent() -> some View {
-        let target = 10
+    private func gripsContent(_ session: BreakSession) -> some View {
+        let target = session.exercise.targetReps ?? 10
+        let totalSets = max(1, session.exercise.sets ?? 3)
+        let rest = max(0, session.exercise.restSeconds ?? 30)
         let resting = ui.restUntil != nil
         return VStack(spacing: 10) {
             HStack {
-                ForEach(1...3, id: \.self) { set in
+                ForEach(1...totalSets, id: \.self) { set in
                     HStack(spacing: 4) {
                         Circle()
                             .fill(set < ui.sets ? DL.calm : (set == ui.sets ? DL.accentSoft : DL.line))
@@ -308,7 +423,7 @@ struct SessionView: View {
                     }
                 }
                 Spacer()
-                Text(resting ? "Rest" : "10 reps per hand")
+                Text(resting ? "Rest" : "\(target) reps per hand")
                     .font(.system(size: 11))
                     .foregroundStyle(DL.muted)
             }
@@ -328,19 +443,19 @@ struct SessionView: View {
                 }
                 .buttonStyle(SecondaryButtonStyle())
                 .disabled(resting)
-                Button(resting ? "Skip rest" : (ui.reps >= target ? "Finish set" : "Rest 30 s")) {
+                Button(resting ? "Skip rest" : (ui.reps >= target ? "Finish set" : "Rest \(rest) s")) {
                     if resting {
                         ui.restUntil = nil
                     } else if ui.reps >= target {
-                        if ui.sets >= 3 {
-                            model.endSession(early: true)
+                        if ui.sets >= totalSets {
+                            model.endSession()
                         } else {
                             ui.reps = 0
                             ui.sets += 1
-                            ui.restUntil = Date().addingTimeInterval(30)
+                            ui.restUntil = Date().addingTimeInterval(TimeInterval(rest))
                         }
                     } else {
-                        ui.restUntil = Date().addingTimeInterval(30)
+                        ui.restUntil = Date().addingTimeInterval(TimeInterval(rest))
                     }
                 }
                 .buttonStyle(PrimaryButtonStyle())
@@ -355,14 +470,24 @@ struct SessionView: View {
     // MARK: Copy
 
     private func guidanceLine(_ session: BreakSession) -> String {
-        switch session.exercise.guidance {
-        case .breathingSquare: return "Follow the square. Four counts in, four hold, four out, four hold."
-        case .repCounter: return "Tap after each rep. Ten slow reps is the whole set."
+        let exercise = session.exercise
+        switch exercise.guidance {
+        case .breathingSquare:
+            let pattern = exercise.breath ?? .box
+            return "Follow the square. \(pattern.inhale) in, \(pattern.hold) hold, "
+                + "\(pattern.exhale) out, \(pattern.holdAfterExhale) hold."
+        case .repCounter:
+            return "Tap after each rep. \(exercise.targetReps ?? 10) slow reps is the whole set."
         case .stepCards: return "One card at a time. The timer moves you on."
         case .countdown: return "A countdown you can leave running. Come back when it ends."
         case .poseSequence: return "A pose at a time, with a timer for each."
-        case .intervalTimer: return "Forty seconds on, twenty off. Five rounds."
-        case .setsReps: return "Ten reps per hand, thirty seconds rest, three sets."
+        case .intervalTimer:
+            let pattern = exercise.interval ?? .balance
+            return "\(pattern.work) seconds on, \(pattern.rest) off. \(pattern.rounds) rounds."
+        case .setsReps:
+            let sets = exercise.sets ?? 3
+            let rest = exercise.restSeconds ?? 30
+            return "\(exercise.targetReps ?? 10) reps per hand, \(rest) seconds rest, \(sets) sets."
         case .lunchTimer: return "Thirty minutes away. The Mac stays here."
         }
     }
@@ -376,50 +501,34 @@ struct SessionView: View {
 // MARK: - Breathing square
 
 struct BreathingSquare: View {
-    var elapsed: TimeInterval
+    var startedAt: Date
+    var pausedSeconds: TimeInterval
+    var pausedAt: Date?
+    var pattern: BreathPattern = .box
     var accent: Color
 
-    private var cycle: Double { elapsed.truncatingRemainder(dividingBy: 16) }
-
-    private var phaseIndex: Int { Int(cycle / 4) }
-
-    private var phaseName: String {
-        ["Breathe in", "Hold", "Breathe out", "Hold"][phaseIndex]
-    }
-
-    private var phaseProgress: Double { (cycle - Double(phaseIndex) * 4) / 4 }
+    private let side: CGFloat = 180
+    private let corner: CGFloat = 18
 
     var body: some View {
-        VStack(spacing: 10) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(DL.line, lineWidth: 1.5)
-                    .frame(width: 180, height: 180)
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .trim(from: 0, to: perimeterProgress)
-                    .stroke(accent, style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                    .frame(width: 180, height: 180)
-                Circle()
-                    .fill(accent)
-                    .frame(width: 12, height: 12)
-                    .offset(dotOffset)
-                    .shadow(color: accent.opacity(0.4), radius: 8)
-                VStack(spacing: 2) {
-                    Text(phaseName)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(DL.ink)
-                    Text("\(max(1, 4 - Int(phaseProgress * 4)))")
-                        .font(.system(size: 30, weight: .semibold, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(accent)
-                }
-            }
-            .frame(height: 200)
-            HStack(spacing: 5) {
-                ForEach(0..<4, id: \.self) { i in
-                    Capsule()
-                        .fill(i <= phaseIndex ? accent : DL.line)
-                        .frame(width: 42, height: 4)
+        // A display-linked clock keeps the line and the dot moving together
+        // instead of stepping once a second. It stops while the session is
+        // paused.
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: pausedAt != nil)) { context in
+            let pausedNow = pausedAt.map { max(0, context.date.timeIntervalSince($0)) } ?? 0
+            let elapsed = max(0, context.date.timeIntervalSince(startedAt)
+                                - pausedSeconds - pausedNow)
+            let moment = Moment(elapsed: elapsed, pattern: pattern)
+            VStack(spacing: 10) {
+                square(moment)
+                    .frame(width: side, height: side)
+                    .frame(height: 200)
+                HStack(spacing: 5) {
+                    ForEach(0..<4, id: \.self) { index in
+                        Capsule()
+                            .fill(index <= moment.phaseIndex ? accent : DL.line)
+                            .frame(width: 42, height: 4)
+                    }
                 }
             }
         }
@@ -429,30 +538,92 @@ struct BreathingSquare: View {
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
     }
 
-    private var perimeterProgress: Double {
-        let segment = Double(phaseIndex) * 0.25
-        switch phaseIndex {
-        case 0: return segment + phaseProgress * 0.25
-        case 1: return segment + phaseProgress * 0.25
-        case 2: return segment + phaseProgress * 0.25
-        default: return segment + phaseProgress * 0.25
+    /// A rounded square that starts at the top centre and runs clockwise, so
+    /// each breathing phase ends at the middle of a side.
+    private var squarePath: Path {
+        let rect = CGRect(x: 0, y: 0, width: side, height: side)
+        let radius = corner
+        var path = Path()
+        path.move(to: CGPoint(x: rect.midX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX - radius, y: rect.minY))
+        path.addArc(center: CGPoint(x: rect.maxX - radius, y: rect.minY + radius),
+                    radius: radius, startAngle: .degrees(-90), endAngle: .degrees(0),
+                    clockwise: false)
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - radius))
+        path.addArc(center: CGPoint(x: rect.maxX - radius, y: rect.maxY - radius),
+                    radius: radius, startAngle: .degrees(0), endAngle: .degrees(90),
+                    clockwise: false)
+        path.addLine(to: CGPoint(x: rect.minX + radius, y: rect.maxY))
+        path.addArc(center: CGPoint(x: rect.minX + radius, y: rect.maxY - radius),
+                    radius: radius, startAngle: .degrees(90), endAngle: .degrees(180),
+                    clockwise: false)
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + radius))
+        path.addArc(center: CGPoint(x: rect.minX + radius, y: rect.minY + radius),
+                    radius: radius, startAngle: .degrees(180), endAngle: .degrees(270),
+                    clockwise: false)
+        path.addLine(to: CGPoint(x: rect.midX, y: rect.minY))
+        path.closeSubpath()
+        return path
+    }
+
+    private func square(_ moment: Moment) -> some View {
+        let rect = CGRect(x: 0, y: 0, width: side, height: side)
+        let path = squarePath
+        // The dot rides the very same path as the stroke, so the two cannot
+        // drift apart regardless of where the shape's path starts.
+        let progress = max(0.0001, moment.perimeterProgress)
+        let dot = path.trimmedPath(from: 0, to: progress).currentPoint
+            ?? CGPoint(x: rect.midX, y: rect.minY)
+        return ZStack {
+            path.stroke(DL.line, lineWidth: 1.5)
+            path.trimmedPath(from: 0, to: progress)
+                .stroke(accent, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+            Circle()
+                .fill(accent)
+                .frame(width: 12, height: 12)
+                .position(x: dot.x, y: dot.y)
+                .shadow(color: accent.opacity(0.4), radius: 8)
+            VStack(spacing: 2) {
+                Text(moment.phaseName)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(DL.ink)
+                Text("\(moment.secondsLeft)")
+                    .font(.system(size: 30, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(accent)
+            }
         }
     }
 
-    private var dotOffset: CGSize {
-        let side: Double = 180
-        let p = perimeterProgress
-        let t = p * 4 // 0...4 sides
-        let inset: Double = 0
-        switch Int(t) {
-        case 0:
-            return CGSize(width: -side / 2 + (t - 0) * side + inset, height: -side / 2)
-        case 1:
-            return CGSize(width: side / 2, height: -side / 2 + (t - 1) * side)
-        case 2:
-            return CGSize(width: side / 2 - (t - 2) * side, height: side / 2)
-        default:
-            return CGSize(width: -side / 2, height: side / 2 - (t - 3) * side)
+    /// Everything the square needs at one instant of the breathing cycle.
+    private struct Moment {
+        var phaseIndex: Int
+        var phaseName: String
+        var secondsLeft: Int
+        var perimeterProgress: Double
+
+        init(elapsed: TimeInterval, pattern: BreathPattern) {
+            let phases = pattern.phases
+            let cycleLength = Double(max(1, pattern.cycle))
+            let position = elapsed.truncatingRemainder(dividingBy: cycleLength)
+
+            var index = phases.count - 1
+            var phaseStart = 0.0
+            for (candidate, phase) in phases.enumerated() {
+                let phaseEnd = phaseStart + Double(max(1, phase.seconds))
+                if position < phaseEnd {
+                    index = candidate
+                    break
+                }
+                phaseStart = phaseEnd
+            }
+            let duration = Double(max(1, phases[index].seconds))
+            let within = max(0, min(duration, position - phaseStart))
+
+            phaseIndex = index
+            phaseName = phases[index].name
+            secondsLeft = max(1, Int(ceil(duration - within)))
+            perimeterProgress = max(0, min(1, position / cycleLength))
         }
     }
 }

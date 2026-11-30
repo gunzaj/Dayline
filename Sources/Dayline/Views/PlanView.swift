@@ -119,6 +119,7 @@ struct PlanView: View {
             VStack(spacing: 0) {
                 ForEach(Array(plan.timeline.enumerated()), id: \.element.id) { index, item in
                     let current = item.start <= model.now && item.end > model.now
+                    let past = item.end <= model.now
                     HStack(alignment: .top, spacing: 10) {
                         VStack(alignment: .trailing, spacing: 1) {
                             Text(Fmt.time.string(from: item.start))
@@ -131,7 +132,7 @@ struct PlanView: View {
 
                         VStack(spacing: 0) {
                             Circle()
-                                .fill(color(item.kind))
+                                .fill(past ? DL.lineStrong : color(item.kind))
                                 .frame(width: current ? 10 : 7, height: current ? 10 : 7)
                                 .overlay(Circle().stroke(DL.panel, lineWidth: 2))
                             if index < plan.timeline.count - 1 {
@@ -145,9 +146,11 @@ struct PlanView: View {
                             HStack(spacing: 6) {
                                 Text(item.title)
                                     .font(.system(size: 12.5, weight: current ? .semibold : .regular))
-                                    .foregroundStyle(current ? DL.ink : DL.ink.opacity(0.92))
+                                    .foregroundStyle(past ? DL.muted : (current ? DL.ink : DL.ink.opacity(0.92)))
                                 if current {
                                     Chip(text: "Now", style: .accent)
+                                } else if past && item.kind == .meeting {
+                                    Chip(text: "Done", style: .plain)
                                 }
                                 Spacer()
                                 if !item.chip.isEmpty {
@@ -247,6 +250,7 @@ struct PlanView: View {
             } else {
                 VStack(spacing: 0) {
                     ForEach(plan.standingSuggestions) { suggestion in
+                        let status = standingStatus(suggestion)
                         HStack(spacing: 8) {
                             Text(Fmt.time.string(from: suggestion.event.start))
                                 .font(.system(size: 11, design: .monospaced))
@@ -259,6 +263,11 @@ struct PlanView: View {
                             Text(suggestion.rule.summary)
                                 .font(.system(size: 10))
                                 .foregroundStyle(DL.muted)
+                            if let status {
+                                Chip(text: status.0, style: status.1)
+                            } else if suggestion.isActive(at: model.now) {
+                                Chip(text: "Now · \(suggestion.minutesRemaining(at: model.now)) min left", style: .warn)
+                            }
                             Chip(text: suggestion.target.title, style: .accent)
                         }
                         .padding(.vertical, 5)
@@ -272,6 +281,26 @@ struct PlanView: View {
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
             }
         }
+    }
+
+    /// A standing occurrence has one of four states in the plan: waiting,
+    /// taken, dismissed, or simply past. The plan should say which.
+    private func standingStatus(_ suggestion: StandingSuggestion) -> (String, ChipStyle)? {
+        let todays = model.state.breaks(on: dayKey)
+        if let event = todays.first(where: { $0.sourceEventID == suggestion.event.id }) {
+            switch event.outcome {
+            case .done: return ("Taken · \(event.minutes) min", .calm)
+            case .skipped: return ("Skipped", .plain)
+            default: return ("In progress", .warn)
+            }
+        }
+        if model.state.isStandingEventDismissed(suggestion.event.id) {
+            return ("Not this one", .plain)
+        }
+        if suggestion.event.end <= model.now {
+            return ("Passed", .plain)
+        }
+        return nil
     }
 
     private var footer: some View {

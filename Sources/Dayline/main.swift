@@ -6,12 +6,22 @@ import SwiftUI
 struct DaylineApp {
     static func main() {
         let app = NSApplication.shared
+        app.setActivationPolicy(.accessory)
+        guard SingleInstance.acquire(directory: Store().directory) else {
+            let alert = NSAlert()
+            alert.messageText = "Dayline is already running"
+            alert.informativeText = "Only one copy can write your day at a time. Use the menu bar icon in the running copy, or quit it first."
+            alert.addButton(withTitle: "OK")
+            app.activate(ignoringOtherApps: true)
+            alert.runModal()
+            return
+        }
         let delegate = AppDelegate()
         app.delegate = delegate
-        app.setActivationPolicy(.accessory)
         // Dayline is light mode only.
         app.appearance = NSAppearance(named: .aqua)
         app.run()
+        SingleInstance.release()
     }
 }
 
@@ -32,6 +42,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         buildMenu()
         wireModel()
         model.start()
+        // DAYLINE_SHOW is the screenshot/debug route. It skips onboarding so the
+        // requested screen is the one captured.
+        if model.onboardingStep != nil,
+           ProcessInfo.processInfo.environment["DAYLINE_SHOW"] == nil {
+            showOnboarding()
+        }
         if ProcessInfo.processInfo.environment["DAYLINE_DEMO"] == "1" {
             model.evaluate(forceTick: true)
         }
@@ -43,7 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        model.save()
+        model.flushAndSave()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -60,6 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         button.font = .systemFont(ofSize: 11.5, weight: .medium)
         button.target = self
         button.action = #selector(statusItemClicked(_:))
+        button.setAccessibilityLabel("Dayline")
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         let dot = NSView(frame: .zero)
         dot.wantsLayer = true
@@ -153,6 +170,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             end.target = self
             menu.addItem(end)
         }
+        let quick = NSMenuItem(title: "Quick break", action: nil, keyEquivalent: "")
+        let quickMenu = NSMenu(title: "Quick break")
+        for (title, kind) in [("Box breathing", BreakKind.boxBreathing),
+                              ("Walk on the pad", .walkingPad),
+                              ("Stand up and stretch", .standUpStretch),
+                              ("Squats", .squats),
+                              ("Lunch away", .lunch)] {
+            let item = NSMenuItem(title: title, action: #selector(menuQuickBreak(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = kind.rawValue
+            quickMenu.addItem(item)
+        }
+        quick.submenu = quickMenu
+        menu.addItem(quick)
         let off = NSMenuItem(title: model.today?.isOff == true ? "Back on today" : "Off today",
                              action: #selector(menuOff), keyEquivalent: "")
         off.target = self
@@ -170,17 +201,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     @objc private func menuStartDay() { model.startDay() }
     @objc private func menuEndDay() { model.endDay() }
     @objc private func menuOff() { model.toggleOffToday() }
+    @objc private func menuQuickBreak(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let kind = BreakKind(rawValue: raw) else { return }
+        model.startBreak(kind: kind)
+    }
 
     private func updateStatusItem() {
         guard let button = statusItem.button else { return }
         let decision = model.decision
         var title = ""
         var dotColor: NSColor?
-        if decision.phase == .dayOff {
+        if let session = model.session {
+            let minutes = max(0, Int(ceil(Double(model.sessionSecondsRemaining) / 60)))
+            title = session.isPaused ? "Paused" : "\(session.kind.shortTitle) \(minutes)m"
+            dotColor = session.isPaused ? NSColor.daylineWarm : NSColor.daylineCalm
+        } else if model.pendingConfirmation != nil {
+            title = "Confirm"
+            dotColor = NSColor.daylineWarm
+        } else if decision.phase == .dayOff {
             title = ""
-        } else if decision.phase == .inBreak {
-            title = "Break"
-            dotColor = NSColor.daylineCalm
         } else if decision.isDue {
             title = decision.step == .overlay ? "Break" : (decision.kind?.shortTitle ?? "Break")
             dotColor = NSColor.daylineAccent
@@ -192,15 +232,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         } else if decision.isFocusActive {
             title = "Focus"
         }
-        if dotColor == nil, decision.phase != .dayOff,
+        if dotColor == nil, let warning = model.meetingWarning {
+            dotColor = NSColor.daylineAlert
+            if title.isEmpty { title = "\(Int(ceil(warning.occupiedHours)))h" }
+        }
+        if dotColor == nil, decision.phase != .dayOff, model.session == nil,
            !model.settings.garmin.connected, !model.state.settings.showDemoData {
             dotColor = NSColor.daylineWarm
         }
         button.title = title.isEmpty ? "" : " " + title
         button.contentTintColor = .labelColor
-        button.toolTip = decision.isDue
-            ? "\(decision.exercise?.kind.title ?? "Break") — \(decision.why)"
-            : decision.why
+        let baseTooltip = model.session.map {
+            "\($0.kind.title) · \(max(0, Int(ceil(Double(model.sessionSecondsRemaining) / 60)))) min left. Click for the session window."
+        } ?? model.pendingConfirmation.map {
+            "\($0.kind.title) · \($0.minutes) min. Confirm to count it."
+        } ?? (decision.isDue
+              ? "\(decision.exercise?.kind.title ?? "Break") — \(decision.why)"
+              : decision.why)
+        if let warning = model.meetingWarning {
+            button.toolTip = baseTooltip + " Next week: \(String(format: "%.1f", warning.occupiedHours)) h of meetings."
+        } else {
+            button.toolTip = baseTooltip
+        }
 
         if let dot = statusDot {
             if let color = dotColor {
@@ -256,12 +309,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     }
 
     @objc private func showAbout() {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
+        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"
         let alert = NSAlert()
-        alert.messageText = "Dayline"
-        alert.informativeText = "A workday coach that gets you out of the chair.\n\nLocal-first. Calendar and idle signals stay on this Mac."
+        alert.messageText = "Dayline \(version) (\(build))"
+        alert.informativeText = "A workday coach that gets you out of the chair.\n\nLocal-first. Calendar and idle signals stay on this Mac. Nothing is sent anywhere without your choice."
         alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Save diagnostics…")
         NSApp.activate(ignoringOtherApps: true)
-        alert.runModal()
+        if alert.runModal() == .alertSecondButtonReturn {
+            model.exportDiagnostics()
+        }
     }
 
     @objc private func menuSettings() { show(.settings) }
@@ -279,6 +337,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             self?.closePopover()
         }
         model.onDecisionChanged = { [weak self] in
+            self?.updateStatusItem()
+        }
+        model.onMeetingLoadChanged = { [weak self] in
             self?.updateStatusItem()
         }
         NotificationCenter.default.addObserver(forName: .daylineShowOverlay, object: nil, queue: .main) { [weak self] _ in
@@ -305,6 +366,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         case "summaries": show(.summaries)
         case "year": model.summaryTab = .year; show(.summaries)
         case "week": model.summaryTab = .week; show(.summaries)
+        case "meetings": model.summaryTab = .meetings; show(.summaries)
         case "plan": show(.plan)
         case "reflection": model.openReflection()
         case "checkin": show(.checkIn)
@@ -401,17 +463,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     }
 
     private func openSessionWindow() {
-        guard let session = model.session else { return }
+        guard model.session != nil || model.pendingConfirmation != nil else { return }
         if let existing = windows["session"] {
-            existing.close()
+            existing.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
         }
-        sessionWindowEventID = session.id
-        let window = makeWindow(title: session.exercise.name, size: NSSize(width: 560, height: 660), route: .session)
+        let title = model.session?.exercise.name ?? "Confirm the end"
+        let window = makeWindow(title: title, size: NSSize(width: 560, height: 660), route: .session)
         window.styleMask = [.titled, .closable]
         window.identifier = NSUserInterfaceItemIdentifier("dayline.session")
         window.contentView = NSHostingView(rootView: SessionView().environmentObject(model).daylineTheme())
         window.delegate = self
         windows["session"] = window
+        sessionWindowEventID = model.session?.id
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func showOnboarding() {
+        let key = "onboarding"
+        if let existing = windows[key] {
+            existing.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        let window = makeWindow(title: "Welcome to Dayline", size: NSSize(width: 620, height: 560),
+                                route: .journal)
+        window.identifier = NSUserInterfaceItemIdentifier("dayline.onboarding")
+        window.contentView = NSHostingView(rootView: OnboardingView().environmentObject(model).daylineTheme())
+        window.delegate = self
+        windows[key] = window
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -422,10 +505,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         for (key, value) in windows where value === window {
             windows.removeValue(forKey: key)
         }
-        if window.identifier?.rawValue == "dayline.session",
-           let current = model.session, current.id == sessionWindowEventID {
+        // Closing the session window hides it. The timer keeps running and the
+        // menu bar still shows the countdown; reopening resumes the same view.
+        if window.identifier?.rawValue == "dayline.session" {
             sessionWindowEventID = nil
-            model.abandonSession()
+        }
+        if window.identifier?.rawValue == "dayline.onboarding" {
+            model.completeOnboarding()
         }
     }
 

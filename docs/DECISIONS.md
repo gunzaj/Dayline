@@ -17,8 +17,9 @@ macro plugin. Consequences:
   `@Model` all fail to compile (`external macro implementation ... not found`).
   The app uses `ObservableObject`/`@Published` and one small `ObservableObject`
   per screen instead of `@State`.
-- There is no XCTest, so `Sources/DaylineChecks` is a plain executable with 84
-  assertions. `make test` runs it.
+- There is no XCTest, so `Sources/DaylineChecks` is a plain executable with 104
+  assertions. `make test` runs it. A GitHub Actions workflow runs the same
+  target on macOS.
 - There is no `.xcodeproj`. `scripts/build.sh` compiles with SwiftPM, copies the
   binary into `Dayline.app/Contents/MacOS`, adds `Info.plist`, icons and the
   Garmin helper, then ad-hoc signs with `codesign --force --sign -`.
@@ -27,6 +28,24 @@ SwiftData was the first storage choice and was abandoned for the same macro
 reason, not for a design objection. `Store` is a hand-rolled Codable JSON store:
 atomic temp-file writes, a `.bak` copy, and quarantine of a corrupt file so the
 app starts instead of crashing.
+
+The periodic save now encodes on the calling thread and writes on a serial
+utility queue, so a large journal never stalls the menu bar. Quit flushes the
+queue before the process exits, and a restore flushes first so an older write
+cannot overtake a newer one. `state.json` is pretty-printed and readable;
+backups are compact. `AppState.version` is 3 and migrations are applied on
+decode, so an older file opens without losing sessions, dismissals or device
+sync state.
+
+## One movement bucket
+
+Standing minutes and walking-pad minutes are two descriptions of the same
+thing: time away from the chair. Keeping them apart made a walking session
+count once as standing and again as walking, and made the standing goal
+impossible to reason about. `DayMetrics.movedMinutes` now returns
+`standingMinutes` only. `BreakAccount.credit` is the single place a confirmed
+session lands, and every kind writes to the same bucket. `walkingMinutes`
+remains in the model so older files still decode, but nothing adds to it.
 
 ## AppKit shell, SwiftUI screens
 
@@ -82,13 +101,64 @@ That covers Meet, Zoom, Teams and Webex in practice; a browser tab sharing in a
 non-conferencing app can be missed. This is documented in Settings rather than
 papered over with a permission request the app does not otherwise need.
 
-## Verification
+## Confirmation
 
-`autoConfirm` credits a break when the timer ends and the signal was plausible
-(idle changed, media stopped, or the user confirms). `honorSystem` credits the
-timer. Ambiguous cases surface a one-tap "Yes, done" card instead of silently
-crediting or discarding. A break only counts once it ends; closing the session
-window ends it with no credit.
+Every session has two explicit edges. Clicking Start (or Start standing, or a
+notification action) records the start. When the timer runs out, the app asks
+for the end; nothing is credited until that confirmation. Clicking Done,
+"I'm sitting down" or "I'm back" is itself the end confirmation. "Decide later"
+keeps the session in a confirmation inbox that survives relaunch and midnight,
+so a prompt is never silently lost.
+
+`SessionReducer` is a pure state machine (`start`, `pause`, `resume`, `extend`,
+`tick`, `finish`, `confirm`, `discard`) with no UI or clock dependency.
+`SessionSnapshot` answers "how much time is left" and "what would be credited"
+for any instant, and `DaylineChecks` tests it directly. Paused time is
+subtracted before crediting, so pausing cannot inflate a session. The session
+window can pause, add five minutes, stop without credit, or be closed to hide
+it while the timer keeps running.
+
+Suggested blocks are not sessions. A standing call keeps its suggestion while
+the call is running, but starting it late caps the timer at the end of the
+block. A 45-minute block started at 08:15 can only credit 08:15–08:45. Planned
+minutes are never used in place of the confirmed window, and closing the
+session window ends it with no credit.
+
+This replaces the old auto/honor verification setting. Idle time and steps can
+still inform the break engine, but they cannot silently turn a suggestion into
+standing minutes.
+
+## Meeting load
+
+Meetings are a separate analysis from the day plan's busy blocks. A meeting
+counts only when it is timed, busy, not declined or cancelled, and has at least
+one other participant. Solo focus blocks never count. Accepted events drive the
+headline count; accepted and tentative events drive hours. All-day, free,
+declined, cancelled and unanswered events are listed as exceptions.
+
+Weeks are Monday to Friday. Occupied hours are the union of meeting intervals,
+so a double-booking counts once and each overlapping block is one conflict. Load
+is occupied minutes over a fixed 40-hour week, which keeps weeks comparable even
+when work hours or holidays change. The this-week comparison uses only completed
+weekdays, like-for-like with the same weekdays last week, because a running
+today would make this week look lighter than it is.
+
+The next-week warning is configurable and fires when either an absolute hour
+limit (15 h by default) or a load percentage (35% by default) is crossed. It
+shows as a card in the Meetings tab, a menu-bar badge, and one notification when
+the soonest week first crosses the threshold.
+
+Camera and microphone activity in known call apps and browsers is recorded as a
+`TalkSession`. A session needs at least two minutes and bridges short gaps, so
+switching windows does not split a call. When a session overlaps a calendar
+meeting it replaces that meeting's scheduled block; a call longer than its block
+keeps the extra time as ad-hoc. A session with no calendar match is an ad-hoc
+call. Nothing is counted twice.
+
+Completed weeks are frozen into `meetingWeeks` when they end, and older weeks
+are backfilled from EventKit once, so later calendar edits and cancellations
+cannot rewrite history. The history chart shows the recent weeks; the snapshot
+map keeps the full history.
 
 ## Garmin
 
@@ -99,9 +169,11 @@ the app is ad-hoc signed, and a venv inside `Contents/Resources` would break the
 seal on every package update. The helper path is resolved at runtime; if Python
 or the venv is missing, Garmin is simply offline and the rest of the app works.
 
-Sync is read-only and capped at 400 days of history. Errors are shown in
-Settings, not as modal alerts, because a failed Garmin sync must never block a
-break.
+Sync is read-only and capped at 400 days of history. The helper runs with a
+45-second timeout and both output pipes drained concurrently, so a hung login
+cannot freeze the app. Errors and warnings are shown in Settings, not as modal
+alerts, because a failed Garmin sync must never block a break. The last device
+sync and any helper warnings are kept in state and shown in the health check.
 
 ## AI
 
@@ -118,6 +190,24 @@ The year view is 52 weeks × 5 workdays (Mon–Fri), as in the prototype. Weeken
 and explicit days off are drawn as dashed empty cells, not as zeroes, so a day
 off cannot look like a failed goal. Metrics are goals, standing, breaks, stress,
 mood and energy; the default is goals.
+
+## One copy, one writer
+
+Two menu-bar copies writing the same `state.json` would silently overwrite each
+other. `SingleInstance` takes an advisory `flock` on
+`~/Library/Application Support/Dayline/dayline.lock` at launch. The second copy
+shows a short alert and exits instead of racing the first.
+
+## Onboarding and accessibility
+
+First launch shows a three-step onboarding: what the app does and what leaves
+the Mac, calendar and notification permission, then defaults. It can be
+reopened from Settings. The app is light mode only (`NSAppearance.aqua`), so
+there is no appearance setting to get wrong.
+
+Controls carry accessibility labels and the menu-bar item is named for
+VoiceOver. The status item still shows a text countdown, but every action is
+reachable from the menu for keyboard and assistive use.
 
 ## What is intentionally not here
 

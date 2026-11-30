@@ -12,6 +12,7 @@ enum WindowRoute: String, Identifiable {
 enum SummaryTab: String, CaseIterable, Identifiable {
     case day = "Day"
     case week = "Week"
+    case meetings = "Meetings"
     case year = "Year"
     var id: String { rawValue }
 }
@@ -52,14 +53,33 @@ struct BreakSession: Identifiable {
     var plannedAt: Date
     var meetingTitle: String?
     var isLunch: Bool
+    var pausedAt: Date?
+    var pausedSeconds: TimeInterval = 0
 
-    var secondsRemaining: Int { max(0, Int(endsAt.timeIntervalSinceNow.rounded())) }
-    var minutes: Int { max(1, Int(endsAt.timeIntervalSince(startedAt) / 60)) }
-    var progress: Double {
-        let total = endsAt.timeIntervalSince(startedAt)
-        guard total > 0 else { return 0 }
-        return min(1, max(0, Date().timeIntervalSince(startedAt) / total))
+    var effectiveEnd: Date { endsAt.addingTimeInterval(pausedSeconds) }
+    var isPaused: Bool { pausedAt != nil }
+
+    func secondsRemaining(at now: Date) -> Int {
+        let extra = pausedAt.map { now.timeIntervalSince($0) } ?? 0
+        return max(0, Int(effectiveEnd.addingTimeInterval(extra).timeIntervalSince(now).rounded()))
     }
+
+    var secondsRemaining: Int { secondsRemaining(at: Date()) }
+    var minutes: Int { max(1, Int((effectiveEnd.timeIntervalSince(startedAt) / 60).rounded())) }
+
+    var snapshot: SessionSnapshot {
+        SessionSnapshot(running: true, startedAt: startedAt, endsAt: endsAt,
+                        pausedSeconds: pausedSeconds, pausedAt: pausedAt)
+    }
+
+    func progress(at now: Date) -> Double {
+        let total = effectiveEnd.timeIntervalSince(startedAt)
+        guard total > 0 else { return 0 }
+        let elapsed = now.timeIntervalSince(startedAt) - pausedSeconds
+        return min(1, max(0, elapsed / total))
+    }
+
+    var progress: Double { progress(at: Date()) }
 }
 
 struct GarminMFARequest: Identifiable {
@@ -71,8 +91,31 @@ struct PendingConfirmation: Identifiable {
     var id: String { eventID }
     var eventID: String
     var kind: BreakKind
+    var startedAt: Date
+    var endedAt: Date
     var minutes: Int
     var prompt: String
+}
+
+enum UndoKind {
+    case skipped(BreakEvent)
+    case discarded(BreakEvent)
+    case deleted(BreakEvent)
+
+    var label: String {
+        switch self {
+        case .skipped: return "Break skipped"
+        case .discarded: return "Session not counted"
+        case .deleted: return "Session deleted"
+        }
+    }
+}
+
+struct UndoState {
+    var kind: UndoKind
+    var event: BreakEvent
+
+    var label: String { kind.label }
 }
 
 @MainActor
@@ -84,10 +127,14 @@ final class AppModel: ObservableObject {
     @Published private(set) var decision: BreakDecision
     @Published private(set) var health = HealthSnapshot()
     @Published private(set) var media = MediaState.clear
+    @Published private(set) var meetingAnalysis: MeetingAnalysis?
+    @Published private(set) var meetingWarning: MeetingWarning?
     @Published private(set) var session: BreakSession?
     @Published private(set) var sessionSecondsRemaining = 0
     @Published var pendingConfirmation: PendingConfirmation?
     @Published var toast: String?
+    @Published var saveError: String?
+    @Published var undo: UndoState?
     @Published var garminBusy = false
     @Published var garminMFA: GarminMFARequest?
     @Published var garminError: String?
@@ -99,15 +146,21 @@ final class AppModel: ObservableObject {
     @Published var pendingWrapUpDay: String?
     @Published var isPopoverOpen = false
     @Published var lastSyncedText = ""
+    /// The end-of-day choice card: finish or keep working.
+    @Published var windDownPrompt = false
+    @Published var lunchReminder = false
+    @Published var onboardingStep: Int?
 
     var requestWindow: ((WindowRoute) -> Void)?
     var closePopover: (() -> Void)?
     var onDecisionChanged: (() -> Void)?
+    var onMeetingLoadChanged: (() -> Void)?
 
     let store: Store
     let calendarService = CalendarService()
     let notifications = NotificationService()
     let hotKeys = HotKeyManager()
+    let breakHotKeys = HotKeyManager()
 
     private let idleMonitor = IdleMonitor()
     private let mediaMonitor = MediaMonitor()
@@ -120,10 +173,16 @@ final class AppModel: ObservableObject {
     private var lastStandingNoticeEventID: String?
     private var lastSaved = Date()
     private var dirty = false
-    private var sessionIdleSeconds: TimeInterval = 0
-    private var sessionStepBaseline: Int?
+    private var saveErrorShown = false
     private var lastMediaSample: Date = .distantPast
     private var lastMorningCheckInDay: String?
+    private var lastAwayCreditAt: Date?
+    private var lastLunchReminderDay: String?
+    private var confirmationsDeferredUntil: Date?
+    private var isEvaluating = false
+    private var lastWeeklyInsightCheck = Date.distantPast
+    private var cachedTodayMetrics: DayMetrics?
+    private var cachedMetricsKey: String?
 
     init(store: Store = Store()) {
         self.store = store
@@ -150,20 +209,64 @@ final class AppModel: ObservableObject {
             self?.openReflection()
         }
         notifications.onTakeStandingCall = { [weak self] in self?.takeStandingCall() }
+        notifications.onConfirmSession = { [weak self] in self?.confirmPending(done: true) }
+        notifications.onDiscardSession = { [weak self] in self?.confirmPending(done: false) }
+        notifications.onDismissStanding = { [weak self] in self?.dismissStandingCall() }
+        notifications.onWindDownEndDay = { [weak self] in self?.endDayFromPrompt() }
+        notifications.onWindDownLater = { [weak self] in self?.extendDaysWork() }
         calendarService.onChange = { [weak self] in
             Task { @MainActor in self?.refreshCalendar(force: true) }
         }
         registerHotKey()
         self.health = snapshotHealth()
         self.lastSyncedText = relativeSyncText()
+        if let note = store.lastLoadNote {
+            self.toast = note
+        }
+        if !loaded.settings.hasCompletedOnboarding {
+            self.onboardingStep = 0
+        }
+        DaylineLog.app.info("Launched with \(loaded.days.count) days, \(loaded.breaks.count) sessions, \(loaded.journal.count) journal entries")
+        restorePendingConfirmation()
+    }
+
+    /// A session whose timer ran out keeps waiting for the end confirmation
+    /// across launches and across midnight. Nothing is counted until the user
+    /// answers, and the queue is never cleared just because the day rolled.
+    func restorePendingConfirmation() {
+        guard session == nil else { return }
+        if let deferred = confirmationsDeferredUntil, deferred > Date() { return }
+        guard pendingConfirmation == nil else { return }
+        guard let event = state.unresolvedConfirmations().first,
+              let startedAt = event.startedAt, let endedAt = event.endedAt else { return }
+        pendingConfirmation = PendingConfirmation(
+            eventID: event.id, kind: event.kind,
+            startedAt: startedAt, endedAt: endedAt, minutes: event.minutes,
+            prompt: endPrompt(kind: event.kind, at: endedAt))
+    }
+
+    var unresolvedConfirmations: [BreakEvent] {
+        state.unresolvedConfirmations()
+    }
+
+    /// Keep the ending for later instead of blocking a new session.
+    func deferConfirmation() {
+        confirmationsDeferredUntil = Date().addingTimeInterval(10 * 60)
+        pendingConfirmation = nil
+        recomputeDecision()
     }
 
     // MARK: - Lifecycle
 
     func start() {
-        notifications.configure()
-        applyAppearance()
+        notifications.configure(snoozeMinutes: state.settings.snoozeMinutes)
+        if let active = state.activeTalkSession,
+           now.timeIntervalSince(active.end) > 120 {
+            finishTalkSession(active)
+        }
         refreshCalendar(force: true)
+        if Meetings.freezeCompletedWeeks(in: &state, now: now) { dirty = true }
+        rebuildMeetingAnalysis()
         evaluate(forceTick: true)
         timer?.invalidate()
         let t = Timer(timeInterval: 10, repeats: true) { [weak self] _ in
@@ -171,8 +274,10 @@ final class AppModel: ObservableObject {
         }
         RunLoop.main.add(t, forMode: .common)
         timer = t
-        requestCalendarIfNeeded()
-        syncGarminIfPossible(force: false)
+        if state.settings.hasCompletedOnboarding {
+            requestCalendarIfNeeded()
+            syncGarminIfPossible(force: false)
+        }
     }
 
     private static func plan(for date: Date, events: [CalendarEvent], settings: AppSettings) -> DayPlan? {
@@ -191,42 +296,86 @@ final class AppModel: ObservableObject {
         return Planner.plan(events: events, date: now, settings: state.settings)
     }
 
-    var todayMetrics: DayMetrics { Summarizer.metrics(dayKey: todayKey(), state: state) }
-
-    var todayStandingSuggestion: StandingSuggestion? {
-        guard let plan = todayPlan else { return nil }
-        return plan.standingSuggestions.first { $0.event.start > now && $0.event.start.timeIntervalSince(now) <= 15 * 60 }
+    var todayMetrics: DayMetrics {
+        let key = todayKey()
+        if let cachedTodayMetrics, cachedMetricsKey == key { return cachedTodayMetrics }
+        let metrics = Summarizer.metrics(dayKey: key, state: state)
+        return metrics
     }
 
-    var pendingBreaksCount: Int {
-        state.breaks.filter { $0.outcome == .planned }.count
+    /// In-progress standing calls stay suggested. A late start is confirmed by
+    /// the user and only the remaining window is ever offered. A call that ran
+    /// late can still be taken during a short grace period.
+    var todayStandingSuggestion: StandingSuggestion? {
+        guard let plan = todayPlan else { return nil }
+        let handled = Set(state.breaks(on: todayKey()).compactMap(\.sourceEventID))
+        let dismissed = Set(state.dismissedStandingEventIDs)
+        let candidates = plan.standingSuggestions.filter {
+            !handled.contains($0.event.id) && !dismissed.contains($0.event.id)
+        }
+        if let active = candidates.first(where: { $0.isActive(at: now) }) {
+            return active
+        }
+        if let ranLate = candidates.first(where: {
+            $0.event.end <= now && now.timeIntervalSince($0.event.end) <= 10 * 60
+        }) {
+            return ranLate
+        }
+        let lead = TimeInterval(max(2, state.settings.standingLeadMinutes) * 60)
+        return candidates
+            .filter { $0.event.start > now && $0.event.start.timeIntervalSince(now) <= lead }
+            .min { $0.event.start < $1.event.start }
+    }
+
+    /// The standing card is hidden while a session or its confirmation is open.
+    var standingSuggestionForDisplay: StandingSuggestion? {
+        guard session == nil, pendingConfirmation == nil else { return nil }
+        return decision.suggestedStandingCall ?? todayStandingSuggestion
     }
 
     // MARK: - Tick
 
     func evaluate(forceTick: Bool = false) {
+        guard !isEvaluating else { return }
+        isEvaluating = true
+        defer { isEvaluating = false }
+
         let previous = now
         now = Date()
-        let delta = max(0, now.timeIntervalSince(previous))
+        // A Mac that slept (or a debugger pause) must never turn the gap into
+        // seated minutes. Anything over two minutes is treated as a reset.
+        let rawDelta = max(0, now.timeIntervalSince(previous))
         rolloverDayIfNeeded(previous: previous)
         autoStartIfNeeded()
-        accumulateSeated(delta: delta)
+        if idleMonitor.isLockedOrAsleep || rawDelta > 120 {
+            resetSeatedClock()
+        } else {
+            accumulateSeated(delta: min(rawDelta, 60))
+        }
         refreshMedia()
-        updateSession(delta: delta)
+        updateSession()
         if forceTick || now.timeIntervalSince(lastCalendarRefresh) > 180 {
             refreshCalendar(force: false)
         }
+        restorePendingConfirmation()
         recomputeDecision()
         escalateIfNeeded()
         checkWindDown()
+        checkLunchReminder()
         checkStandingSuggestion()
+        checkWeeklyInsight()
         if now.timeIntervalSince(lastGarminSync) > TimeInterval(max(5, state.settings.garmin.syncMinutes) * 60) {
             syncGarminIfPossible(force: false)
         }
         if dirty && now.timeIntervalSince(lastSaved) > 20 {
-            save()
+            saveIfNeeded()
+        }
+        if let error = saveError, !saveErrorShown {
+            saveErrorShown = true
+            toast = error
         }
         updateHealthSnapshot()
+        refreshTodayMetricsCache()
         objectWillChange.send()
         onDecisionChanged?()
     }
@@ -236,6 +385,16 @@ final class AppModel: ObservableObject {
         guard previousKey != todayKey() else { return }
         lastPromptedDue = nil
         lastOverlayDue = nil
+        lastStandingNoticeEventID = nil
+        lastAwayCreditAt = nil
+        lastLunchReminderDay = nil
+        windDownPrompt = false
+        lunchReminder = false
+        confirmationsDeferredUntil = nil
+        cachedTodayMetrics = nil
+        cachedMetricsKey = nil
+        // Confirmations belong to the day they happened. They stay in state
+        // and are restored after the rollover instead of being thrown away.
         pendingConfirmation = nil
         if let yesterday = state.day(previousKey),
            !yesterday.isOff,
@@ -245,6 +404,14 @@ final class AppModel: ObservableObject {
             pendingWrapUpDay = previousKey
         }
         refreshCalendar(force: true)
+        restorePendingConfirmation()
+    }
+
+    private func resetSeatedClock() {
+        lastTick = now
+        guard var day = today, day.start != nil, day.end == nil else { return }
+        day.seatedSince = now
+        updateDayIfChanged(day)
     }
 
     private func autoStartIfNeeded() {
@@ -260,26 +427,38 @@ final class AppModel: ObservableObject {
 
     private func accumulateSeated(delta: TimeInterval) {
         guard var day = today, day.start != nil, day.end == nil else { return }
-        guard session == nil else {
-            sessionIdleSeconds += idleMonitor.idleSeconds() > 90 ? delta : 0
+        guard session == nil, !day.isOff else { return }
+        // Nothing accrues after the workday ends unless the user chose to keep
+        // working. Otherwise an evening at the desk looked like a long shift.
+        if let range = state.settings.workRange(for: now),
+           now >= range.end,
+           (day.extendedUntil.map { $0 <= now } ?? true) {
             return
         }
-        guard !day.isOff else { return }
         let idle = idleMonitor.idleSeconds()
         if idle < 5 * 60 {
-            day.seatedMinutes += Int(delta / 60)
+            lastAwayCreditAt = nil
+            let minutes = Int(delta / 60)
+            guard minutes > 0 else {
+                if day.seatedSince == nil {
+                    day.seatedSince = now
+                    updateDayIfChanged(day)
+                }
+                return
+            }
+            day.seatedMinutes += minutes
             if day.seatedSince == nil { day.seatedSince = now }
             day.longestSeatedMinutes = max(day.longestSeatedMinutes, day.seatedMinutes)
-            updateDay(day)
-        } else {
-            // Away from the Mac: standing time counts, seated time does not.
-            if idle > 10 * 60 {
-                let away = Int(delta / 60)
-                if away > 0 && !day.isOff {
-                    day.walkingMinutes += min(away, 5)
-                    updateDay(day)
-                }
-            }
+            updateDayIfChanged(day)
+        } else if idle > 10 * 60 {
+            // Away from the Mac: the time counts as moving, once per absence,
+            // and never as seated. This lands in the same bucket as standing.
+            guard lastAwayCreditAt == nil || now.timeIntervalSince(lastAwayCreditAt!) > 20 * 60 else { return }
+            lastAwayCreditAt = now
+            let away = min(5, max(1, Int(idle / 60)))
+            day.seatedSince = now
+            day.standingMinutes += away
+            updateDayIfChanged(day)
         }
     }
 
@@ -288,12 +467,86 @@ final class AppModel: ObservableObject {
         lastMediaSample = now
         let inEvent = todayPlan?.currentMeeting(at: now) != nil
         media = mediaMonitor.sample(now: now, hasCalendarEvent: inEvent)
+        trackTalkSession()
     }
 
-    private func updateSession(delta: TimeInterval) {
-        guard let active = session else { return }
-        sessionSecondsRemaining = max(0, Int(active.endsAt.timeIntervalSince(now).rounded()))
-        if sessionSecondsRemaining == 0 {
+    /// Calls are recorded from the camera/mic signal in known conferencing
+    /// apps. A short gap is bridged so switching windows does not split a call,
+    /// and anything under the minimum is thrown away as a false positive.
+    private func trackTalkSession() {
+        guard state.settings.meetingCountDetectedCalls else {
+            if let active = state.activeTalkSession {
+                finishTalkSession(active)
+            }
+            return
+        }
+
+        if media.callDetected {
+            let bundle = media.callBundleID
+            // A stale session can survive a crash. Never merge a call from a
+            // previous launch into today's one.
+            if var active = state.activeTalkSession,
+               now.timeIntervalSince(active.end) <= 120 {
+                if active.bundleID == bundle || active.bundleID == nil || bundle == nil {
+                    active.end = now
+                    active.usedCamera = active.usedCamera || media.cameraInUse
+                    active.usedMicrophone = active.usedMicrophone
+                        || (media.microphoneInUse && !media.microphoneIgnored)
+                    active.bundleID = active.bundleID ?? bundle
+                    active.appName = active.appName.isEmpty
+                        ? (media.callAppName ?? "Call") : active.appName
+                    state.activeTalkSession = active
+                } else {
+                    finishTalkSession(active)
+                    state.activeTalkSession = TalkSession(
+                        start: now, end: now,
+                        appName: media.callAppName ?? "Call", bundleID: bundle,
+                        usedCamera: media.cameraInUse,
+                        usedMicrophone: media.microphoneInUse && !media.microphoneIgnored)
+                }
+            } else {
+                if let stale = state.activeTalkSession {
+                    finishTalkSession(stale)
+                }
+                state.activeTalkSession = TalkSession(
+                    start: now, end: now,
+                    appName: media.callAppName ?? "Call", bundleID: bundle,
+                    usedCamera: media.cameraInUse,
+                    usedMicrophone: media.microphoneInUse && !media.microphoneIgnored)
+            }
+            dirty = true
+            return
+        }
+
+        guard let active = state.activeTalkSession else { return }
+        // The media signal drops between samples and while the user switches
+        // apps. Only end the call after a real absence.
+        if now.timeIntervalSince(active.end) > 120 {
+            finishTalkSession(active)
+        }
+    }
+
+    private func finishTalkSession(_ session: TalkSession, refresh: Bool = true) {
+        state.activeTalkSession = nil
+        let minimum = max(1, state.settings.meetingMinimumCallMinutes) * 60
+        if session.seconds >= Double(minimum) {
+            state.talkSessions.append(session)
+            let cutoff = now.adding(days: -450)
+            state.talkSessions.removeAll { $0.end < cutoff }
+            DaylineLog.app.info("Detected \(session.signal.lowercased()) call in \(session.appName, privacy: .public), \(session.minutes) min")
+        }
+        dirty = true
+        if refresh { rebuildMeetingAnalysis() }
+    }
+
+    private func updateSession() {
+        guard let active = session else {
+            sessionSecondsRemaining = 0
+            return
+        }
+        let transition = SessionReducer.reduce(active.snapshot, .tick, now: now)
+        sessionSecondsRemaining = active.secondsRemaining(at: now)
+        if transition.outcome == .timeUp {
             finishSessionTimeUp()
         }
     }
@@ -303,9 +556,17 @@ final class AppModel: ObservableObject {
         let day = state.day(key)
         let events = state.calendarSnapshots[key] ?? []
         let plan = Planner.plan(events: events, date: now, settings: state.settings)
-        decision = BreakEngine.decide(now: now, day: day, settings: state.settings, plan: plan,
+        var next = BreakEngine.decide(now: now, day: day, settings: state.settings, plan: plan,
                                       health: health, media: media,
-                                      activeBreak: session != nil)
+                                      activeBreak: session != nil || pendingConfirmation != nil)
+        if let suggestion = next.suggestedStandingCall {
+            let handled = state.breaks(on: key).contains { $0.sourceEventID == suggestion.event.id }
+            let dismissed = state.isStandingEventDismissed(suggestion.event.id)
+            if suggestion.event.end <= now || handled || dismissed {
+                next.suggestedStandingCall = nil
+            }
+        }
+        decision = next
     }
 
     private func escalateIfNeeded() {
@@ -342,19 +603,48 @@ final class AppModel: ObservableObject {
         guard now >= target else { return }
         day.windDownPromptedAt = now
         updateDay(day)
+        windDownPrompt = true
         let summary = Summarizer.metrics(dayKey: todayKey(), state: state)
-        notifications.postWindDown(body: "\(summary.movedMinutes) min moving, \(summary.breaksTaken) breaks, lunch \(summary.lunchMinutes) min. Take two minutes to close the day.")
-        openReflection(dayKey: todayKey())
+        notifications.postWindDown(
+            body: "\(summary.movedMinutes) min moving, \(summary.breaksTaken) breaks, lunch \(summary.lunchMinutes) min. Finish the day or keep working?")
+    }
+
+    private func checkLunchReminder() {
+        guard let day = today, day.start != nil, day.end == nil, !day.isOff else { return }
+        guard !day.lunchSkipped, day.lunchMinutes < max(20, state.settings.lunchTargetMinutes - 10) else { return }
+        guard lastLunchReminderDay != day.dayKey else { return }
+        let windowStart = state.settings.lunchWindowStart.date(on: now)
+        let remindAt = windowStart.adding(minutes: -max(0, state.settings.lunchReminderMinutes))
+        guard now >= remindAt, now < windowStart else { return }
+        guard todayPlan?.lunchGap != nil else { return }
+        lastLunchReminderDay = day.dayKey
+        lunchReminder = true
+        notifications.postLunchReminder(body: "Your lunch window opens at \(Fmt.time.string(from: windowStart)). Head out, or take it later from the popover.")
+    }
+
+    private func checkWeeklyInsight() {
+        guard state.settings.ai.weeklyInsights else { return }
+        guard now.timeIntervalSince(lastWeeklyInsightCheck) > 3600 else { return }
+        lastWeeklyInsightCheck = now
+        weeklyInsightIfNeeded()
     }
 
     private func checkStandingSuggestion() {
-        guard let suggestion = decision.suggestedStandingCall ?? todayStandingSuggestion else { return }
+        guard let suggestion = standingSuggestionForDisplay else { return }
         guard now >= suggestion.suggestAt else { return }
         guard lastStandingNoticeEventID != suggestion.event.id else { return }
         lastStandingNoticeEventID = suggestion.event.id
         let where_ = suggestion.target == .pad ? "walking pad" : (suggestion.target == .desk ? "standing desk" : "standing")
-        notifications.postStandingCall(title: suggestion.event.title,
-                                       body: "Starts in 2 min. Take it on the \(where_).")
+        let body: String
+        if suggestion.isActive(at: now) {
+            body = "Started. \(suggestion.minutesRemaining(at: now)) min left. Take it on the \(where_) and confirm the end."
+        } else if suggestion.event.end <= now {
+            body = "That call ran late. A short standing break still counts."
+        } else {
+            body = "Starts in \(max(1, TimeRange.minutesBetween(now, suggestion.event.start))) min. Take it on the \(where_)."
+        }
+        notifications.postStandingCall(title: suggestion.event.title, body: body,
+                                       eventID: suggestion.event.id)
     }
 }
 
@@ -385,19 +675,44 @@ extension AppModel {
     }
 
     func endDay() {
+        if let active = session {
+            toast = "Finish or stop the \(active.kind.shortTitle.lowercased()) first."
+            return
+        }
         guard var day = today else { return }
         if day.end == nil {
             day.end = now
             day.endSource = .manual
             day.nextBreakDue = nil
             day.snoozedUntil = nil
+            day.extendedUntil = nil
             updateDay(day)
+            windDownPrompt = false
             save()
             toast = "Day ended. \(todayMetrics.breaksTaken) breaks, \(Fmt.compactDuration(todayMetrics.movedMinutes)) moving."
             if state.settings.checkInEndOfDay {
                 openReflection(dayKey: todayKey())
             }
         }
+    }
+
+    func endDayFromPrompt() {
+        windDownPrompt = false
+        endDay()
+    }
+
+    /// "Keep working" clears the wind-down card and keeps seated time and
+    /// breaks running for a while instead of silently accumulating all night.
+    func extendDaysWork(minutes: Int? = nil) {
+        guard var day = today else { return }
+        let length = max(5, minutes ?? state.settings.extendWorkMinutes)
+        day.extendedUntil = now.adding(minutes: length)
+        day.windDownPromptedAt = nil
+        day.nextBreakDue = now.adding(minutes: BreakEngine.interval(state.settings, health: health))
+        updateDay(day)
+        windDownPrompt = false
+        save()
+        toast = "Working for another \(length) min."
     }
 
     func toggleOffToday() {
@@ -408,6 +723,8 @@ extension AppModel {
             day.end = now
             day.endSource = .manual
             if !state.offDays.contains(key) { state.offDays.append(key) }
+            windDownPrompt = false
+            lunchReminder = false
             toast = "Off today. No prompts."
         } else {
             day.end = nil
@@ -453,45 +770,104 @@ extension AppModel {
                    minutes: nil, meetingTitle: nil)
     }
 
+    /// Quick-start from the menu bar or the break hotkey.
+    func startBreak(kind: BreakKind) {
+        guard let exercise = ExerciseLibrary.forKind(kind, settings: state.settings).first else { return }
+        startBreak(exercise: exercise, kind: kind, plannedAt: now, minutes: nil,
+                   meetingTitle: nil)
+    }
+
     func startBreak(exercise: ExerciseDef, kind: BreakKind, plannedAt: Date,
-                    minutes: Int?, meetingTitle: String?) {
+                    minutes: Int?, meetingTitle: String?, endAt: Date? = nil,
+                    sourceEventID: String? = nil) {
+        if session != nil {
+            openSessionWindow()
+            return
+        }
         guard let day = today, day.start != nil, day.end == nil else {
             toast = "Start the day first."
             return
         }
         closePopover?()
         dismissOverlay()
-        let length = max(1, minutes ?? exercise.minutes(for: decision.gapMinutes ?? 60))
-        let event = BreakEvent(dayKey: todayKey(), exerciseID: exercise.id, kind: kind,
+        let requested = max(1, minutes ?? exercise.minutes(for: decision.gapMinutes ?? 60))
+        let endsAt = SessionTiming.end(start: now, requestedMinutes: requested, hardEnd: endAt)
+        guard endsAt.timeIntervalSince(now) >= 60 else {
+            toast = "Not enough time left for this block."
+            return
+        }
+        // The timer can be shorter than the requested block when a standing
+        // call is started late. Only the confirmed window can be credited.
+        let length = SessionTiming.confirmedMinutes(startedAt: now, endedAt: endsAt,
+                                                    plannedMinutes: requested)
+        let event = BreakEvent(dayKey: DayKey.make(now), exerciseID: exercise.id, kind: kind,
                                plannedAt: plannedAt,
                                escalationStep: decision.step.rawValue,
                                startedAt: now,
                                outcome: .planned,
                                minutes: length,
-                               needsConfirmation: state.settings.verification == .autoConfirm)
+                               needsConfirmation: true,
+                               sourceEventID: sourceEventID)
         state.breaks.append(event)
         dirty = true
-        sessionIdleSeconds = 0
-        sessionStepBaseline = latestSteps()
         session = BreakSession(id: event.id, eventID: event.id, exercise: exercise, kind: kind,
-                               startedAt: now, endsAt: now.adding(minutes: length),
+                               startedAt: now, endsAt: endsAt,
                                plannedAt: plannedAt, meetingTitle: meetingTitle,
                                isLunch: kind == .lunch)
-        sessionSecondsRemaining = length * 60
+        sessionSecondsRemaining = max(0, Int(endsAt.timeIntervalSince(now).rounded()))
         lastPromptedDue = nil
         lastOverlayDue = nil
         SoundPlayer.breakStart(enabled: state.settings.sounds)
-        requestWindow?(.session)
+        if state.settings.compactSessions, [.standingBlock, .walkingPad, .lunch].contains(kind) {
+            toast = "\(kind.shortTitle) started · \(length) min. The menu bar shows the countdown."
+        } else {
+            requestWindow?(.session)
+        }
         recomputeDecision()
     }
 
-    func takeStandingCall() {
-        guard let suggestion = decision.suggestedStandingCall ?? todayStandingSuggestion else { return }
+    func openSessionWindow() {
+        if session == nil, pendingConfirmation == nil { return }
+        requestWindow?(.session)
+    }
+
+    func takeStandingCall(as target: StandingTarget? = nil) {
+        guard var suggestion = standingSuggestionForDisplay else { return }
+        if let target { suggestion.target = target }
+        let ranLate = suggestion.event.end <= now
+        if ranLate && now.timeIntervalSince(suggestion.event.end) > 10 * 60 {
+            toast = "That standing block has ended."
+            return
+        }
+        let remaining = suggestion.minutesRemaining(at: now)
+        let lateMinutes = ranLate ? 5 : remaining
+        guard lateMinutes >= 2 else {
+            toast = "Only \(remaining) min left. Too short to start."
+            return
+        }
         let kind: BreakKind = suggestion.target == .pad ? .walkingPad : .standingBlock
-        guard let exercise = ExerciseLibrary.forKind(kind).first else { return }
-        let minutes = max(5, suggestion.event.minutes)
-        startBreak(exercise: exercise, kind: kind, plannedAt: suggestion.suggestAt,
-                   minutes: minutes, meetingTitle: suggestion.event.title)
+        guard let exercise = ExerciseLibrary.forKind(kind, settings: state.settings).first else { return }
+        // The block itself is the hard end: starting late leaves only what is
+        // left of it, and starting early still stops when the call ends. A
+        // meeting that ran late gets a short five-minute standing break.
+        startBreak(exercise: exercise, kind: kind, plannedAt: suggestion.event.start,
+                   minutes: max(2, lateMinutes), meetingTitle: suggestion.event.title,
+                   endAt: ranLate ? now.adding(minutes: 5) : suggestion.event.end,
+                   sourceEventID: suggestion.event.id)
+    }
+
+    /// "Not this one": hide this occurrence without recording a skipped break.
+    func dismissStandingCall() {
+        guard let suggestion = standingSuggestionForDisplay else { return }
+        if !state.dismissedStandingEventIDs.contains(suggestion.event.id) {
+            state.dismissedStandingEventIDs.append(suggestion.event.id)
+        }
+        state.dismissedStandingEventIDs = Array(state.dismissedStandingEventIDs.suffix(200))
+        lastStandingNoticeEventID = suggestion.event.id
+        notifications.clearStandingNotification(eventID: suggestion.event.id)
+        save()
+        toast = "Not this one. It won't be suggested again."
+        recomputeDecision()
     }
 
     func snoozeBreak() {
@@ -533,6 +909,7 @@ extension AppModel {
                                skipReason: reason,
                                minutes: 0)
         state.breaks.append(event)
+        if reason == .ateAtDesk { day.lunchSkipped = true }
         day.snoozeCount = 0
         day.snoozedUntil = nil
         day.longBlockHandledAt = now
@@ -540,6 +917,7 @@ extension AppModel {
         updateDay(day)
         dismissOverlay()
         closePopover?()
+        undo = UndoState(kind: .skipped(event), event: event)
         save()
         lastPromptedDue = nil
         lastOverlayDue = nil
@@ -547,145 +925,373 @@ extension AppModel {
         recomputeDecision()
     }
 
+    func skipLunchAtDesk() {
+        skipBreak(reason: .ateAtDesk, kind: .lunch)
+        lunchReminder = false
+    }
+
+    func startLunchNow() {
+        guard let exercise = ExerciseLibrary.forKind(.lunch, settings: state.settings).first else { return }
+        lunchReminder = false
+        startBreak(exercise: exercise, kind: .lunch, plannedAt: now,
+                   minutes: state.settings.lunchTargetMinutes, meetingTitle: nil)
+    }
+
+    /// The timer ending is not an end. The user confirms the end, and only then
+    /// does the confirmed window reach the statistics.
     func finishSessionTimeUp() {
         guard let active = session else { return }
         session = nil
         sessionSecondsRemaining = 0
         SoundPlayer.breakEnd(enabled: state.settings.sounds)
-        let idleAway = sessionIdleSeconds
-        let stepDelta = latestSteps().map { max(0, $0 - (sessionStepBaseline ?? $0)) } ?? 0
-        let duration = active.minutes * 60
-        let clearSignal = idleAway >= Double(duration) * 0.4 || stepDelta >= 60 || active.kind.isStanding
-        if state.settings.verification == .honorSystem {
-            pendingConfirmation = PendingConfirmation(eventID: active.eventID, kind: active.kind,
-                                                      minutes: active.minutes,
-                                                      prompt: "How did it go?")
-        } else if clearSignal {
-            completeBreak(eventID: active.eventID, outcome: .done, verifiedBy: .auto,
-                          minutes: active.minutes, kind: active.kind)
-        } else {
-            pendingConfirmation = PendingConfirmation(eventID: active.eventID, kind: active.kind,
-                                                      minutes: active.minutes,
-                                                      prompt: "Did you do it?")
+        let endedAt = min(now, active.effectiveEnd)
+        let minutes = SessionTiming.confirmedMinutes(startedAt: active.startedAt,
+                                                     endedAt: endedAt,
+                                                     pausedSeconds: active.pausedSeconds)
+        if let idx = state.breaks.firstIndex(where: { $0.id == active.eventID }) {
+            state.breaks[idx].endedAt = endedAt
+            state.breaks[idx].minutes = minutes
+            state.breaks[idx].needsConfirmation = true
+            state.breaks[idx].pausedSeconds = active.pausedSeconds
         }
-        closeSessionWindow()
+        pendingConfirmation = PendingConfirmation(eventID: active.eventID, kind: active.kind,
+                                                  startedAt: active.startedAt, endedAt: endedAt,
+                                                  minutes: minutes,
+                                                  prompt: endPrompt(kind: active.kind, at: endedAt))
+        confirmationsDeferredUntil = nil
+        save()
+        notifications.postSessionConfirmation(
+            title: "\(active.kind.title) finished",
+            body: "\(minutes) min. Confirm to count it, or discard it.",
+            eventID: active.eventID
+        )
         recomputeDecision()
     }
 
-    func endSession(early: Bool = false) {
+    /// Clicking Done or "I'm sitting down" is the end confirmation. It ends the
+    /// session early and counts the confirmed window so far.
+    func endSession() {
         guard let active = session else { return }
-        let elapsed = max(1, Int(now.timeIntervalSince(active.startedAt) / 60))
-        let minutes = early ? max(1, elapsed) : active.minutes
+        let endedAt = min(now, active.effectiveEnd)
+        let planned = max(1, Int((active.endsAt.timeIntervalSince(active.startedAt) / 60).rounded()))
+        let minutes = SessionTiming.confirmedMinutes(startedAt: active.startedAt,
+                                                      endedAt: endedAt,
+                                                      plannedMinutes: planned,
+                                                      pausedSeconds: active.pausedSeconds)
         session = nil
         sessionSecondsRemaining = 0
         SoundPlayer.breakEnd(enabled: state.settings.sounds)
-        if state.settings.verification == .honorSystem {
-            pendingConfirmation = PendingConfirmation(eventID: active.eventID, kind: active.kind,
-                                                      minutes: minutes, prompt: "Done?")
-        } else {
-            completeBreak(eventID: active.eventID, outcome: .done, verifiedBy: .confirm,
-                          minutes: minutes, kind: active.kind)
-        }
+        completeBreak(eventID: active.eventID, outcome: .done, verifiedBy: .confirm,
+                      minutes: minutes, kind: active.kind, endedAt: endedAt,
+                      pausedSeconds: active.pausedSeconds)
+        toast = "\(active.kind.title) · \(minutes) min counted."
+        notifications.clearSessionNotifications()
         closeSessionWindow()
         recomputeDecision()
     }
 
+    /// A deliberate no-credit end, distinct from ending early and counting.
     func abandonSession() {
         guard let active = session else { return }
         session = nil
         sessionSecondsRemaining = 0
-        pendingConfirmation = PendingConfirmation(eventID: active.eventID, kind: active.kind,
-                                                  minutes: 0, prompt: "You stopped early.")
+        pendingConfirmation = nil
+        if let event = state.breaks.first(where: { $0.id == active.eventID }) {
+            undo = UndoState(kind: .discarded(event), event: event)
+        }
+        resolveBreak(eventID: active.eventID, outcome: .skipped, verifiedBy: nil,
+                     minutes: 0, kind: active.kind, skipReason: .notFeelingIt,
+                     endedAt: now)
+        toast = "Session stopped. Nothing counted."
+        notifications.clearSessionNotifications()
         closeSessionWindow()
         recomputeDecision()
     }
 
+    func pauseSession() {
+        guard var active = session else { return }
+        let transition = SessionReducer.reduce(active.snapshot, .pause, now: now)
+        guard transition.outcome == .paused else { return }
+        active.pausedAt = now
+        session = active
+        sessionSecondsRemaining = active.secondsRemaining(at: now)
+        toast = "Paused. The clock is stopped."
+    }
+
+    func resumeSession() {
+        guard var active = session, let pausedAt = active.pausedAt else { return }
+        active.pausedSeconds += max(0, now.timeIntervalSince(pausedAt))
+        active.pausedAt = nil
+        let transition = SessionReducer.reduce(active.snapshot, .resume, now: now)
+        _ = transition
+        session = active
+        sessionSecondsRemaining = active.secondsRemaining(at: now)
+        toast = "Resumed."
+    }
+
+    /// "+5 min" moves the end and keeps the same session.
+    func extendSession(minutes: Int = 5) {
+        guard var active = session else { return }
+        active.endsAt = active.endsAt.addingTimeInterval(TimeInterval(max(1, minutes) * 60))
+        session = active
+        sessionSecondsRemaining = active.secondsRemaining(at: now)
+        if let idx = state.breaks.firstIndex(where: { $0.id == active.eventID }) {
+            state.breaks[idx].minutes += max(1, minutes)
+        }
+        dirty = true
+        toast = "Added \(minutes) min."
+    }
+
     func confirmPending(done: Bool, reason: SkipReason = .notFeelingIt) {
-        guard let pending = pendingConfirmation else { return }
+        guard let pending = pendingConfirmation else {
+            restorePendingConfirmation()
+            return
+        }
         pendingConfirmation = nil
+        confirmationsDeferredUntil = nil
         if done {
             completeBreak(eventID: pending.eventID, outcome: .done, verifiedBy: .confirm,
-                          minutes: pending.minutes, kind: pending.kind)
+                          minutes: pending.minutes, kind: pending.kind,
+                          endedAt: pending.endedAt)
+            toast = "\(pending.kind.title) · \(pending.minutes) min counted."
         } else {
+            if let event = state.breaks.first(where: { $0.id == pending.eventID }) {
+                undo = UndoState(kind: .discarded(event), event: event)
+            }
             resolveBreak(eventID: pending.eventID, outcome: .skipped,
-                         verifiedBy: nil, minutes: 0, kind: pending.kind, skipReason: reason)
+                         verifiedBy: nil, minutes: 0, kind: pending.kind,
+                         skipReason: reason, endedAt: pending.endedAt)
+            toast = "Not counted."
+        }
+        notifications.clearSessionNotifications()
+        closeSessionWindow()
+        save()
+        restorePendingConfirmation()
+        recomputeDecision()
+    }
+
+    /// Resolve one ending from the confirmation inbox, on the day it happened.
+    func confirmUnresolved(eventID: String, done: Bool) {
+        guard let event = state.breaks.first(where: { $0.id == eventID }),
+              let endedAt = event.endedAt else { return }
+        if pendingConfirmation?.eventID == eventID {
+            pendingConfirmation = nil
+        }
+        if done {
+            completeBreak(eventID: eventID, outcome: .done, verifiedBy: .confirm,
+                          minutes: event.minutes, kind: event.kind, endedAt: endedAt,
+                          pausedSeconds: event.pausedSeconds ?? 0)
+            toast = "\(event.kind.title) · \(event.minutes) min counted."
+        } else {
+            resolveBreak(eventID: eventID, outcome: .skipped, verifiedBy: nil,
+                         minutes: 0, kind: event.kind, skipReason: .unconfirmed,
+                         endedAt: endedAt)
+            toast = "Not counted."
+        }
+        notifications.clearSessionNotifications()
+        save()
+        restorePendingConfirmation()
+        recomputeDecision()
+    }
+
+    private func endPrompt(kind: BreakKind, at date: Date) -> String {
+        kind.confirmationPrompt(at: date)
+    }
+
+    /// Undo the last skip or discard. The event's counters are restored, and a
+    /// discarded session becomes a confirmation again instead of disappearing.
+    func undoLast() {
+        guard let undo else { return }
+        self.undo = nil
+        let event = undo.event
+        switch undo.kind {
+        case .skipped:
+            state.breaks.removeAll { $0.id == event.id }
+            if var day = state.day(event.dayKey), event.kind == .lunch {
+                day.lunchSkipped = false
+                updateDay(day)
+            }
+            toast = "Skip undone."
+        case .discarded, .deleted:
+            if let idx = state.breaks.firstIndex(where: { $0.id == event.id }) {
+                state.breaks[idx] = event
+            } else {
+                state.breaks.append(event)
+            }
+            if var day = state.day(event.dayKey) {
+                day.lunchSkipped = false
+                updateDay(day)
+            }
+            if event.startedAt != nil, event.endedAt != nil {
+                pendingConfirmation = nil
+                restorePendingConfirmation()
+            }
+            toast = "Restored. Confirm it if it counted."
         }
         save()
         recomputeDecision()
     }
 
     private func completeBreak(eventID: String, outcome: BreakOutcome, verifiedBy: VerifiedBy,
-                               minutes: Int, kind: BreakKind) {
+                               minutes: Int, kind: BreakKind, endedAt: Date? = nil,
+                               pausedSeconds: TimeInterval = 0) {
         resolveBreak(eventID: eventID, outcome: outcome, verifiedBy: verifiedBy,
-                     minutes: minutes, kind: kind, skipReason: nil)
+                     minutes: minutes, kind: kind, skipReason: nil, endedAt: endedAt,
+                     pausedSeconds: pausedSeconds)
     }
 
+    /// Resolve the event on the day it belongs to, not on whatever day is open
+    /// now. A session that started before midnight still credits its own day.
     private func resolveBreak(eventID: String, outcome: BreakOutcome, verifiedBy: VerifiedBy?,
-                              minutes: Int, kind: BreakKind, skipReason: SkipReason?) {
-        guard var day = today else { return }
-        if let idx = state.breaks.firstIndex(where: { $0.id == eventID }) {
-            state.breaks[idx].endedAt = now
-            state.breaks[idx].outcome = outcome
-            state.breaks[idx].verifiedBy = verifiedBy
-            state.breaks[idx].minutes = minutes
-            state.breaks[idx].needsConfirmation = false
-            state.breaks[idx].skipReason = skipReason
+                              minutes: Int, kind: BreakKind, skipReason: SkipReason?,
+                              endedAt: Date? = nil, pausedSeconds: TimeInterval = 0) {
+        let resolvedAt = endedAt ?? now
+        guard let idx = state.breaks.firstIndex(where: { $0.id == eventID }) else { return }
+        let eventKey = state.breaks[idx].dayKey
+        let eventKind = state.breaks[idx].kind
+        state.breaks[idx].endedAt = resolvedAt
+        state.breaks[idx].outcome = outcome
+        state.breaks[idx].verifiedBy = verifiedBy
+        state.breaks[idx].minutes = minutes
+        state.breaks[idx].needsConfirmation = false
+        state.breaks[idx].skipReason = skipReason
+        state.breaks[idx].pausedSeconds = pausedSeconds
+
+        guard var day = state.day(eventKey) else {
+            state.days.append(WorkDay(dayKey: eventKey,
+                                      date: DayKey.date(from: eventKey) ?? resolvedAt,
+                                      targets: state.settings.targets))
+            state.days.sort { $0.dayKey < $1.dayKey }
+            return resolveBreakAfterDayInsert(eventID: eventID, outcome: outcome,
+                                              minutes: minutes, kind: eventKind,
+                                              resolvedAt: resolvedAt, eventKey: eventKey)
         }
+
         if outcome == .done {
-            switch kind {
-            case .standingBlock, .walkingPad, .balanceBoard:
-                day.standingMinutes += minutes
-                if kind == .walkingPad { day.walkingMinutes += minutes }
-            case .lunch:
-                day.lunchMinutes = max(day.lunchMinutes, minutes)
-            case .boxBreathing, .squats, .standUpStretch, .matMobility, .gripSets:
-                day.standingMinutes += max(1, minutes / 2)
+            BreakAccount.credit(minutes: minutes, kind: eventKind, to: &day)
+            if eventKey == todayKey() {
+                day.seatedMinutes = 0
+                day.seatedSince = now
+                day.lastBreakEnd = resolvedAt
+                day.lastBreakKind = eventKind
+                day.longBlockHandledAt = now
+                day.snoozeCount = 0
+                day.snoozedUntil = nil
+                day.nextBreakDue = now.adding(minutes: BreakEngine.interval(state.settings, health: health))
             }
-            day.seatedMinutes = 0
-            day.seatedSince = now
-            day.lastBreakEnd = now
-            day.lastBreakKind = kind
-            day.longBlockHandledAt = now
-            day.snoozeCount = 0
-            day.snoozedUntil = nil
-            day.nextBreakDue = now.adding(minutes: BreakEngine.interval(state.settings, health: health))
-            if kind == .lunch && state.settings.checkInAfterLunch,
-               state.checkIns(on: todayKey()).count < 2,
-               now.hour >= 12 {
+            updateDay(day, markDirty: true)
+            if eventKind == .lunch && eventKey == todayKey()
+                && state.settings.checkInAfterLunch
+                && state.checkIns(on: todayKey()).count < 2
+                && now.hour >= 12 {
                 requestWindow?(.checkIn)
             }
         } else if outcome == .skipped {
-            day.longBlockHandledAt = now
-            day.nextBreakDue = now.adding(minutes: 15)
-            day.snoozeCount = 0
-            day.snoozedUntil = nil
+            if eventKey == todayKey() {
+                day.longBlockHandledAt = now
+                day.nextBreakDue = now.adding(minutes: 15)
+                day.snoozeCount = 0
+                day.snoozedUntil = nil
+            }
+            updateDay(day, markDirty: true)
+        } else {
+            updateDay(day, markDirty: true)
         }
-        updateDay(day)
         save()
+        invalidateMetricsCache()
         lastPromptedDue = nil
         lastOverlayDue = nil
     }
 
-    func dismissBreakPrompt() {
-        dismissOverlay()
+    /// A missing day is rare (manual entry on a fresh install). Append, then
+    /// apply the same credit path.
+    private func resolveBreakAfterDayInsert(eventID: String, outcome: BreakOutcome,
+                                            minutes: Int, kind: BreakKind,
+                                            resolvedAt: Date, eventKey: String) {
+        guard outcome == .done, var day = state.day(eventKey) else { return }
+        BreakAccount.credit(minutes: minutes, kind: kind, to: &day)
+        updateDay(day, markDirty: true)
+        save()
+        invalidateMetricsCache()
     }
 
-    private func latestSteps() -> Int? {
-        state.latestHealthSample()?.steps ?? health.steps
+    // MARK: Manual sessions
+
+    /// Add a past session by hand. It is marked manual, confirmed, and credited
+    /// to the chosen day exactly once.
+    func addManualBreak(dayKey: String, kind: BreakKind, startedAt: Date, minutes: Int) {
+        let length = max(1, minutes)
+        let endedAt = startedAt.addingTimeInterval(TimeInterval(length * 60))
+        var event = BreakEvent(dayKey: dayKey, exerciseID: kind.rawValue, kind: kind,
+                               plannedAt: startedAt, startedAt: startedAt, endedAt: endedAt,
+                               outcome: .done, verifiedBy: .confirm, minutes: length,
+                               needsConfirmation: false, isManual: true)
+        event.id = IDGen.make("manual")
+        state.breaks.append(event)
+        var day = state.day(dayKey) ?? WorkDay(dayKey: dayKey,
+                                               date: DayKey.date(from: dayKey) ?? startedAt,
+                                               targets: state.settings.targets)
+        BreakAccount.credit(minutes: length, kind: kind, to: &day)
+        day.lastBreakKind = kind
+        day.lastBreakEnd = endedAt
+        updateDay(day, markDirty: true)
+        save()
+        invalidateMetricsCache()
+        toast = "Added \(kind.shortTitle) · \(length) min."
+    }
+
+    func deleteBreak(id: String) {
+        guard let event = state.breaks.first(where: { $0.id == id }) else { return }
+        if event.outcome == .done, var day = state.day(event.dayKey) {
+            BreakAccount.revert(minutes: event.minutes, kind: event.kind, from: &day)
+            updateDay(day, markDirty: true)
+        }
+        state.breaks.removeAll { $0.id == id }
+        undo = UndoState(kind: .deleted(event), event: event)
+        save()
+        invalidateMetricsCache()
+        toast = "Session deleted."
+    }
+
+    func updateBreak(id: String, minutes: Int) {
+        guard var event = state.breaks.first(where: { $0.id == id }) else { return }
+        let length = max(1, minutes)
+        if var day = state.day(event.dayKey) {
+            if event.outcome == .done {
+                BreakAccount.revert(minutes: event.minutes, kind: event.kind, from: &day)
+            }
+            event.minutes = length
+            if let start = event.startedAt {
+                event.endedAt = start.addingTimeInterval(TimeInterval(length * 60))
+            }
+            if event.outcome == .done {
+                BreakAccount.credit(minutes: length, kind: event.kind, to: &day)
+            }
+            updateDay(day, markDirty: true)
+        }
+        if let idx = state.breaks.firstIndex(where: { $0.id == id }) {
+            state.breaks[idx] = event
+        }
+        save()
+        invalidateMetricsCache()
+        toast = "Session updated."
+    }
+
+    func dismissBreakPrompt() {
+        dismissOverlay()
     }
 }
 
 // MARK: - Session window plumbing
 
 extension AppModel {
-    var sessionWindowOpen: Bool { session != nil }
+    var sessionWindowOpen: Bool { session != nil || pendingConfirmation != nil }
 
     func closeSessionWindow() {
         NSApp.windows.first { $0.identifier?.rawValue == "dayline.session" }?.close()
     }
 
     func showOverlay() {
-        requestWindow?(.session)
         NotificationCenter.default.post(name: .daylineShowOverlay, object: nil)
     }
 
@@ -867,30 +1473,102 @@ extension AppModel {
         guard calendarService.authorized else { return }
         if !force && now.timeIntervalSince(lastCalendarRefresh) < 120 { return }
         lastCalendarRefresh = now
-        let start = DayKey.startOfDay(now).adding(days: -1)
-        let end = DayKey.startOfDay(now).adding(days: 1)
+
+        // The meeting analysis needs last week for the like-for-like comparison
+        // and next week for the forecast, so the everyday window is wider than
+        // the day plan's yesterday/today/tomorrow.
+        let thisMonday = DayKey.monday(of: now)
+        let start = thisMonday.adding(days: -7)
+        let end = thisMonday.adding(days: 14)
         let events = calendarService.fetch(from: start, to: end, selectedIDs: state.settings.selectedCalendarIDs)
+        mergeCalendarEvents(events, clearingFrom: start, to: end)
+
+        // One-time history: weeks before the app was used are read from the
+        // calendar once, frozen, and then never touched again.
+        if state.meetingHistoryBackfilledAt == nil {
+            let historyStart = thisMonday.adding(days: -7 * 52)
+            let historyEnd = thisMonday
+            if historyStart < historyEnd {
+                let history = calendarService.fetch(from: historyStart, to: historyEnd,
+                                                    selectedIDs: state.settings.selectedCalendarIDs)
+                mergeCalendarEvents(history, clearingFrom: nil, to: historyEnd)
+            }
+            state.meetingHistoryBackfilledAt = now
+            dirty = true
+        }
+
+        if Meetings.freezeCompletedWeeks(in: &state, now: now) {
+            dirty = true
+        }
+
+        let todayKey = self.todayKey()
+        let dayEvents = state.calendarSnapshots[todayKey] ?? []
+        if var current = today, current.start != nil {
+            let plan = Planner.plan(events: dayEvents, date: now, settings: state.settings)
+            let meetings = plan?.meetingMinutes ?? 0
+            let longest = plan?.longestBackToBackMinutes ?? 0
+            if current.meetingMinutes != meetings || current.longestBackToBackMinutes != longest {
+                current.meetingMinutes = meetings
+                current.longestBackToBackMinutes = longest
+                updateDay(current)
+            }
+        }
+        recomputeDecision()
+        rebuildMeetingAnalysis()
+    }
+
+    /// Groups fetched events by start day. When `clearingFrom` is set every
+    /// day in the window is written, including empty ones, so a deleted event
+    /// does not linger. History backfill only adds days that had events.
+    private func mergeCalendarEvents(_ events: [CalendarEvent], clearingFrom: Date?, to end: Date) {
         var grouped: [String: [CalendarEvent]] = [:]
         for event in events {
             let key = DayKey.make(event.start)
             grouped[key, default: []].append(event)
         }
-        for (key, list) in grouped {
-            state.setPlanEvents(list.sorted { $0.start < $1.start }, for: key)
+
+        if let start = clearingFrom {
+            var day = DayKey.startOfDay(start)
+            let last = DayKey.startOfDay(end)
+            while day <= last {
+                let key = DayKey.make(day)
+                let list = (grouped[key] ?? []).sorted { $0.start < $1.start }
+                if state.calendarSnapshots[key] != list {
+                    state.setPlanEvents(list, for: key)
+                    dirty = true
+                }
+                day = day.adding(days: 1)
+            }
+        } else {
+            for (key, list) in grouped {
+                let sorted = list.sorted { $0.start < $1.start }
+                if state.calendarSnapshots[key] != sorted {
+                    state.setPlanEvents(sorted, for: key)
+                    dirty = true
+                }
+            }
         }
-        let todayKey = self.todayKey()
-        if grouped[todayKey] == nil, var day = today, day.start != nil {
-            day.meetingMinutes = 0
-            updateDay(day)
-        }
-        if let dayEvents = grouped[todayKey] {
-            var day = today ?? WorkDay(dayKey: todayKey, date: now, targets: state.settings.targets)
-            let plan = Planner.plan(events: dayEvents, date: now, settings: state.settings)
-            day.meetingMinutes = plan?.meetingMinutes ?? 0
-            day.longestBackToBackMinutes = plan?.longestBackToBackMinutes ?? 0
-            updateDay(day)
-        }
-        recomputeDecision()
+    }
+}
+
+// MARK: - Meetings
+
+extension AppModel {
+    func rebuildMeetingAnalysis() {
+        let analysis = Meetings.analyze(state: state, now: now)
+        meetingAnalysis = analysis
+        meetingWarning = analysis.warning
+        onMeetingLoadChanged?()
+        // Sample data is a preview, not the user's calendar, so never notify
+        // about it and never mark a real week as already warned.
+        guard !state.settings.showDemoData else { return }
+        guard let warning = analysis.warning else { return }
+        guard state.meetingWarningNotifiedWeek != warning.weekKey else { return }
+        state.meetingWarningNotifiedWeek = warning.weekKey
+        dirty = true
+        notifications.postMeetingLoadWarning(
+            body: "Next week has \(String(format: "%.1f", warning.occupiedHours)) h of meetings. "
+                + "That is \(Int(warning.loadPercent.rounded()))% of a 40-hour week.")
     }
 }
 
@@ -921,6 +1599,7 @@ extension AppModel {
                 await MainActor.run { apply(result) }
             } catch {
                 await MainActor.run {
+                    DaylineLog.garmin.error("Sync failed: \(error.localizedDescription, privacy: .public)")
                     state.settings.garmin.lastError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                     garminBusy = false
                     health.isOffline = true
@@ -930,6 +1609,7 @@ extension AppModel {
     }
 
     func apply(_ sync: GarminSync) {
+        DaylineLog.garmin.info("Sync applied: \(sync.samples.count) samples, \(sync.daily.count) daily, \(sync.warnings.count) warnings")
         garminBusy = false
         state.settings.garmin.lastError = nil
         if let tokens = sync.tokens { Keychain.set(tokens, account: "garmin.tokens") }
@@ -955,10 +1635,15 @@ extension AppModel {
         state.healthSamples.sort { $0.at < $1.at }
         state.healthDaily.sort { $0.dayKey < $1.dayKey }
         state.lastGarminSync = sync.fetchedAt
+        state.lastDeviceSync = sync.lastDeviceSync
+        state.lastGarminWarnings = sync.warnings
         health = snapshotHealth()
         health.isOffline = false
         lastSyncedText = relativeSyncText()
         lastGarminSync = now
+        if let warning = sync.warnings.first {
+            toast = "Garmin: \(warning)"
+        }
         save()
         recomputeDecision()
     }
@@ -1033,6 +1718,8 @@ extension AppModel {
                               hrvStatus: daily?.hrvStatus,
                               bodyBatteryWake: daily?.bodyBatteryWake,
                               lastSyncedAt: state.lastGarminSync,
+                              lastDeviceSync: state.lastDeviceSync,
+                              warnings: state.lastGarminWarnings,
                               isOffline: state.settings.garmin.connected == false || state.lastGarminSync == nil)
     }
 
@@ -1128,8 +1815,16 @@ extension AppModel {
         let week = InsightPeriod.week(containing: now.adding(days: -1))
         let label = DayKey.make(week.start)
         guard state.lastWeeklyInsightWeek != label else { return }
-        guard DayKey.weekday(now) == 6 || DayKey.weekday(now) == 7 else { return }
+        let weekday = DayKey.weekday(now)
+        let endOfWeek = weekday == 1 || weekday == 6 || weekday == 7
+        guard endOfWeek, now.hour >= 15 else { return }
         guard state.journal.count >= 3 else { return }
+        // Record the attempt before the request so a failed call is not retried
+        // every hour for the rest of the weekend.
+        state.lastWeeklyInsightWeek = label
+        state.lastWeeklyInsightAt = now
+        dirty = true
+        saveSoon()
         runInsights(period: week)
     }
 
@@ -1142,21 +1837,19 @@ extension AppModel {
 
 extension AppModel {
     func updateSettings(_ mutate: (inout AppSettings) -> Void) {
+        let previousCalendars = state.settings.selectedCalendarIDs
         mutate(&state.settings)
+        if previousCalendars != state.settings.selectedCalendarIDs {
+            state.meetingHistoryBackfilledAt = nil
+        }
         SettingsRef.ignoreBundleIDs = state.settings.micIgnoreBundleIDs
-        applyAppearance()
+        notifications.configure(snoozeMinutes: state.settings.snoozeMinutes)
+        _ = breakHotKeys.register(state.settings.breakHotkey)
         dirty = true
         save()
         recomputeDecision()
+        rebuildMeetingAnalysis()
         onDecisionChanged?()
-    }
-
-    func applyAppearance() {
-        switch state.settings.appearance {
-        case .system: NSApp.appearance = nil
-        case .light: NSApp.appearance = NSAppearance(named: .aqua)
-        case .dark: NSApp.appearance = NSAppearance(named: .darkAqua)
-        }
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {
@@ -1171,6 +1864,10 @@ extension AppModel {
             self?.openJournal()
         }
         _ = hotKeys.register(state.settings.hotkey)
+        breakHotKeys.onPress = { [weak self] in
+            self?.startBreakNow()
+        }
+        _ = breakHotKeys.register(state.settings.breakHotkey)
     }
 
     func reRegisterHotKey() {
@@ -1194,34 +1891,163 @@ extension AppModel {
 
     func seedDemoData() {
         DemoData.seed(into: &state)
+        _ = Meetings.freezeCompletedWeeks(in: &state, now: now)
+        invalidateMetricsCache()
         save()
+        rebuildMeetingAnalysis()
         toast = "Sample year loaded."
     }
 
     func clearData() {
         DemoData.clearSampleData(from: &state)
+        invalidateMetricsCache()
         save()
+        rebuildMeetingAnalysis()
         toast = "Data cleared."
     }
 
     func save() {
         dirty = false
         lastSaved = now
-        store.save(state)
+        let ok = store.save(state)
+        if !ok {
+            saveError = store.lastSaveError
+            let message = store.lastSaveError ?? "unknown"
+            DaylineLog.store.error("Save failed: \(message, privacy: .public)")
+        } else {
+            saveError = nil
+            saveErrorShown = false
+        }
+        if store.backupIfNeeded(state, now: now) {
+            state.lastBackupAt = now
+        }
+    }
+
+    /// Periodic saves only touch the disk when something actually changed.
+    func saveIfNeeded() {
+        guard dirty else { return }
+        saveSoon()
+    }
+
+    /// Encode on the main thread, write off it. Failures surface on the next
+    /// tick instead of blocking the menu bar behind disk I/O.
+    func saveSoon() {
+        dirty = false
+        lastSaved = now
+        store.saveSoon(state)
+    }
+
+    func flushAndSave() {
+        if let active = state.activeTalkSession {
+            finishTalkSession(active, refresh: false)
+        }
+        if dirty { save() }
+        store.flush()
     }
 
     func updateDay(_ day: WorkDay) {
+        updateDay(day, markDirty: true)
+    }
+
+    func updateDay(_ day: WorkDay, markDirty: Bool) {
         if let idx = state.days.firstIndex(where: { $0.dayKey == day.dayKey }) {
+            if state.days[idx] == day { return }
             state.days[idx] = day
         } else {
             state.days.append(day)
         }
         state.days.sort { $0.dayKey < $1.dayKey }
-        dirty = true
+        if markDirty { dirty = true }
+        invalidateMetricsCache()
+    }
+
+    /// Same as `updateDay` but never marks the state dirty for a no-op.
+    func updateDayIfChanged(_ day: WorkDay) {
+        if let idx = state.days.firstIndex(where: { $0.dayKey == day.dayKey }),
+           state.days[idx] == day {
+            return
+        }
+        updateDay(day, markDirty: true)
+    }
+
+    func invalidateMetricsCache() {
+        cachedTodayMetrics = nil
+        cachedMetricsKey = nil
+    }
+
+    func refreshTodayMetricsCache() {
+        let key = todayKey()
+        cachedTodayMetrics = Summarizer.metrics(dayKey: key, state: state)
+        cachedMetricsKey = key
     }
 
     func dismissToast() {
         toast = nil
+    }
+
+    // MARK: Data safety
+
+    func backupNow() {
+        if store.backupNow(state) {
+            state.lastBackupAt = now
+            dirty = true
+            toast = "Backup written."
+        } else {
+            toast = store.lastSaveError ?? "Backup failed."
+        }
+    }
+
+    func restoreBackup() {
+        guard let restored = store.restoreBackup() else {
+            toast = "No backup to restore yet."
+            return
+        }
+        state = restored
+        invalidateMetricsCache()
+        SettingsRef.ignoreBundleIDs = state.settings.micIgnoreBundleIDs
+        recomputeDecision()
+        rebuildMeetingAnalysis()
+        onDecisionChanged?()
+        toast = "Backup restored."
+    }
+
+    func requestNotificationPermission() {
+        notifications.requestPermission()
+    }
+
+    func exportDiagnostics() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Save here"
+        panel.message = "A plain-text diagnostics file. No journal text or calendar titles."
+        if panel.runModal() == .OK, let url = panel.url {
+            if let file = store.exportDiagnostics(state, to: url) {
+                toast = "Diagnostics saved as \(file.lastPathComponent)."
+            } else {
+                toast = "Could not write diagnostics."
+            }
+        }
+    }
+
+    // MARK: Onboarding
+
+    func advanceOnboarding() {
+        guard let step = onboardingStep else { return }
+        if step >= 2 {
+            completeOnboarding()
+        } else {
+            onboardingStep = step + 1
+        }
+    }
+
+    func completeOnboarding() {
+        onboardingStep = nil
+        state.settings.hasCompletedOnboarding = true
+        save()
+        requestCalendarIfNeeded()
+        syncGarminIfPossible(force: false)
     }
 }
 

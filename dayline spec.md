@@ -24,8 +24,8 @@ The day runs as one loop: plan in the morning, nudge through the day, reflect at
 1. **Day starts.** Inside your set work hours, the first Mac activity starts the day. A manual Start day overrides it.
 2. **Morning plan.** The app reads today's calendar and last night's sleep, HRV and Body Battery. It sets today's targets and drafts a break plan, a protected lunch window and the calls to take standing. A quick check-in asks for mood and energy.
 3. **Through the day.** The break engine re-plans every few minutes. When a break is due and you are free, it escalates from menu bar hint to notification to full-screen overlay.
-4. **Breaks.** Each break opens a guided session. It is then confirmed by auto-detection or by you, depending on the verification setting.
-5. **Calls.** Before a call that matches a standing rule, the app suggests the standing desk or walking pad. It does not interrupt during the call.
+4. **Breaks.** Each break opens a guided session. You confirm the start when you begin and the end when you finish; only that window counts.
+5. **Calls.** Before a call that matches a standing rule, the app suggests the standing desk or walking pad. The suggestion stays available during the call, but it does not interrupt. Start late and only the remaining time is credited.
 6. **Lunch.** The app protects a 30+ minute meeting-free window around midday and confirms you were away from the Mac.
 7. **Free notes.** A global hotkey opens a journal entry at any time.
 8. **Wind-down.** At 17:15, or when the last meeting ends if that is later, a gentle prompt opens the end-of-day reflection while you are still at the desk. Missed it? The next morning offers “Wrap up yesterday?” for the previous workday only. End day and Off today are always in the menu bar.
@@ -55,7 +55,7 @@ The engine decides when the next break happens and what kind it is. You set targ
 | Stress level | Garmin | Pick breathing vs movement |
 | Body Battery | Garmin | Pick intensity |
 | Sleep score and overnight HRV | Garmin | Set the day's intensity |
-| Standing minutes so far | Your confirmations + walking-pad steps | Progress to daily target |
+| Standing minutes so far | Your confirmed standing and walking sessions, plus short away-from-the-Mac time | Progress to daily target |
 
 **How it decides**
 
@@ -87,9 +87,9 @@ Every break is fully guided: an on-screen session with an animation or timer, op
 
 **Exercise library.** Exercises are data, not code: name, equipment, length, intensity, steps and guidance type. That makes it easy to add new ones later.
 
-## Escalation and verification
+## Escalation and confirmation
 
-A due break gets louder in three steps until you act. Whether it counts as done depends on the verification mode you pick in settings.
+A due break gets louder in three steps until you act. A session is never counted from the plan alone: the start is your action and the end needs your confirmation.
 
 **Escalation (defaults, editable)**
 
@@ -105,14 +105,14 @@ A due break gets louder in three steps until you act. Whether it counts as done 
 - **Snooze limit.** Up to 2 snoozes per break, then only Start or Skip.
 - **Skip asks why** (busy, not feeling it, already moved). Reasons feed the summaries.
 
-**Verification modes**
+**Two confirmations**
 
-- **Auto + confirm.** The app checks Mac idle time and Garmin steps and heart rate during the break window. Clear signal → logged as done. Unclear → one-tap “Did you do it?” afterwards.
-- **Honor system.** You tap Done or Skip. Nothing is detected.
+- **Start.** Nothing runs until you press Start, Start standing, or a notification action. A suggestion sits in the menu bar and the plan without counting.
+- **End.** When the timer ends, the app asks whether the session really ended. “Count it” credits the actual start-to-end window; “Don’t count” discards it. Pressing Done, “I’m sitting down” or “I’m back” is itself the end confirmation.
 
-Lunch is a special case in both modes: it needs about 30 minutes of Mac idle time, or your confirmation.
+A standing call started late is capped at the end of the call. A 45-minute block started at 08:15 can credit 08:15–08:45 at most. The planned block is never credited in place of that window.
 
-Walking-pad sessions are a special case too: they are verified by the timer and your confirmation. Wrist-based step counts undercount when your hands rest on the keyboard, so Garmin heart rate is only a weak backup signal.
+Idle time and Garmin steps can inform the break engine, but they cannot silently turn a suggestion into standing minutes. Closing the session window ends it with no credit.
 
 ## Calendar and standing-call rules
 
@@ -125,7 +125,7 @@ The app reads your Google Workspace calendar through macOS Calendar (EventKit), 
 
 **Standing-call rules**
 
-Rules decide which calls get a standing or walking-pad suggestion 2 minutes before they start. A call gets a suggestion when any include rule matches and no exclude rule matches. Exclude rules always win.
+Rules decide which calls get a standing or walking-pad suggestion 2 minutes before they start, and the suggestion stays available while the call runs. A call gets a suggestion when any include rule matches and no exclude rule matches. Exclude rules always win.
 
 | Type | Rule | Example |
 | --- | --- | --- |
@@ -135,7 +135,7 @@ Rules decide which calls get a standing or walking-pad suggestion 2 minutes befo
 | Include | Recurring events | Only recurring meetings |
 | Exclude | Title contains | “workshop”, “design review” |
 
-Each include rule chooses standing desk, walking pad, or either. A matching call counts towards the standing target once confirmed.
+Each include rule chooses standing desk, walking pad, or either. A matching call counts towards the standing target only after you start it and confirm the end; the calendar event alone never counts.
 
 ## Garmin integration
 
@@ -147,8 +147,8 @@ Garmin data comes from your own Garmin Connect account through the same unoffici
 | --- | --- | --- |
 | Stress level (current + today's curve) | Every 15 min | Breathing vs movement |
 | Body Battery (current + today) | Every 15 min | Break intensity |
-| Steps (intraday) | Every 15 min | Verifying movement breaks (not walking pad), inactivity |
-| Heart rate (intraday) | Every 15 min | Verification |
+| Steps (intraday) | Every 15 min | Inactivity context (never a substitute for confirmation) |
+| Heart rate (intraday) | Every 15 min | Stress and recovery context |
 | Sleep score and duration | Once in the morning | Day plan intensity |
 | Overnight HRV status | Once in the morning | Day plan intensity |
 
@@ -238,6 +238,17 @@ A GitHub-style grid of the last 12 months: one square per workday, 52 week colum
 
 See it in [prototype v4](https://claude.ai/artifact/1s7cwbKGG2iwcc2LkzUgdJ#year).
 
+**Meeting load** (Meetings tab in Summaries)
+
+Only meetings with at least one other participant count. Solo focus blocks never do. Weeks run Monday to Friday, and occupied hours are the union of meeting intervals, so a double-booking counts once. Load is occupied time over a fixed 40-hour week.
+
+- Current week: accepted meetings, tentative meetings, occupied hours, projected load and conflicts.
+- This week vs last week: completed weekdays only, compared with the same weekdays last week.
+- Next week: occupied hours, meeting count, conflicts and a warning when a configurable hour or load limit is crossed.
+- Weekly history: a bar per week, backfilled from the calendar and frozen when each week ends.
+- Exceptions: solo blocks, all-day, free, declined, cancelled and unanswered events that were left out.
+- Detected calls: camera or microphone activity in Slack, Google Meet, Zoom, Teams and similar apps. A call of at least two minutes replaces the scheduled block when it overlaps a meeting; the rest counts as an ad-hoc call.
+
 **Goals and streaks**
 
 | Goal | Default | Streak counts when |
@@ -294,7 +305,7 @@ The app lives in the menu bar. It has no Dock icon and opens windows only for se
 **Settings tabs**
 
 - **Schedule:** work hours per weekday, auto-detect on/off, wind-down time (default 17:15), days off.
-- **Breaks:** targets, intervals, escalation timings, snooze limit, Focus mode lengths, microphone ignore list, verification mode.
+- **Breaks:** targets, intervals, escalation timings, snooze limit, Focus mode lengths, microphone ignore list. Session confirmation is fixed: start and end are always yours.
 - **Equipment:** add, remove, disable items and their exercises.
 - **Calendar:** which calendars count, long-block thresholds, standing-call rules.
 - **Garmin:** sign in, sign out, sync status, stress thresholds.
@@ -327,7 +338,7 @@ Signals flow left to right into the break engine; only the insights job sends da
 | Entity | Key fields |
 | --- | --- |
 | WorkDay | date, start, end, start/end source (auto, manual), off day, targets |
-| BreakEvent | type, planned at, escalation step reached, start, end, outcome (done, skipped, snoozed), skip reason, verified by (auto, confirm, honor) |
+| BreakEvent | type, planned at, source calendar event, escalation step reached, confirmed start, confirmed end, outcome (done, skipped, snoozed), skip reason, verified by (confirm, or legacy auto/honor) |
 | Exercise | name, equipment, length, intensity, steps, guidance type |
 | Equipment | name, enabled |
 | StandingRule | kind (length, title, attendees, recurring), value, target (desk, pad, either), enabled |
@@ -341,13 +352,13 @@ Signals flow left to right into the break engine; only the insights job sends da
 
 Five phases, each ending in something you use every day. Garmin comes after the core loop works on calendar and idle signals alone.
 
-1. **Core loop.** Menu-bar app, work hours with auto-detect and manual start/stop, Off today, idle detection, pause on camera, microphone and screen sharing, Focus mode, overlay on every display and Space, fixed-interval breaks, three-step escalation, honor-system verification, equipment list, 3–4 guided sessions (box breathing, squats, standing block, walking pad).
+1. **Core loop.** Menu-bar app, work hours with auto-detect and manual start/stop, Off today, idle detection, pause on camera, microphone and screen sharing, Focus mode, overlay on every display and Space, fixed-interval breaks, three-step escalation, explicit start and end confirmation, equipment list, 3–4 guided sessions (box breathing, squats, standing block, walking pad).
    - Done when: you use it for a full week and it gets you up at least every hour.
 2. **Calendar.** EventKit access, breaks only in gaps, long-block breaks, protected lunch, standing-call rules, adaptive timing on calendar + idle.
    - Done when: no overlay ever lands in a meeting, and lunch is protected on most days.
 3. **Journal and summaries.** Check-ins, free entry with hotkey, wind-down prompt and “Wrap up yesterday?”, end-of-day reflection with guided prompts, journal export to Markdown and JSON, daily and weekly summaries, goals and streaks, year heat map. Remaining guided sessions (mat, balance board, grips).
    - Done when: you write a reflection on most days and the weekly summary is worth reading.
-4. **Garmin.** Bundled Python helper with login, 15-minute sync, stress and Body Battery driving break choice, sleep and HRV shaping the day plan, auto + confirm verification.
+4. **Garmin.** Bundled Python helper with login, 15-minute sync, stress and Body Battery driving break choice, sleep and HRV shaping the day plan. Garmin signals inform the plan; they never replace session confirmation.
    - Done when: break type visibly follows your stress and energy.
 5. **AI insights.** Provider settings (Claude, OpenAI, custom OpenAI-compatible), weekly insights, on-demand questions.
    - Done when: the weekly insights point out at least one pattern you had not noticed.

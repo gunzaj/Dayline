@@ -173,6 +173,72 @@ public enum GuidanceType: String, Codable, Sendable {
     case lunchTimer
 }
 
+/// The four-count rhythm of a breathing exercise. Seconds per phase.
+public struct BreathPattern: Codable, Hashable, Sendable {
+    public var inhale: Int
+    public var hold: Int
+    public var exhale: Int
+    public var holdAfterExhale: Int
+
+    public init(inhale: Int = 4, hold: Int = 4, exhale: Int = 4,
+                holdAfterExhale: Int = 4) {
+        self.inhale = max(1, inhale)
+        self.hold = max(1, hold)
+        self.exhale = max(1, exhale)
+        self.holdAfterExhale = max(1, holdAfterExhale)
+    }
+
+    public static let box = BreathPattern()
+
+    public var cycle: Int { inhale + hold + exhale + holdAfterExhale }
+
+    public var phases: [(name: String, seconds: Int)] {
+        [("Breathe in", inhale), ("Hold", hold), ("Breathe out", exhale), ("Hold", holdAfterExhale)]
+    }
+}
+
+/// Work/rest rounds for an interval exercise.
+public struct IntervalPattern: Codable, Hashable, Sendable {
+    public var work: Int
+    public var rest: Int
+    public var rounds: Int
+
+    public init(work: Int = 40, rest: Int = 20, rounds: Int = 5) {
+        self.work = max(1, work)
+        self.rest = max(1, rest)
+        self.rounds = max(1, rounds)
+    }
+
+    public static let balance = IntervalPattern()
+
+    public var cycle: Int { work + rest }
+}
+
+/// One exercise, with optional user adjustments still to be applied. A `nil`
+/// field in a customization means "keep the library default".
+public struct ExerciseCustomization: Codable, Equatable, Sendable {
+    public var minutesLow: Int?
+    public var minutesHigh: Int?
+    public var targetReps: Int?
+    public var inhaleSeconds: Int?
+    public var holdSeconds: Int?
+    public var exhaleSeconds: Int?
+    public var holdAfterExhaleSeconds: Int?
+    public var intervalWorkSeconds: Int?
+    public var intervalRestSeconds: Int?
+    public var intervalRounds: Int?
+    public var sets: Int?
+    public var restSeconds: Int?
+
+    public init() {}
+
+    public var isEmpty: Bool {
+        [minutesLow, minutesHigh, targetReps, inhaleSeconds, holdSeconds, exhaleSeconds,
+         holdAfterExhaleSeconds, intervalWorkSeconds, intervalRestSeconds, intervalRounds,
+         sets, restSeconds].allSatisfy { $0 == nil }
+    }
+}
+
 public struct ExerciseDef: Codable, Identifiable, Hashable, Sendable {
     public var id: String
     public var kind: BreakKind
@@ -185,10 +251,19 @@ public struct ExerciseDef: Codable, Identifiable, Hashable, Sendable {
     public var guidance: GuidanceType
     /// Used by the rep counter and grip sessions.
     public var targetReps: Int?
+    /// Used by the breathing square.
+    public var breath: BreathPattern?
+    /// Used by the interval timer.
+    public var interval: IntervalPattern?
+    /// Used by grip sets.
+    public var sets: Int?
+    public var restSeconds: Int?
 
     public init(id: String, kind: BreakKind, name: String, equipment: EquipmentKind? = nil,
                 minutesLow: Int, minutesHigh: Int, intensity: Int, steps: [String],
-                guidance: GuidanceType, targetReps: Int? = nil) {
+                guidance: GuidanceType, targetReps: Int? = nil,
+                breath: BreathPattern? = nil, interval: IntervalPattern? = nil,
+                sets: Int? = nil, restSeconds: Int? = nil) {
         self.id = id
         self.kind = kind
         self.name = name
@@ -199,10 +274,47 @@ public struct ExerciseDef: Codable, Identifiable, Hashable, Sendable {
         self.steps = steps
         self.guidance = guidance
         self.targetReps = targetReps
+        self.breath = breath
+        self.interval = interval
+        self.sets = sets
+        self.restSeconds = restSeconds
     }
 
     public func minutes(for gapMinutes: Int) -> Int {
         min(minutesHigh, max(minutesLow, min(gapMinutes, minutesHigh)))
+    }
+
+    /// Returns a copy with the user's adjustments applied. Values are clamped
+    /// so the session can never be zero-length or run backwards.
+    public func customized(by customization: ExerciseCustomization?) -> ExerciseDef {
+        guard let customization, !customization.isEmpty else { return self }
+        var exercise = self
+        if let low = customization.minutesLow { exercise.minutesLow = max(1, low) }
+        if let high = customization.minutesHigh { exercise.minutesHigh = max(1, high) }
+        if exercise.minutesHigh < exercise.minutesLow {
+            swap(&exercise.minutesLow, &exercise.minutesHigh)
+        }
+        if let reps = customization.targetReps { exercise.targetReps = max(1, reps) }
+        if let breath = exercise.breath {
+            var tuned = breath
+            if let seconds = customization.inhaleSeconds { tuned.inhale = max(1, seconds) }
+            if let seconds = customization.holdSeconds { tuned.hold = max(1, seconds) }
+            if let seconds = customization.exhaleSeconds { tuned.exhale = max(1, seconds) }
+            if let seconds = customization.holdAfterExhaleSeconds {
+                tuned.holdAfterExhale = max(1, seconds)
+            }
+            exercise.breath = tuned
+        }
+        if let interval = exercise.interval {
+            var tuned = interval
+            if let seconds = customization.intervalWorkSeconds { tuned.work = max(1, seconds) }
+            if let seconds = customization.intervalRestSeconds { tuned.rest = max(1, seconds) }
+            if let rounds = customization.intervalRounds { tuned.rounds = max(1, rounds) }
+            exercise.interval = tuned
+        }
+        if let sets = customization.sets { exercise.sets = max(1, sets) }
+        if let seconds = customization.restSeconds { exercise.restSeconds = max(0, seconds) }
+        return exercise
     }
 }
 
@@ -212,7 +324,7 @@ public enum ExerciseLibrary {
         ExerciseDef(id: "breathing-box", kind: .boxBreathing, name: "Box breathing",
                     minutesLow: 2, minutesHigh: 4, intensity: 1,
                     steps: ["Inhale 4", "Hold 4", "Exhale 4", "Hold 4"],
-                    guidance: .breathingSquare),
+                    guidance: .breathingSquare, breath: .box),
         ExerciseDef(id: "squats-10", kind: .squats, name: "Squats",
                     minutesLow: 2, minutesHigh: 2, intensity: 3,
                     steps: ["Feet shoulder-width", "Sit back, chest up", "Two seconds up", "Ten slow reps"],
@@ -244,11 +356,11 @@ public enum ExerciseLibrary {
         ExerciseDef(id: "balance-intervals", kind: .balanceBoard, name: "Balance board intervals",
                     equipment: .balanceBoard, minutesLow: 5, minutesHigh: 5, intensity: 2,
                     steps: ["40 s rock, 20 s rest", "Five rounds", "Keep knees soft"],
-                    guidance: .intervalTimer),
+                    guidance: .intervalTimer, interval: .balance),
         ExerciseDef(id: "grips-sets", kind: .gripSets, name: "Grip sets",
                     equipment: .handGrips, minutesLow: 2, minutesHigh: 3, intensity: 3,
                     steps: ["10 reps per hand", "Rest 30 s", "Three sets"],
-                    guidance: .setsReps, targetReps: 10),
+                    guidance: .setsReps, targetReps: 10, sets: 3, restSeconds: 30),
         ExerciseDef(id: "lunch-away", kind: .lunch, name: "Lunch away from desk",
                     minutesLow: 30, minutesHigh: 45, intensity: 1,
                     steps: ["Leave the Mac", "Eat away from the screen", "Come back after 30 min"],
@@ -257,6 +369,11 @@ public enum ExerciseLibrary {
 
     public static func forKind(_ kind: BreakKind) -> [ExerciseDef] {
         all.filter { $0.kind == kind }
+    }
+
+    /// The same exercises with the user's per-exercise adjustments applied.
+    public static func forKind(_ kind: BreakKind, settings: AppSettings) -> [ExerciseDef] {
+        forKind(kind).map { settings.resolved($0) }
     }
 
     public static func find(_ id: String) -> ExerciseDef? {
@@ -272,6 +389,7 @@ public enum ExerciseLibrary {
             if ex.kind == .lunch { return true }
             return true
         }
+        .map { settings.resolved($0) }
     }
 }
 
@@ -286,12 +404,20 @@ public struct CalendarEvent: Codable, Identifiable, Hashable, Sendable {
     public var isBusy: Bool
     public var isDeclined: Bool
     public var attendeeCount: Int?
+    /// Attendees other than you. Optional so snapshots written before the
+    /// meeting analysis still decode.
+    public var otherAttendeeCount: Int?
+    /// Your EventKit participant status, when the calendar exposes it.
+    public var myResponse: MeetingResponse?
+    public var isCancelled: Bool?
     public var isRecurring: Bool
     public var calendarID: String
     public var calendarTitle: String
 
     public init(id: String, title: String, start: Date, end: Date, isAllDay: Bool = false,
                 isBusy: Bool = true, isDeclined: Bool = false, attendeeCount: Int? = nil,
+                otherAttendeeCount: Int? = nil, myResponse: MeetingResponse? = nil,
+                isCancelled: Bool? = nil,
                 isRecurring: Bool = false, calendarID: String = "", calendarTitle: String = "") {
         self.id = id
         self.title = title
@@ -301,6 +427,9 @@ public struct CalendarEvent: Codable, Identifiable, Hashable, Sendable {
         self.isBusy = isBusy
         self.isDeclined = isDeclined
         self.attendeeCount = attendeeCount
+        self.otherAttendeeCount = otherAttendeeCount
+        self.myResponse = myResponse
+        self.isCancelled = isCancelled
         self.isRecurring = isRecurring
         self.calendarID = calendarID
         self.calendarTitle = calendarTitle
@@ -371,6 +500,8 @@ public struct WorkDay: Codable, Identifiable, Hashable, Sendable {
     public var windDownPromptedAt: Date?
     public var wrapUpPromptedAt: Date?
     public var focusUntil: Date?
+    /// Set when the user chooses to keep working past the configured end.
+    public var extendedUntil: Date?
 
     public init(dayKey: String, date: Date, targets: DayTargets = DayTargets()) {
         self.id = "day-" + dayKey
@@ -401,6 +532,7 @@ public struct WorkDay: Codable, Identifiable, Hashable, Sendable {
         self.windDownPromptedAt = nil
         self.wrapUpPromptedAt = nil
         self.focusUntil = nil
+        self.extendedUntil = nil
         _ = date
     }
 
@@ -416,13 +548,15 @@ public enum SkipReason: String, Codable, CaseIterable, Identifiable, Sendable {
     case busy = "Busy"
     case notFeelingIt = "Not feeling it"
     case alreadyMoved = "Already moved"
+    case ateAtDesk = "Ate at desk"
+    case unconfirmed = "Not confirmed"
 
     public var id: String { rawValue }
-}
 
-public enum VerificationMode: String, Codable, CaseIterable, Sendable {
-    case autoConfirm = "Auto + confirm"
-    case honorSystem = "Honor system"
+    /// Reasons offered in the skip menu. Lunch and expiry have their own paths.
+    public static var offered: [SkipReason] {
+        [.busy, .notFeelingIt, .alreadyMoved]
+    }
 }
 
 public enum VerifiedBy: String, Codable, Sendable {
@@ -443,12 +577,20 @@ public struct BreakEvent: Codable, Identifiable, Hashable, Sendable {
     public var verifiedBy: VerifiedBy?
     public var minutes: Int
     public var needsConfirmation: Bool
+    /// The calendar event a standing or walking suggestion came from, if any.
+    public var sourceEventID: String?
+    /// Time spent paused inside the session. Never part of the credited window.
+    public var pausedSeconds: TimeInterval?
+    /// True when the user added this session by hand after the fact.
+    public var isManual: Bool
 
     public init(id: String = IDGen.make("break"), dayKey: String, exerciseID: String,
                 kind: BreakKind, plannedAt: Date, escalationStep: Int = 0,
                 startedAt: Date? = nil, endedAt: Date? = nil, outcome: BreakOutcome = .planned,
                 skipReason: SkipReason? = nil, verifiedBy: VerifiedBy? = nil,
-                minutes: Int = 0, needsConfirmation: Bool = false) {
+                minutes: Int = 0, needsConfirmation: Bool = false,
+                sourceEventID: String? = nil, pausedSeconds: TimeInterval? = nil,
+                isManual: Bool = false) {
         self.id = id
         self.dayKey = dayKey
         self.exerciseID = exerciseID
@@ -462,9 +604,72 @@ public struct BreakEvent: Codable, Identifiable, Hashable, Sendable {
         self.verifiedBy = verifiedBy
         self.minutes = minutes
         self.needsConfirmation = needsConfirmation
+        self.sourceEventID = sourceEventID
+        self.pausedSeconds = pausedSeconds
+        self.isManual = isManual
     }
 
     public var isDone: Bool { outcome == .done }
+
+    /// A session whose timer ran out still needs the user's end confirmation.
+    public var awaitsConfirmation: Bool {
+        outcome == .planned && needsConfirmation && startedAt != nil && endedAt != nil
+    }
+
+    public var confirmationMinutes: Int {
+        guard let startedAt, let endedAt else { return minutes }
+        return SessionTiming.confirmedMinutes(startedAt: startedAt, endedAt: endedAt,
+                                              pausedSeconds: pausedSeconds ?? 0)
+    }
+
+    public func confirmationPrompt() -> String {
+        guard let endedAt else { return "Did you finish this?" }
+        return kind.confirmationPrompt(at: endedAt)
+    }
+}
+
+extension BreakKind {
+    /// Copy used by the end-confirmation card, notification and menu bar.
+    public func confirmationPrompt(at date: Date) -> String {
+        let time = Fmt.time.string(from: date)
+        switch self {
+        case .standingBlock: return "Were you standing until \(time)?"
+        case .walkingPad: return "Were you walking until \(time)?"
+        case .lunch: return "Were you away until \(time)?"
+        default: return "Did you finish the \(shortTitle.lowercased())?"
+        }
+    }
+}
+
+/// Single place where confirmed minutes reach a day's counters.
+public enum BreakAccount {
+    /// Add the confirmed window to the day. Standing and walking share one
+    /// moving bucket; walking is never added on top of it.
+    public static func credit(minutes: Int, kind: BreakKind, to day: inout WorkDay) {
+        guard minutes > 0 else { return }
+        switch kind {
+        case .standingBlock, .walkingPad, .balanceBoard:
+            day.standingMinutes += minutes
+        case .lunch:
+            day.lunchMinutes = max(day.lunchMinutes, minutes)
+        case .boxBreathing, .squats, .standUpStretch, .matMobility, .gripSets:
+            day.standingMinutes += max(1, minutes / 2)
+        }
+    }
+
+    /// Remove a previously credited entry, e.g. when the user deletes a
+    /// mistaken manual session. Counters never go below zero.
+    public static func revert(minutes: Int, kind: BreakKind, from day: inout WorkDay) {
+        guard minutes > 0 else { return }
+        switch kind {
+        case .standingBlock, .walkingPad, .balanceBoard:
+            day.standingMinutes = max(0, day.standingMinutes - minutes)
+        case .lunch:
+            day.lunchMinutes = max(0, day.lunchMinutes - minutes)
+        case .boxBreathing, .squats, .standUpStretch, .matMobility, .gripSets:
+            day.standingMinutes = max(0, day.standingMinutes - max(1, minutes / 2))
+        }
+    }
 }
 
 // MARK: - Health
@@ -525,12 +730,15 @@ public struct HealthSnapshot: Codable, Equatable, Sendable {
     public var hrvStatus: String?
     public var bodyBatteryWake: Int?
     public var lastSyncedAt: Date?
+    public var lastDeviceSync: String?
+    public var warnings: [String]
     public var isOffline: Bool
 
     public init(stress: Int? = nil, bodyBattery: Int? = nil, steps: Int? = nil,
                 heartRate: Int? = nil, sleepScore: Int? = nil, sleepMinutes: Int? = nil,
                 hrvStatus: String? = nil, bodyBatteryWake: Int? = nil,
-                lastSyncedAt: Date? = nil, isOffline: Bool = true) {
+                lastSyncedAt: Date? = nil, lastDeviceSync: String? = nil,
+                warnings: [String] = [], isOffline: Bool = true) {
         self.stress = stress
         self.bodyBattery = bodyBattery
         self.steps = steps
@@ -540,6 +748,8 @@ public struct HealthSnapshot: Codable, Equatable, Sendable {
         self.hrvStatus = hrvStatus
         self.bodyBatteryWake = bodyBatteryWake
         self.lastSyncedAt = lastSyncedAt
+        self.lastDeviceSync = lastDeviceSync
+        self.warnings = warnings
         self.isOffline = isOffline
     }
 }
@@ -854,16 +1064,32 @@ public struct StandingSuggestion: Identifiable, Hashable, Sendable {
     public var event: CalendarEvent
     public var target: StandingTarget
     public var rule: StandingRule
+    /// How early the call is surfaced before it starts.
+    public var leadMinutes: Int
 
-    public init(id: String = IDGen.make("suggest"), event: CalendarEvent, target: StandingTarget, rule: StandingRule) {
+    public init(id: String = IDGen.make("suggest"), event: CalendarEvent, target: StandingTarget,
+                rule: StandingRule, leadMinutes: Int = 10) {
         self.id = id
         self.event = event
         self.target = target
         self.rule = rule
+        self.leadMinutes = leadMinutes
     }
 
-    public var minutesBefore: Int { 2 }
-    public var suggestAt: Date { event.start.adding(minutes: -2) }
+    public var minutesBefore: Int { min(2, leadMinutes) }
+    public var suggestAt: Date { event.start.adding(minutes: -minutesBefore) }
+
+    public func isActive(at date: Date) -> Bool {
+        date >= event.start && date < event.end
+    }
+
+    /// Minutes left in the event, rounded up, so "30 min left" at 08:15:30.
+    public func minutesRemaining(at date: Date) -> Int {
+        guard date < event.end else { return 0 }
+        let from = max(date, event.start)
+        let rounded = Int((event.end.timeIntervalSince(from) / 60).rounded(.up))
+        return max(0, min(event.minutes, rounded))
+    }
 }
 
 public struct DayPlan: Sendable {
@@ -912,13 +1138,26 @@ public struct AppState: Codable, Sendable {
     public var healthSamples: [HealthSample]
     public var calendarSnapshots: [String: [CalendarEvent]]
     public var offDays: [String]
+    /// Standing calls the user explicitly dismissed with "Not this one".
+    public var dismissedStandingEventIDs: [String]
+    /// Detected camera/mic calls, plus the one currently running.
+    public var talkSessions: [TalkSession]
+    public var activeTalkSession: TalkSession?
+    /// Completed meeting weeks are frozen so later calendar edits cannot
+    /// rewrite history.
+    public var meetingWeeks: [String: MeetingWeekStats]
+    public var meetingWarningNotifiedWeek: String?
+    public var meetingHistoryBackfilledAt: Date?
     public var lastGarminSync: Date?
+    public var lastDeviceSync: String?
+    public var lastGarminWarnings: [String]
     public var lastWeeklyInsightAt: Date?
     public var lastWeeklyInsightWeek: String?
     public var lastBackupAt: Date?
 
     public init(settings: AppSettings = AppSettings()) {
-        self.version = 1
+        // 4: meeting analysis, detected calls and frozen weekly history.
+        self.version = 4
         self.settings = settings
         self.days = []
         self.breaks = []
@@ -929,7 +1168,15 @@ public struct AppState: Codable, Sendable {
         self.healthSamples = []
         self.calendarSnapshots = [:]
         self.offDays = []
+        self.dismissedStandingEventIDs = []
+        self.talkSessions = []
+        self.activeTalkSession = nil
+        self.meetingWeeks = [:]
+        self.meetingWarningNotifiedWeek = nil
+        self.meetingHistoryBackfilledAt = nil
         self.lastGarminSync = nil
+        self.lastDeviceSync = nil
+        self.lastGarminWarnings = []
         self.lastWeeklyInsightAt = nil
         self.lastWeeklyInsightWeek = nil
         self.lastBackupAt = nil
@@ -937,8 +1184,11 @@ public struct AppState: Codable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case version, settings, days, breaks, checkIns, journal, insights
-        case healthDaily, healthSamples, calendarSnapshots, offDays
-        case lastGarminSync, lastWeeklyInsightAt, lastWeeklyInsightWeek, lastBackupAt
+        case healthDaily, healthSamples, calendarSnapshots, offDays, dismissedStandingEventIDs
+        case talkSessions, activeTalkSession, meetingWeeks, meetingWarningNotifiedWeek
+        case meetingHistoryBackfilledAt
+        case lastGarminSync, lastDeviceSync, lastGarminWarnings
+        case lastWeeklyInsightAt, lastWeeklyInsightWeek, lastBackupAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -955,16 +1205,43 @@ public struct AppState: Codable, Sendable {
         healthSamples = (try? c.decode([HealthSample].self, forKey: .healthSamples)) ?? []
         calendarSnapshots = (try? c.decode([String: [CalendarEvent]].self, forKey: .calendarSnapshots)) ?? [:]
         offDays = (try? c.decode([String].self, forKey: .offDays)) ?? []
+        dismissedStandingEventIDs = (try? c.decode([String].self, forKey: .dismissedStandingEventIDs)) ?? []
+        talkSessions = (try? c.decode([TalkSession].self, forKey: .talkSessions)) ?? []
+        activeTalkSession = try? c.decode(TalkSession.self, forKey: .activeTalkSession)
+        meetingWeeks = (try? c.decode([String: MeetingWeekStats].self, forKey: .meetingWeeks)) ?? [:]
+        meetingWarningNotifiedWeek = try? c.decode(String.self, forKey: .meetingWarningNotifiedWeek)
+        meetingHistoryBackfilledAt = try? c.decode(Date.self, forKey: .meetingHistoryBackfilledAt)
         lastGarminSync = try? c.decode(Date.self, forKey: .lastGarminSync)
+        lastDeviceSync = try? c.decode(String.self, forKey: .lastDeviceSync)
+        lastGarminWarnings = (try? c.decode([String].self, forKey: .lastGarminWarnings)) ?? []
         lastWeeklyInsightAt = try? c.decode(Date.self, forKey: .lastWeeklyInsightAt)
         lastWeeklyInsightWeek = try? c.decode(String.self, forKey: .lastWeeklyInsightWeek)
         lastBackupAt = try? c.decode(Date.self, forKey: .lastBackupAt)
+        if version < 2 { version = 2 }
+        if version < 3 { version = 3 }
+        if version < 4 { version = 4 }
     }
 
     // MARK: Lookups
 
     public func day(_ dayKey: String) -> WorkDay? {
         days.first { $0.dayKey == dayKey }
+    }
+
+    public func isStandingEventDismissed(_ eventID: String) -> Bool {
+        dismissedStandingEventIDs.contains(eventID)
+    }
+
+    /// Unresolved time-up confirmations, oldest first. These survive relaunches
+    /// and midnight rollover; they are never counted until the user answers.
+    public func unresolvedConfirmations(dayKeys: [String]? = nil, before: Date? = nil) -> [BreakEvent] {
+        breaks.filter { event in
+            guard event.awaitsConfirmation else { return false }
+            if let dayKeys, !dayKeys.contains(event.dayKey) { return false }
+            if let before, let endedAt = event.endedAt, endedAt >= before { return false }
+            return true
+        }
+        .sorted { ($0.endedAt ?? .distantPast) < ($1.endedAt ?? .distantPast) }
     }
 
     public func breaks(on dayKey: String) -> [BreakEvent] {

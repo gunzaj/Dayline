@@ -14,12 +14,17 @@ an optional AI insight stays on the Mac.
   Space. Pauses while the mic, camera or a conferencing app is in use.
 - **Guided breaks.** Box breathing with a moving square, rep counters, step
   cards, pose sequences, balance intervals, grip sets with rest, 30-minute
-  lunch away from the desk.
+  lunch away from the desk. Every session starts and ends with your explicit
+  confirmation; a suggestion never counts on its own. Standing and walking
+  share one moved-minutes bucket, so a session is never counted twice.
 - **Journal.** Free entries plus a 4×4 mood grid (energy × pleasantness), with
   no default square. Guided reflection prompts at the end of the day.
-- **Summaries.** Day, week and year. Standing, breaks, lunch, longest seated
-  stretch, meetings, stress, Body Battery, goals and streaks. A 52×5 heatmap
-  of workdays with switchable metrics.
+- **Summaries.** Day, week, meetings and year. Standing, breaks, lunch, longest
+  seated stretch, meetings, stress, Body Battery, goals and streaks. A 52×5
+  heatmap of workdays with switchable metrics. The meetings dashboard counts
+  only meetings with other participants, compares completed weekdays with last
+  week, forecasts next week, warns above a configurable load, shows the weekly
+  history and reports exceptions and detected calls.
 - **Garmin, optional.** Stress, Body Battery, sleep and HRV tune the intensity
   of the day. Read-only, through a bundled Python helper.
 - **AI insights, optional.** Bring your own Anthropic, OpenAI or
@@ -32,7 +37,7 @@ Requires macOS 14+ and the Swift toolchain. This project builds with the
 Command Line Tools alone; no Xcode project, no external Swift packages.
 
 ```sh
-make test     # swift build + 84 behavioural checks + release build
+make test     # swift build + 165 behavioural checks + release build
 make build    # dist/Dayline.app, ad-hoc signed
 make install  # copy to /Applications and launch
 ```
@@ -60,8 +65,9 @@ the macOS Keychain. MFA is supported.
 
 ## Privacy
 
-- State: `~/Library/Application Support/Dayline/state.json`, atomic writes with
-  a backup and quarantine for corrupt files.
+- State: `~/Library/Application Support/Dayline/state.json`, atomic writes off
+  the main thread, a daily backup, and quarantine plus recovery for corrupt
+  files. Settings → General has a health check and a diagnostics export.
 - Secrets: Keychain only. Never in the JSON.
 - Calendar: EventKit, read-only, selected calendars only.
 - Journal export: one Markdown file per day plus a JSON dump, to a folder you

@@ -9,15 +9,23 @@ public struct MediaState: Codable, Equatable, Sendable {
     public var openMicrophoneMinutes: Int
     /// True when the only microphone user is on the ignore list.
     public var microphoneIgnored: Bool
+    /// A known conferencing app or browser is using media right now.
+    public var callDetected: Bool
+    public var callAppName: String?
+    public var callBundleID: String?
 
     public init(cameraInUse: Bool = false, microphoneInUse: Bool = false,
                 screenSharing: Bool = false, openMicrophoneMinutes: Int = 0,
-                microphoneIgnored: Bool = false) {
+                microphoneIgnored: Bool = false, callDetected: Bool = false,
+                callAppName: String? = nil, callBundleID: String? = nil) {
         self.cameraInUse = cameraInUse
         self.microphoneInUse = microphoneInUse
         self.screenSharing = screenSharing
         self.openMicrophoneMinutes = openMicrophoneMinutes
         self.microphoneIgnored = microphoneIgnored
+        self.callDetected = callDetected
+        self.callAppName = callAppName
+        self.callBundleID = callBundleID
     }
 
     public static let clear = MediaState()
@@ -202,7 +210,7 @@ public enum BreakEngine {
             return d
         }
         if let workRange {
-            if now >= workRange.end && day.startSource != .manual {
+            if now >= workRange.end && (day.extendedUntil.map { $0 <= now } ?? true) && day.startSource != .manual {
                 var d = base(.afterHours)
                 d.menuLabel = "Done"
                 d.why = "Work hours ended at \(Fmt.time.string(from: workRange.end))."
@@ -218,6 +226,19 @@ public enum BreakEngine {
 
         var decision = base(.active)
         decision.reason = .none
+
+        // A standing suggestion stays available while the call is running, so
+        // a late start can still be confirmed. Nothing is counted before that.
+        if let plan {
+            if let active = plan.standingSuggestions.first(where: { $0.isActive(at: now) }) {
+                decision.suggestedStandingCall = active
+            } else if let next = plan.nextMeeting(after: now),
+                      next.start.timeIntervalSince(now) <= 2 * 60 + 30,
+                      let suggestion = plan.standingSuggestions.first(where: { $0.event.id == next.id }) {
+                decision.suggestedStandingCall = suggestion
+            }
+        }
+
         let currentMeeting = plan?.currentMeeting(at: now)
         let nextMeeting = plan?.nextMeeting(after: now)
         decision.waitingForMeeting = currentMeeting
@@ -234,7 +255,10 @@ public enum BreakEngine {
 
         // Gap now (or upcoming).
         let gap = plan?.gap(at: now)
-        let gapEndDate = gap?.end ?? nextMeeting?.start
+        var gapEndDate = gap?.end ?? nextMeeting?.start
+        if let extended = day.extendedUntil, extended > now {
+            gapEndDate = max(gapEndDate ?? now, extended)
+        }
         let gapMinutes = gap.map { $0.minutes } ?? (gapEndDate.map { TimeRange.minutesBetween(now, $0) } ?? 0)
         decision.gapMinutes = gapMinutes
         decision.gapEnd = gapEndDate
@@ -259,13 +283,6 @@ public enum BreakEngine {
         }
 
         let seatedInterval = interval(settings, health: health)
-
-        // Standing-call suggestion: two minutes before a matching call.
-        if let plan, let next = plan.nextMeeting(after: now),
-           next.start.timeIntervalSince(now) <= 2 * 60 + 30,
-           let suggestion = plan.standingSuggestions.first(where: { $0.event.id == next.id }) {
-            decision.suggestedStandingCall = suggestion
-        }
 
         var dueAt: Date?
         var reason: BreakReason = .none
@@ -407,7 +424,7 @@ public enum BreakEngine {
         }
 
         let standingTarget = day.targets.standingMinutes
-        let moved = day.standingMinutes + day.walkingMinutes
+        let moved = day.standingMinutes
         let behind = moved < standingTarget / 2 && day.seatedMinutes > 90
 
         if let stress = health.stress, stress >= settings.garmin.stressHigh, gap >= 2 {

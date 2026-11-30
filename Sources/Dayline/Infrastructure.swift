@@ -8,7 +8,7 @@ import DaylineCore
 import IOKit
 import ServiceManagement
 import SwiftUI
-import UserNotifications
+@preconcurrency import UserNotifications
 
 // MARK: - Idle time
 
@@ -62,9 +62,6 @@ final class IdleMonitor {
               let number = property as? NSNumber else { return 0 }
         return number.doubleValue / 1_000_000_000
     }
-
-    /// The longest idle stretch observed since a given date, sampled cheaply.
-    func currentIdleStretch() -> TimeInterval { idleSeconds() }
 }
 
 // MARK: - Media activity (camera, microphone, screen sharing)
@@ -85,24 +82,39 @@ final class MediaMonitor {
         }
         let openMinutes = micStartedAt.map { Int(now.timeIntervalSince($0) / 60) } ?? 0
 
+        let frontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        let microphoneApps = mic.users.compactMap { $0 }
+        let candidates = microphoneApps + (frontmost.map { [$0] } ?? [])
+        let callBundleID = candidates.first { MeetingDetection.isCallApp($0) }
+        let callDetected = MeetingDetection.shouldCount(
+            camera: camera,
+            microphone: mic.running,
+            microphoneIgnored: ignored,
+            bundleID: callBundleID,
+            appIsFrontmost: callBundleID != nil && callBundleID == frontmost
+        )
+
         return MediaState(cameraInUse: camera,
                           microphoneInUse: mic.running,
                           screenSharing: sharing,
                           openMicrophoneMinutes: hasCalendarEvent ? max(0, openMinutes) : openMinutes,
-                          microphoneIgnored: ignored)
+                          microphoneIgnored: ignored,
+                          callDetected: callDetected,
+                          callAppName: callDetected ? MeetingDetection.appName(for: callBundleID) : nil,
+                          callBundleID: callDetected ? callBundleID : nil)
     }
 
     // MARK: Microphone
 
-    private func microphoneInUse() -> (running: Bool, ignoredOnly: Bool) {
-        guard let device = defaultInputDevice() else { return (false, false) }
-        guard deviceIsRunning(device) else { return (false, false) }
+    private func microphoneInUse() -> (running: Bool, ignoredOnly: Bool, users: [String?]) {
+        guard let device = defaultInputDevice() else { return (false, false, []) }
+        guard deviceIsRunning(device) else { return (false, false, []) }
 
         let ignoreList = SettingsRef.ignoreBundleIDs
         let users = audioInputUsers()
         if users.isEmpty {
             // Without per-process detail, a running input device is a real signal.
-            return (true, false)
+            return (true, false, [])
         }
         let ignoredUsers = users.filter { bundleID in
             guard let bundleID else { return false }
@@ -112,8 +124,8 @@ final class MediaMonitor {
             guard let bundleID else { return true }
             return !ignoreList.contains(bundleID)
         }
-        if realUsers.isEmpty && !ignoredUsers.isEmpty { return (true, true) }
-        return (true, false)
+        if realUsers.isEmpty && !ignoredUsers.isEmpty { return (true, true, users) }
+        return (true, false, users)
     }
 
     private func defaultInputDevice() -> AudioDeviceID? {
@@ -313,12 +325,25 @@ final class CalendarService: ObservableObject {
         let events = store.events(matching: predicate)
         return events.compactMap { event -> CalendarEvent? in
             guard let startDate = event.startDate, let endDate = event.endDate else { return nil }
-            let declined = event.attendees?.contains { attendee in
-                attendee.isCurrentUser && attendee.participantStatus == .declined
-            } ?? false
+            let myAttendee = event.attendees?.first { $0.isCurrentUser }
+            let declined = myAttendee?.participantStatus == .declined
+            let otherAttendees = event.attendees?.filter { !$0.isCurrentUser }.count
+            let response: MeetingResponse?
+            switch myAttendee?.participantStatus {
+            case .accepted: response = .accepted
+            case .tentative: response = .tentative
+            case .declined: response = .declined
+            case .pending: response = .needsAction
+            case .unknown, .delegated, .completed, .inProcess, .none: response = .unknown
+            @unknown default: response = .unknown
+            }
             let busy = event.availability != .free
+            // Recurring events share an identifier. The occurrence start keeps
+            // each instance distinct, so dismissing one does not hide the series.
+            let baseID = event.eventIdentifier ?? UUID().uuidString
+            let occurrence = Int(startDate.timeIntervalSince1970)
             return CalendarEvent(
-                id: event.eventIdentifier ?? UUID().uuidString,
+                id: "\(baseID)#\(occurrence)",
                 title: event.title ?? "Untitled",
                 start: startDate,
                 end: endDate,
@@ -326,6 +351,9 @@ final class CalendarService: ObservableObject {
                 isBusy: busy,
                 isDeclined: declined,
                 attendeeCount: event.attendees?.count,
+                otherAttendeeCount: otherAttendees,
+                myResponse: response,
+                isCancelled: event.status == .canceled,
                 isRecurring: (event.recurrenceRules?.count ?? 0) > 0,
                 calendarID: event.calendar.calendarIdentifier,
                 calendarTitle: event.calendar.title
@@ -341,33 +369,69 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     static let breakCategory = "DAYLINE_BREAK"
     static let windDownCategory = "DAYLINE_WINDDOWN"
     static let standingCategory = "DAYLINE_STANDING"
+    static let sessionCategory = "DAYLINE_SESSION_END"
 
     var onStartBreak: (() -> Void)?
     var onSnooze: (() -> Void)?
     var onSkip: (() -> Void)?
     var onOpenReflection: (() -> Void)?
     var onTakeStandingCall: (() -> Void)?
+    var onConfirmSession: (() -> Void)?
+    var onDiscardSession: (() -> Void)?
+    var onDismissStanding: (() -> Void)?
+    var onWindDownEndDay: (() -> Void)?
+    var onWindDownLater: (() -> Void)?
     @Published private(set) var authorized = false
     private var didRequestAuthorization = false
+    private var snoozeMinutes = 10
+    private var sessionIdentifiers: Set<String> = []
 
-    func configure() {
+    /// UserNotifications throws when the process has no app bundle. Running
+    /// the bare SwiftPM binary is a developer path, never the shipped app.
+    private var canNotify: Bool { Bundle.main.bundleIdentifier != nil }
+
+    func configure(snoozeMinutes: Int = 10) {
+        guard canNotify else { return }
+        self.snoozeMinutes = max(1, snoozeMinutes)
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         let start = UNNotificationAction(identifier: "START", title: "Start", options: [.foreground])
-        let snooze = UNNotificationAction(identifier: "SNOOZE", title: "Snooze \(10) min", options: [])
+        let snooze = UNNotificationAction(identifier: "SNOOZE",
+                                          title: "Snooze \(self.snoozeMinutes) min", options: [])
         let skip = UNNotificationAction(identifier: "SKIP", title: "Skip", options: [.foreground])
         let breakCategory = UNNotificationCategory(identifier: Self.breakCategory,
                                                    actions: [start, snooze, skip],
                                                    intentIdentifiers: [], options: [])
         let reflect = UNNotificationAction(identifier: "REFLECT", title: "Reflect now", options: [.foreground])
-        let later = UNNotificationAction(identifier: "LATER", title: "In 15 min", options: [])
+        let endDay = UNNotificationAction(identifier: "ENDDAY", title: "End day", options: [.foreground])
+        let keepWorking = UNNotificationAction(identifier: "KEEPWORKING",
+                                               title: "Keep working", options: [])
         let windDown = UNNotificationCategory(identifier: Self.windDownCategory,
-                                              actions: [reflect, later], intentIdentifiers: [], options: [])
-        let stand = UNNotificationAction(identifier: "STAND", title: "Take it standing", options: [.foreground])
+                                              actions: [endDay, keepWorking, reflect],
+                                              intentIdentifiers: [], options: [])
+        // Standing calls stay in the menu bar. Taking one must not steal focus
+        // from the call that is still running.
+        let stand = UNNotificationAction(identifier: "STAND", title: "Take it standing", options: [])
         let dismiss = UNNotificationAction(identifier: "DISMISS", title: "Not this time", options: [])
         let standing = UNNotificationCategory(identifier: Self.standingCategory,
                                               actions: [stand, dismiss], intentIdentifiers: [], options: [])
-        center.setNotificationCategories([breakCategory, windDown, standing])
+        let count = UNNotificationAction(identifier: "COUNT", title: "Count it", options: [.foreground])
+        let discard = UNNotificationAction(identifier: "DISCARD", title: "Don't count", options: [])
+        let session = UNNotificationCategory(identifier: Self.sessionCategory,
+                                             actions: [count, discard], intentIdentifiers: [], options: [])
+        center.setNotificationCategories([breakCategory, windDown, standing, session])
+    }
+
+    /// Ask for permission explicitly from onboarding. The automatic path still
+    /// waits until a notification is actually needed.
+    func requestPermission() {
+        guard canNotify else { return }
+        didRequestAuthorization = true
+        Task {
+            let granted = (try? await UNUserNotificationCenter.current()
+                .requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+            await MainActor.run { self.authorized = granted }
+        }
     }
 
     /// Ask the first time a notification is actually needed, not at launch.
@@ -382,6 +446,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func postBreak(title: String, body: String, dueAt: Date) {
+        guard canNotify else { return }
         requestAuthorizationIfNeeded()
         let content = UNMutableNotificationContent()
         content.title = title
@@ -395,6 +460,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func postWindDown(body: String) {
+        guard canNotify else { return }
         requestAuthorizationIfNeeded()
         let content = UNMutableNotificationContent()
         content.title = "Time to wind down"
@@ -406,20 +472,85 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         UNUserNotificationCenter.current().add(request)
     }
 
-    func postStandingCall(title: String, body: String) {
+    func postLunchReminder(body: String) {
+        guard canNotify else { return }
+        requestAuthorizationIfNeeded()
+        let content = UNMutableNotificationContent()
+        content.title = "Lunch window opens soon"
+        content.body = body
+        content.sound = nil
+        content.categoryIdentifier = Self.breakCategory
+        let request = UNNotificationRequest(identifier: "lunch-\(DayKey.make(Date()))",
+                                            content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(request)
+    }
+
+    func postStandingCall(title: String, body: String, eventID: String? = nil) {
+        guard canNotify else { return }
         requestAuthorizationIfNeeded()
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         content.sound = nil
         content.categoryIdentifier = Self.standingCategory
-        let request = UNNotificationRequest(identifier: "standing-\(title)", content: content, trigger: nil)
+        content.threadIdentifier = "dayline-standing"
+        let identifier = "standing-\(eventID ?? title)"
+        let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request)
     }
 
-    func clearBreakNotifications() {
-        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [])
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [])
+    func postMeetingLoadWarning(body: String) {
+        guard canNotify else { return }
+        requestAuthorizationIfNeeded()
+        let content = UNMutableNotificationContent()
+        content.title = "Next week is meeting-heavy"
+        content.body = body
+        content.sound = .default
+        content.threadIdentifier = "dayline-meetings"
+        let request = UNNotificationRequest(identifier: "meeting-load-\(DayKey.make(Date()))",
+                                            content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(request)
+    }
+
+    func postSessionConfirmation(title: String, body: String, eventID: String? = nil) {
+        guard canNotify else { return }
+        requestAuthorizationIfNeeded()
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = nil
+        content.categoryIdentifier = Self.sessionCategory
+        content.threadIdentifier = "dayline-session"
+        let identifier = "session-\(eventID ?? "\(Int(Date().timeIntervalSince1970))")"
+        sessionIdentifiers.insert(identifier)
+        let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
+        UNUserNotificationCenter.current().add(request)
+    }
+
+    func clearSessionNotifications() {
+        guard canNotify else { return }
+        let center = UNUserNotificationCenter.current()
+        let ids = Array(sessionIdentifiers)
+        sessionIdentifiers.removeAll()
+        center.removeDeliveredNotifications(withIdentifiers: ids)
+        center.removePendingNotificationRequests(withIdentifiers: ids)
+        // Identifiers from a previous launch are not in the in-memory set.
+        center.getDeliveredNotifications { notifications in
+            let stale = notifications.map(\.request.identifier).filter { $0.hasPrefix("session-") }
+            center.removeDeliveredNotifications(withIdentifiers: stale)
+        }
+        center.getPendingNotificationRequests { requests in
+            let stale = requests.map(\.identifier).filter { $0.hasPrefix("session-") }
+            center.removePendingNotificationRequests(withIdentifiers: stale)
+        }
+    }
+
+    /// Remove only the standing notification for one occurrence, so a call that
+    /// was dismissed does not linger in Notification Center.
+    func clearStandingNotification(eventID: String) {
+        guard canNotify else { return }
+        UNUserNotificationCenter.current()
+            .removeDeliveredNotifications(withIdentifiers: ["standing-\(eventID)"])
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
@@ -438,9 +569,16 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
             case "SNOOZE": self.onSnooze?()
             case "SKIP": self.onSkip?()
             case "REFLECT": self.onOpenReflection?()
+            case "ENDDAY": self.onWindDownEndDay?()
+            case "KEEPWORKING": self.onWindDownLater?()
             case "STAND": self.onTakeStandingCall?()
+            case "DISMISS": self.onDismissStanding?()
+            case "COUNT": self.onConfirmSession?()
+            case "DISCARD": self.onDiscardSession?()
             default:
-                NSApp.activate(ignoringOtherApps: true)
+                if action == UNNotificationDefaultActionIdentifier {
+                    NSApp.activate(ignoringOtherApps: true)
+                }
             }
             completionHandler()
         }

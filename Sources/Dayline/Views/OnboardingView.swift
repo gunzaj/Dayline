@@ -1,0 +1,256 @@
+import DaylineCore
+import SwiftUI
+
+/// Three short steps on first launch: what Dayline does, what it reads, and the
+/// few defaults worth checking before the first day starts. Everything here can
+/// be changed later in Settings.
+struct OnboardingView: View {
+    @EnvironmentObject private var model: AppModel
+
+    private var step: Int { model.onboardingStep ?? 0 }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    header
+                    switch step {
+                    case 0: welcome
+                    case 1: signals
+                    default: defaults
+                    }
+                }
+                .padding(28)
+            }
+            Divider().overlay(DL.line)
+            footer
+        }
+        .frame(width: 620, height: 560)
+        .background(DL.window)
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Kicker(text: "Step \(step + 1) of 3")
+            Text(title)
+                .font(.system(size: 26, weight: .bold))
+                .tracking(-0.4)
+                .foregroundStyle(DL.ink)
+            Text(subtitle)
+                .font(.system(size: 13.5))
+                .foregroundStyle(DL.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var title: String {
+        switch step {
+        case 0: return "Welcome to Dayline"
+        case 1: return "What Dayline can see"
+        default: return "A few defaults"
+        }
+    }
+
+    private var subtitle: String {
+        switch step {
+        case 0: return "A menu bar coach that gets you out of the chair. Nothing is counted until you confirm it."
+        case 1: return "Two optional signals. Both are read-only, and both stay on this Mac."
+        default: return "You can change all of this later in Settings."
+        }
+    }
+
+    // MARK: Steps
+
+    private var welcome: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            bullet("figure.stand", "Move, don't measure",
+                   "Standing, walking and breaks land in one moving bucket. A session counts only after you start it and confirm the end.")
+            bullet("checkmark.seal", "You are the source of truth",
+                   "Calendar and activity only suggest. Nothing is credited automatically, and a skipped break is never a failure.")
+            bullet("lock", "Local-first",
+                   "No account. Your journal, calendar and health data stay on this Mac. AI summaries are optional and use your own key.")
+            NoticeCard(title: "One window, one copy",
+                       message: "Dayline lives in the menu bar. The first time you quit, look for the dot in the menu bar rather than the Dock.",
+                       tint: DL.accent,
+                       background: DL.accentSoft)
+        }
+    }
+
+    private var signals: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            signalRow(
+                symbol: "calendar",
+                title: "Calendar",
+                detail: "Reads busy events to avoid interrupting calls and to suggest standing blocks. Titles never leave the Mac.",
+                actionTitle: model.calendarService.authorized ? "Connected" : "Allow calendar",
+                enabled: !model.calendarService.authorized
+            ) {
+                model.requestCalendarAccess()
+            }
+            signalRow(
+                symbol: "bell",
+                title: "Notifications",
+                detail: "The menu bar is the main surface. Notifications are only used for breaks, standing calls and the end of the day.",
+                actionTitle: "Allow notifications",
+                enabled: true
+            ) {
+                model.requestNotificationPermission()
+            }
+            signalRow(
+                symbol: "applewatch",
+                title: "Garmin (optional)",
+                detail: "Stress, body battery and sleep can tune break timing. Connect it later from Settings → Garmin.",
+                actionTitle: nil,
+                enabled: false
+            ) {}
+            Text("You can turn any of these off at any time. Dayline works with none of them.")
+                .font(.system(size: 12))
+                .foregroundStyle(DL.faint)
+        }
+    }
+
+    private var defaults: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Move every")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("A range keeps the prompts from feeling like a metronome.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(DL.muted)
+                }
+                Spacer()
+                Stepper("\(model.settings.moveIntervalMin)–\(model.settings.moveIntervalMax) min",
+                        value: Binding(
+                            get: { model.settings.moveIntervalMin },
+                            set: { next in
+                                model.updateSettings {
+                                    $0.moveIntervalMin = min(next, $0.moveIntervalMax)
+                                }
+                            }), in: 20...90, step: 5)
+                    .fixedSize()
+            }
+            .padding(12)
+            .daylineCard()
+
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Moving target")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("Standing and walking together, per day.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(DL.muted)
+                }
+                Spacer()
+                Stepper("\(model.settings.standingTargetMinutes) min",
+                        value: Binding(
+                            get: { model.settings.standingTargetMinutes },
+                            set: { next in model.updateSettings { $0.standingTargetMinutes = next } }),
+                        in: 30...300, step: 15)
+                    .fixedSize()
+            }
+            .padding(12)
+            .daylineCard()
+
+            ToggleRow(title: "Keep standing and walking sessions in the menu bar",
+                      subtitle: "A full window only opens for focused breaks like breathing or mobility.",
+                      isOn: Binding(
+                        get: { model.settings.compactSessions },
+                        set: { next in model.updateSettings { $0.compactSessions = next } }))
+
+            ToggleRow(title: "Start the day automatically",
+                      subtitle: "Uses your work hours, and only when you are at the Mac.",
+                      isOn: Binding(
+                        get: { model.settings.autoStartDay },
+                        set: { next in model.updateSettings { $0.autoStartDay = next } }))
+
+            HStack(spacing: 6) {
+                Image(systemName: "command")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(DL.faint)
+                Text("Start a break any time with \(model.settings.breakHotkey.display). Change it in Settings → General.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(DL.muted)
+            }
+        }
+    }
+
+    // MARK: Footer
+
+    private var footer: some View {
+        HStack {
+            if step > 0 {
+                Button("Back") {
+                    model.onboardingStep = step - 1
+                }
+                .buttonStyle(SecondaryButtonStyle())
+                .accessibilityIdentifier("onboarding.back")
+            }
+            Spacer()
+            Text("Nothing is saved until you finish.")
+                .font(.system(size: 11.5))
+                .foregroundStyle(DL.faint)
+            Button(step >= 2 ? "Start using Dayline" : "Continue") {
+                model.advanceOnboarding()
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .accessibilityIdentifier("onboarding.continue")
+        }
+        .padding(.horizontal, 22)
+        .padding(.vertical, 14)
+        .background(DL.panel)
+    }
+
+    // MARK: Pieces
+
+    private func bullet(_ symbol: String, _ title: String, _ detail: String) -> some View {
+        HStack(alignment: .top, spacing: 11) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(DL.accent)
+                .frame(width: 22, height: 22)
+                .background(Circle().fill(DL.accentSoft))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(DL.ink)
+                Text(detail)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(DL.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func signalRow(symbol: String, title: String, detail: String,
+                           actionTitle: String?, enabled: Bool,
+                           action: @escaping () -> Void) -> some View {
+        HStack(alignment: .top, spacing: 11) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(DL.accent)
+                .frame(width: 22, height: 22)
+                .background(Circle().fill(DL.accentSoft))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(DL.ink)
+                Text(detail)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(DL.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 10)
+            if let actionTitle, enabled {
+                Button(actionTitle, action: action)
+                    .buttonStyle(SecondaryButtonStyle())
+            } else if let actionTitle {
+                Text(actionTitle)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(DL.faint)
+            }
+        }
+        .padding(12)
+        .daylineCard()
+    }
+}

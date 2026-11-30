@@ -75,10 +75,6 @@ public struct GarminClient: Sendable {
                             tokenStoreURL: storeDirectory.appendingPathComponent("Garmin/tokenstore", isDirectory: true))
     }
 
-    public func status() async throws -> [String: Any] {
-        try await run(command: "status", payload: [:])
-    }
-
     public func login(email: String, password: String, mfa: String? = nil,
                       clientState: String? = nil) async throws -> GarminLoginResult {
         var payload: [String: Any] = ["email": email, "password": password]
@@ -151,8 +147,33 @@ public struct GarminClient: Sendable {
 
     // MARK: Process
 
+    private final class RunBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var done = false
+        func claim() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            if done { return false }
+            done = true
+            return true
+        }
+    }
+
+    private final class PipeBuffer: @unchecked Sendable {
+        private let lock = NSLock()
+        private var data = Data()
+        func append(_ chunk: Data) {
+            lock.lock(); data.append(chunk); lock.unlock()
+        }
+        func read() -> Data {
+            lock.lock(); defer { lock.unlock() }
+            return data
+        }
+    }
+
     private func run(command: String, payload: [String: Any],
-                     extraArgs: [String] = []) async throws -> [String: Any] {
+                     extraArgs: [String] = [],
+                     timeout: TimeInterval = 45) async throws -> [String: Any] {
         let helper = helperURL
         let python = pythonURL
         let tokenStore = tokenStoreURL
@@ -193,12 +214,40 @@ public struct GarminClient: Sendable {
                 stdin.fileHandleForWriting.write(inputData)
                 try? stdin.fileHandleForWriting.close()
 
-                let outData = stdout.fileHandleForReading.readDataToEndOfFile()
-                let errData = stderr.fileHandleForReading.readDataToEndOfFile()
-                process.waitUntilExit()
+                // Drain both pipes at the same time. Reading stdout to the end
+                // before touching stderr can deadlock when the helper fills the
+                // stderr buffer while writing a warning.
+                let box = RunBox()
+                let out = PipeBuffer(), err = PipeBuffer()
+                let group = DispatchGroup()
+                group.enter()
+                DispatchQueue.global(qos: .utility).async {
+                    out.append(stdout.fileHandleForReading.readDataToEndOfFile())
+                    group.leave()
+                }
+                group.enter()
+                DispatchQueue.global(qos: .utility).async {
+                    err.append(stderr.fileHandleForReading.readDataToEndOfFile())
+                    group.leave()
+                }
 
-                let outText = String(data: outData, encoding: .utf8) ?? ""
-                let errText = String(data: errData, encoding: .utf8) ?? ""
+                let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+                timer.schedule(deadline: .now() + max(2, timeout))
+                timer.setEventHandler {
+                    guard box.claim() else { return }
+                    process.terminate()
+                    continuation.resume(throwing: GarminError.process(
+                        "Garmin helper timed out after \(Int(timeout)) s."))
+                }
+                timer.resume()
+
+                group.wait()
+                process.waitUntilExit()
+                timer.cancel()
+
+                guard box.claim() else { return }
+                let outText = String(data: out.read(), encoding: .utf8) ?? ""
+                let errText = String(data: err.read(), encoding: .utf8) ?? ""
 
                 let lines = outText.split(separator: "\n").map(String.init)
                 for line in lines.reversed() {

@@ -89,6 +89,101 @@ check(Planner.standingSuggestion(for: workshop, rules: settings.standingRules) =
 check(Planner.plan(events: sampleEvents(), date: day("2026-11-28"), settings: settings) == nil,
       "no plan on Saturday")
 
+// MARK: - Confirmed session windows
+
+let standingBlock = CalendarEvent(id: "standing-block", title: "Standing block",
+                                  start: at("2026-11-27", 9, 15), end: at("2026-11-27", 10),
+                                  attendeeCount: 8)
+let standingSuggestion = StandingSuggestion(event: standingBlock, target: .desk,
+                                            rule: settings.standingRules[1])
+check(standingSuggestion.isActive(at: at("2026-11-27", 9, 30)),
+      "a standing block is still suggested after it starts")
+equal(standingSuggestion.minutesRemaining(at: at("2026-11-27", 9, 30)), 30,
+      "a late start only has the remaining 30 min")
+let cappedEnd = SessionTiming.end(start: at("2026-11-27", 9, 30), requestedMinutes: 45,
+                                  hardEnd: standingBlock.end)
+equal(cappedEnd, standingBlock.end, "a late standing start never runs past the block")
+equal(SessionTiming.confirmedMinutes(startedAt: at("2026-11-27", 9, 30),
+                                     endedAt: cappedEnd),
+      30, "only the confirmed window is credited")
+equal(SessionTiming.confirmedMinutes(startedAt: at("2026-11-27", 9, 30),
+                                     endedAt: at("2026-11-27", 10),
+                                     plannedMinutes: 45),
+      30, "planned minutes do not inflate a late start")
+
+// MARK: - Exercise tuning
+
+var tunedSettings = baseSettings()
+equal(AppSettings().resolved(ExerciseLibrary.find("breathing-box")!).minutes(for: 60), 4,
+      "box breathing defaults to the top of its range")
+
+var boxTuning = ExerciseCustomization()
+boxTuning.minutesLow = 1
+boxTuning.minutesHigh = 2
+boxTuning.inhaleSeconds = 5
+boxTuning.holdSeconds = 2
+boxTuning.exhaleSeconds = 6
+boxTuning.holdAfterExhaleSeconds = 4
+tunedSettings.exerciseCustomizations["breathing-box"] = boxTuning
+
+let tunedBox = ExerciseLibrary.available(settings: tunedSettings)
+    .first { $0.id == "breathing-box" }!
+equal(tunedBox.minutes(for: 60), 2, "custom length caps a long gap")
+equal(tunedBox.minutes(for: 1), 1, "custom length fits a short gap")
+equal(tunedBox.breath?.inhale, 5, "custom inhale is applied")
+equal(tunedBox.breath?.holdAfterExhale, 4, "custom second hold is applied")
+equal(tunedBox.breath?.cycle, 17, "custom breath cycle adds up")
+
+var squatTuning = ExerciseCustomization()
+squatTuning.targetReps = 6
+tunedSettings.exerciseCustomizations["squats-10"] = squatTuning
+equal(ExerciseLibrary.forKind(.squats, settings: tunedSettings).first?.targetReps, 6,
+      "custom rep target is applied")
+
+var gripTuning = ExerciseCustomization()
+gripTuning.sets = 2
+gripTuning.restSeconds = 20
+tunedSettings.exerciseCustomizations["grips-sets"] = gripTuning
+let tunedGrips = ExerciseLibrary.forKind(.gripSets, settings: tunedSettings).first!
+equal(tunedGrips.sets, 2, "custom set count is applied")
+equal(tunedGrips.restSeconds, 20, "custom rest is applied")
+
+var balanceTuning = ExerciseCustomization()
+balanceTuning.intervalWorkSeconds = 30
+balanceTuning.intervalRestSeconds = 15
+balanceTuning.intervalRounds = 4
+tunedSettings.exerciseCustomizations["balance-intervals"] = balanceTuning
+let tunedBalance = ExerciseLibrary.forKind(.balanceBoard, settings: tunedSettings).first!
+equal(tunedBalance.interval?.work, 30, "custom work interval is applied")
+equal(tunedBalance.interval?.cycle, 45, "custom interval cycle adds up")
+equal(tunedBalance.interval?.rounds, 4, "custom round count is applied")
+
+var clearTuning = ExerciseCustomization()
+clearTuning.minutesLow = 6
+clearTuning.minutesHigh = 2
+let swapped = ExerciseLibrary.find("breathing-box")!.customized(by: clearTuning)
+equal(swapped.minutesLow, 2, "inverted lengths are put in order")
+equal(swapped.minutesHigh, 6, "inverted lengths are put in order")
+
+var noTuning = ExerciseCustomization()
+check(noTuning.isEmpty, "an empty customization changes nothing")
+noTuning.minutesLow = 2
+check(!noTuning.isEmpty, "any override makes a customization active")
+
+var resetSettings = tunedSettings
+resetSettings.customize("breathing-box") { customization in
+    customization.minutesLow = nil
+    customization.minutesHigh = nil
+    customization.inhaleSeconds = nil
+    customization.holdSeconds = nil
+    customization.exhaleSeconds = nil
+    customization.holdAfterExhaleSeconds = nil
+}
+check(resetSettings.exerciseCustomizations["breathing-box"] == nil,
+      "clearing every override removes the entry")
+equal(resetSettings.resolved(ExerciseLibrary.find("breathing-box")!).minutesHigh, 4,
+      "resetting restores the library default")
+
 // MARK: - Engine
 
 func makeDay(_ key: String = "2026-11-27", startHour: Int = 9) -> WorkDay {
@@ -115,6 +210,14 @@ decision = decide(at("2026-11-27", 10, 1), day: engineDay)
 check(decision.isDue, "break due at 10:00")
 equal(decision.step, .hint, "hint at due time")
 equal(decision.exercise?.kind, .squats, "normal energy picks squats")
+
+var standingCallDay = makeDay(startHour: 9)
+standingCallDay.nextBreakDue = at("2026-11-27", 17)
+decision = decide(at("2026-11-27", 9, 30), day: standingCallDay, events: [standingBlock])
+check(decision.suggestedStandingCall?.event.id == "standing-block",
+      "the standing suggestion stays available during a late start")
+equal(decision.suggestedStandingCall?.minutesRemaining(at: at("2026-11-27", 9, 30)), 30,
+      "the suggestion offers only the remaining window")
 
 decision = decide(at("2026-11-27", 10, 5), day: engineDay)
 equal(decision.step, .notification, "notification 5 min after due")
@@ -167,6 +270,17 @@ stressDay.nextBreakDue = at("2026-11-27", 9, 30)
 decision = decide(at("2026-11-27", 10), day: stressDay,
                   health: HealthSnapshot(stress: 70, bodyBattery: 50))
 equal(decision.exercise?.kind, .boxBreathing, "high stress picks box breathing")
+
+var tunedEngineSettings = settings
+tunedEngineSettings.exerciseCustomizations["breathing-box"] = boxTuning
+let tunedStressDecision = BreakEngine.decide(
+    now: at("2026-11-27", 10), day: stressDay, settings: tunedEngineSettings,
+    plan: Planner.plan(events: [], date: day("2026-11-27"),
+                       settings: tunedEngineSettings, calendar: cal),
+    health: HealthSnapshot(stress: 70, bodyBattery: 50),
+    media: .clear, activeBreak: false, calendar: cal)
+equal(tunedStressDecision.exercise?.minutes(for: 60), 2,
+      "the engine suggests the customized breathing length")
 
 var lowDay = makeDay()
 lowDay.nextBreakDue = at("2026-11-27", 9, 30)
@@ -329,6 +443,215 @@ privacyState.settings.ai.shareJournalText = false
 let noJournal = AIPrompt.dataset(state: privacyState,
                                  period: InsightPeriod.lastDays(7, endingAt: at("2026-11-27", 12)))
 check(!noJournal.contains("Private note"), "journal text can be withheld")
+
+// MARK: - Sessions and credit
+
+let sessionStart = at("2026-11-27", 9)
+let sessionEnd = at("2026-11-27", 9, 10)
+var sessionSnapshot = SessionSnapshot(running: true, startedAt: sessionStart,
+                                      endsAt: sessionEnd, pausedSeconds: 0, pausedAt: nil)
+equal(sessionSnapshot.secondsRemaining(at: at("2026-11-27", 9, 5)), 300, "five minutes left mid-session")
+sessionSnapshot.pausedAt = at("2026-11-27", 9, 2)
+equal(sessionSnapshot.secondsRemaining(at: at("2026-11-27", 9, 7)), 480, "pause stops the clock")
+sessionSnapshot.pausedAt = nil
+sessionSnapshot.pausedSeconds = 300
+let reduced = SessionReducer.reduce(sessionSnapshot, .extend(minutes: 5), now: at("2026-11-27", 9, 7))
+equal(reduced.snapshot.endsAt, at("2026-11-27", 9, 15), "+5 min moves the end")
+let timeUp = SessionReducer.reduce(reduced.snapshot, .tick, now: at("2026-11-27", 9, 21))
+equal(timeUp.outcome, .timeUp, "tick reports time up")
+let pausedFinish = SessionTiming.confirmedMinutes(startedAt: sessionStart, endedAt: at("2026-11-27", 9, 7),
+                                                  pausedSeconds: 300)
+equal(pausedFinish, 2, "paused minutes are never credited")
+equal(SessionReducer.minuted(sessionStart, at("2026-11-27", 9, 12), planned: 10), 10, "late end is capped at the plan")
+
+var creditDay = WorkDay(dayKey: "2026-11-27", date: sessionStart, targets: settings.targets)
+BreakAccount.credit(minutes: 20, kind: .walkingPad, to: &creditDay)
+equal(creditDay.standingMinutes, 20, "walking lands in the moved bucket once")
+equal(creditDay.walkingMinutes, 0, "walking is never added twice")
+BreakAccount.credit(minutes: 10, kind: .standingBlock, to: &creditDay)
+equal(creditDay.standingMinutes, 30, "standing and walking share one bucket")
+BreakAccount.revert(minutes: 20, kind: .walkingPad, from: &creditDay)
+equal(creditDay.standingMinutes, 10, "revert removes exactly the credited minutes")
+
+var confirmState = AppState(settings: settings)
+var waiting = BreakEvent(dayKey: "2026-11-26", exerciseID: "stand", kind: .standingBlock,
+                         plannedAt: at("2026-11-26", 15), startedAt: at("2026-11-26", 15),
+                         endedAt: at("2026-11-26", 15, 15), outcome: .planned,
+                         minutes: 15, needsConfirmation: true)
+confirmState.breaks.append(waiting)
+check(confirmState.unresolvedConfirmations().count == 1, "yesterday's ending stays in the queue")
+waiting.outcome = .done
+waiting.needsConfirmation = false
+confirmState.breaks = [waiting]
+check(confirmState.unresolvedConfirmations().isEmpty, "resolved endings leave the queue")
+
+let lead = StandingSuggestion(event: CalendarEvent(id: "call", title: "Review",
+                                                   start: at("2026-11-27", 10),
+                                                   end: at("2026-11-27", 11)),
+                              target: .desk, rule: StandingRule(kind: .minimumLength), leadMinutes: 10)
+equal(lead.suggestAt, at("2026-11-27", 9, 58), "standing call surfaces two minutes ahead")
+
+// MARK: - Meetings
+
+func meetingEvent(_ id: String, _ key: String, _ from: Int, _ to: Int,
+                  attendees: Int = 4, response: MeetingResponse? = nil,
+                  title: String = "Sync") -> CalendarEvent {
+    CalendarEvent(id: id, title: title, start: at(key, from), end: at(key, to),
+                  attendeeCount: attendees, otherAttendeeCount: max(0, attendees - 1),
+                  myResponse: response)
+}
+
+var meetingState = AppState(settings: settings)
+meetingState.calendarSnapshots = [
+    "2026-11-23": [
+        meetingEvent("mon", "2026-11-23", 10, 11, response: .accepted),
+        CalendarEvent(id: "solo", title: "Focus block", start: at("2026-11-23", 12),
+                      end: at("2026-11-23", 13), attendeeCount: 1, otherAttendeeCount: 0),
+    ],
+    "2026-11-24": [
+        meetingEvent("tue", "2026-11-24", 10, 11, response: .tentative),
+        CalendarEvent(id: "free", title: "Optional", start: at("2026-11-24", 14),
+                      end: at("2026-11-24", 15), isBusy: false, attendeeCount: 3),
+        CalendarEvent(id: "declined", title: "Declined", start: at("2026-11-24", 15),
+                      end: at("2026-11-24", 16), isDeclined: true, attendeeCount: 3),
+    ],
+    "2026-11-25": [
+        meetingEvent("wed1", "2026-11-25", 9, 10, response: .accepted),
+        CalendarEvent(id: "wed2", title: "Sync", start: at("2026-11-25", 9, 30),
+                      end: at("2026-11-25", 10, 30), attendeeCount: 4,
+                      otherAttendeeCount: 3, myResponse: .accepted),
+        meetingEvent("unanswered", "2026-11-25", 16, 17, response: .needsAction),
+    ],
+    "2026-11-26": [
+        meetingEvent("thu", "2026-11-26", 13, 14, response: .accepted),
+    ],
+    "2026-11-27": [
+        meetingEvent("fri", "2026-11-27", 9, 10, response: .accepted),
+    ],
+    "2026-11-16": [
+        meetingEvent("lastmon", "2026-11-16", 10, 11, response: .accepted),
+    ],
+    "2026-11-17": [
+        meetingEvent("lasttue", "2026-11-17", 10, 11, response: .accepted),
+    ],
+    "2026-11-30": [
+        meetingEvent("nextmon", "2026-11-30", 9, 17, response: .accepted),
+    ],
+    "2026-12-01": [
+        meetingEvent("nexttue", "2026-12-01", 9, 15, response: .accepted),
+    ],
+    "2026-12-02": [
+        meetingEvent("nextwed", "2026-12-02", 9, 11, response: .accepted),
+    ],
+]
+
+let meetingNow = at("2026-11-27", 15)
+let meetingAnalysis = Meetings.analyze(state: meetingState, now: meetingNow, calendar: cal)
+equal(meetingAnalysis.current.acceptedMeetings, 5, "accepted meetings exclude tentative and unanswered")
+equal(meetingAnalysis.current.tentativeMeetings, 1, "tentative meetings are counted separately")
+equal(meetingAnalysis.current.occupiedMinutes, 330, "overlapping meetings count once in occupied hours")
+equal(meetingAnalysis.current.conflictCount, 1, "one overlapping block is one conflict")
+equal(meetingAnalysis.current.conflictMinutes, 30, "conflict minutes are measured on the overlap")
+equal(meetingAnalysis.current.scheduledMinutes, 360, "scheduled minutes add every included meeting")
+check(meetingAnalysis.current.exceptions.contains { $0.eventID == "solo" && $0.reason == .noOtherParticipants },
+      "solo blocks are listed as exceptions")
+check(meetingAnalysis.current.exceptions.contains { $0.eventID == "declined" && $0.reason == .declined },
+      "declined events are listed as exceptions")
+check(meetingAnalysis.current.exceptions.contains { $0.eventID == "free" && $0.reason == .free },
+      "free events are listed as exceptions")
+check(meetingAnalysis.current.exceptions.contains { $0.eventID == "unanswered" && $0.reason == .noResponse },
+      "unanswered events are listed as exceptions")
+check(!meetingAnalysis.current.exceptions.contains { $0.eventID == "mon" },
+      "accepted meetings are not exceptions")
+equal(Int(meetingAnalysis.current.loadPercent.rounded()), 14, "load is occupied minutes over a fixed 40 h week")
+equal(meetingAnalysis.comparison.currentMinutes, 270, "comparison stops before today")
+equal(meetingAnalysis.comparison.previousMinutes, 120, "comparison uses the same completed weekdays last week")
+equal(meetingAnalysis.comparison.deltaMinutes, 150, "comparison reports the increase")
+equal(meetingAnalysis.next.occupiedMinutes, 960, "next week is a full forecast")
+equal(meetingAnalysis.warning?.occupiedMinutes, 960, "next week crossing the limit warns")
+check(meetingAnalysis.warning?.weekKey == Meetings.weekKey(for: day("2026-11-30"), calendar: cal),
+      "warning points at next week")
+check(meetingAnalysis.history.contains { $0.weekKey == Meetings.weekKey(for: day("2026-11-16"), calendar: cal) },
+      "history includes last week")
+
+let noWarning = Meetings.warning(for: meetingAnalysis.last, settings: settings)
+check(noWarning == nil, "a light week does not warn")
+
+let mondayAnalysis = Meetings.analyze(state: meetingState, now: at("2026-11-30", 10), calendar: cal)
+equal(mondayAnalysis.comparison.completedWeekdays, 0, "Monday has no completed weekdays to compare")
+check(!mondayAnalysis.comparison.hasComparison, "Monday does not claim a week-over-week comparison")
+equal(mondayAnalysis.comparison.summary, "No completed weekdays yet this week.",
+      "Monday explains why there is no comparison")
+check(!mondayAnalysis.history.contains { $0.weekKey == mondayAnalysis.current.weekKey },
+      "Monday history holds finished weeks only")
+
+let weekendAnalysis = Meetings.analyze(state: meetingState, now: at("2026-11-28", 10), calendar: cal)
+check(weekendAnalysis.history.contains { $0.weekKey == weekendAnalysis.current.weekKey },
+      "the week joins history once the weekend starts")
+
+var talkStats = Meetings.weekStats(
+    weekStart: day("2026-11-23"),
+    events: [meetingEvent("call", "2026-11-24", 10, 11)],
+    talkSessions: [
+        TalkSession(start: at("2026-11-24", 10, 5), end: at("2026-11-24", 10, 35),
+                    appName: "Slack", usedMicrophone: true),
+        TalkSession(start: at("2026-11-26", 15), end: at("2026-11-26", 15, 20),
+                    appName: "Google Chrome", usedCamera: true),
+    ],
+    settings: settings, now: meetingNow, calendar: cal)
+equal(talkStats.occupiedMinutes, 50, "detected calls replace scheduled time and add ad-hoc time once")
+equal(talkStats.actualTalkMinutes, 50, "detected talk time is recorded")
+equal(talkStats.adHocMinutes, 20, "a call without a calendar match is ad-hoc")
+equal(talkStats.scheduledMinutes, 60, "scheduled minutes stay available for comparison")
+
+var noCallSettings = settings
+noCallSettings.meetingCountDetectedCalls = false
+let noCallStats = Meetings.weekStats(
+    weekStart: day("2026-11-23"),
+    events: [meetingEvent("call", "2026-11-24", 10, 11)],
+    talkSessions: [TalkSession(start: at("2026-11-24", 10, 5), end: at("2026-11-24", 10, 35),
+                               appName: "Slack", usedMicrophone: true)],
+    settings: noCallSettings, now: meetingNow, calendar: cal)
+equal(noCallStats.occupiedMinutes, 60, "turning call detection off falls back to the calendar")
+equal(noCallStats.adHocMinutes, 0, "turning call detection off drops ad-hoc calls")
+
+let longCallStats = Meetings.weekStats(
+    weekStart: day("2026-11-23"),
+    events: [meetingEvent("call", "2026-11-24", 10, 11)],
+    talkSessions: [TalkSession(start: at("2026-11-24", 10), end: at("2026-11-24", 11, 30),
+                               appName: "Zoom", usedCamera: true)],
+    settings: settings, now: meetingNow, calendar: cal)
+equal(longCallStats.occupiedMinutes, 90, "a call longer than its calendar block keeps the extra time")
+equal(longCallStats.adHocMinutes, 30, "only the tail outside the meeting is ad-hoc")
+
+var freezeState = AppState(settings: settings)
+freezeState.calendarSnapshots["2026-11-16"] = [meetingEvent("frozen", "2026-11-16", 10, 11)]
+_ = Meetings.freezeCompletedWeeks(in: &freezeState, now: meetingNow, calendar: cal)
+let frozenKey = Meetings.weekKey(for: day("2026-11-16"), calendar: cal)
+check(freezeState.meetingWeeks[frozenKey]?.frozen == true, "completed weeks are frozen")
+equal(freezeState.meetingWeeks[frozenKey]?.occupiedMinutes, 60, "the frozen snapshot keeps its numbers")
+freezeState.calendarSnapshots["2026-11-16"] = []
+_ = Meetings.freezeCompletedWeeks(in: &freezeState, now: meetingNow, calendar: cal)
+equal(freezeState.meetingWeeks[frozenKey]?.occupiedMinutes, 60, "later calendar edits do not rewrite a frozen week")
+
+check(MeetingDetection.shouldCount(camera: false, microphone: true, microphoneIgnored: false,
+                                   bundleID: "com.tinyspeck.slackmacgap", appIsFrontmost: false),
+      "Slack microphone activity counts in the background")
+check(!MeetingDetection.shouldCount(camera: false, microphone: true, microphoneIgnored: true,
+                                    bundleID: "com.tinyspeck.slackmacgap", appIsFrontmost: false),
+      "an ignored microphone user does not count")
+check(!MeetingDetection.shouldCount(camera: false, microphone: true, microphoneIgnored: false,
+                                    bundleID: "com.apple.Safari", appIsFrontmost: false),
+      "a background browser with only the microphone does not count")
+check(MeetingDetection.shouldCount(camera: false, microphone: true, microphoneIgnored: false,
+                                   bundleID: "com.apple.Safari", appIsFrontmost: true),
+      "a frontmost browser call counts")
+check(MeetingDetection.shouldCount(camera: true, microphone: false, microphoneIgnored: false,
+                                   bundleID: "com.apple.Safari", appIsFrontmost: false),
+      "a browser using the camera counts")
+check(!MeetingDetection.shouldCount(camera: true, microphone: false, microphoneIgnored: false,
+                                    bundleID: "com.apple.Notes", appIsFrontmost: true),
+      "an unrelated app never counts")
 
 // MARK: - Result
 
