@@ -998,18 +998,23 @@ struct SettingsView: View {
                             .disabled(model.garminBusy || ui.garminEmail.isEmpty || ui.garminPassword.isEmpty)
                         }
                         if let mfa = model.garminMFA {
-                            HStack(spacing: 8) {
-                                Text("Two-factor code").font(.system(size: 12))
-                                TextField("123456", text: $ui.garminMFA)
-                                    .textFieldStyle(.plain)
-                                    .frame(width: 90)
-                                    .padding(.horizontal, 8).padding(.vertical, 5)
-                                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
-                                Button("Submit") {
-                                    model.submitGarminMFA(code: ui.garminMFA, email: ui.garminEmail, password: ui.garminPassword)
-                                    _ = mfa
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Garmin emailed you a one-time code. Enter it to finish signing in.")
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(DL.muted)
+                                HStack(spacing: 8) {
+                                    Text("Two-factor code").font(.system(size: 12))
+                                    TextField("123456", text: $ui.garminMFA)
+                                        .textFieldStyle(.plain)
+                                        .frame(width: 90)
+                                        .padding(.horizontal, 8).padding(.vertical, 5)
+                                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
+                                    Button("Submit") {
+                                        model.submitGarminMFA(code: ui.garminMFA, email: ui.garminEmail, password: ui.garminPassword)
+                                        _ = mfa
+                                    }
+                                    .buttonStyle(PrimaryButtonStyle())
                                 }
-                                .buttonStyle(PrimaryButtonStyle())
                             }
                         }
                         if let error = model.garminError ?? model.settings.garmin.lastError {
@@ -1283,6 +1288,18 @@ struct SettingsView: View {
                     SettingRow("Menu bar", subtitle: "The icon shows a countdown in the last hour and a small dot when a break is due or running.") {
                         Text("Always running")
                             .font(.system(size: 11)).foregroundStyle(DL.muted)
+                    }
+                }
+            }
+
+            DlCard {
+                VStack(alignment: .leading, spacing: 0) {
+                    Eyebrow(text: "Notifications").padding(.bottom, 4)
+                    SettingRow("System notifications",
+                               subtitle: "Breaks, standing calls, session endings and the wind-down. Only used when Dayline is not in front of you.") {
+                        NotificationPermissionControl(notifications: model.notifications) {
+                            model.requestNotificationPermission()
+                        }
                     }
                 }
             }

@@ -42,6 +42,9 @@
   plus add and delete. Totals and goals follow.
 - Equipment is user-editable: switch built-ins off, remove what you do not own,
   add it back, or create your own with a name, length and movement flag.
+- Notification permission shows its real state: Connected when allowed, and an
+  Open Settings link with an explanation when macOS has already recorded a no,
+  instead of a button that silently does nothing.
 - First-launch onboarding covering privacy, calendar and notification
   permission, and defaults.
 - Quick-break submenu, wind-down and lunch cards, a confirmation inbox, and a

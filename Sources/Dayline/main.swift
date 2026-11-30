@@ -68,6 +68,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         return true
     }
 
+    func applicationDidBecomeActive(_ notification: Notification) {
+        // Coming back from System Settings is the usual way permission changes.
+        model.notifications.refreshStatus()
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         model.flushAndSave()
     }

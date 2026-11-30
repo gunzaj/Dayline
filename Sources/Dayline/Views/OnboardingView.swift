@@ -81,28 +81,33 @@ struct OnboardingView: View {
             signalRow(
                 symbol: "calendar",
                 title: "Calendar",
-                detail: "Reads busy events to avoid interrupting calls and to suggest standing blocks. Titles never leave the Mac.",
-                actionTitle: model.calendarService.authorized ? "Connected" : "Allow calendar",
-                enabled: !model.calendarService.authorized
+                detail: "Reads busy events to avoid interrupting calls and to suggest standing blocks. Titles never leave the Mac."
             ) {
-                model.requestCalendarAccess()
+                if model.calendarService.authorized {
+                    Text("Connected")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(DL.faint)
+                } else {
+                    Button("Allow calendar") { model.requestCalendarAccess() }
+                        .buttonStyle(SecondaryButtonStyle())
+                }
             }
             signalRow(
                 symbol: "bell",
                 title: "Notifications",
-                detail: "The menu bar is the main surface. Notifications are only used for breaks, standing calls and the end of the day.",
-                actionTitle: "Allow notifications",
-                enabled: true
+                detail: "The menu bar is the main surface. Notifications are only used for breaks, standing calls and the end of the day."
             ) {
-                model.requestNotificationPermission()
+                NotificationPermissionControl(notifications: model.notifications) {
+                    model.requestNotificationPermission()
+                }
             }
             signalRow(
                 symbol: "applewatch",
                 title: "Garmin (optional)",
-                detail: "Stress, body battery and sleep can tune break timing. Connect it later from Settings → Garmin.",
-                actionTitle: nil,
-                enabled: false
-            ) {}
+                detail: "Stress, body battery and sleep can tune break timing. Connect it later from Settings → Garmin."
+            ) {
+                EmptyView()
+            }
             Text("You can turn any of these off at any time. Dayline works with none of them.")
                 .font(.system(size: 12))
                 .foregroundStyle(DL.faint)
@@ -222,9 +227,8 @@ struct OnboardingView: View {
         }
     }
 
-    private func signalRow(symbol: String, title: String, detail: String,
-                           actionTitle: String?, enabled: Bool,
-                           action: @escaping () -> Void) -> some View {
+    private func signalRow<Trailing: View>(symbol: String, title: String, detail: String,
+                                           @ViewBuilder trailing: () -> Trailing) -> some View {
         HStack(alignment: .top, spacing: 11) {
             Image(systemName: symbol)
                 .font(.system(size: 15, weight: .semibold))
@@ -241,14 +245,7 @@ struct OnboardingView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 10)
-            if let actionTitle, enabled {
-                Button(actionTitle, action: action)
-                    .buttonStyle(SecondaryButtonStyle())
-            } else if let actionTitle {
-                Text(actionTitle)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(DL.faint)
-            }
+            trailing()
         }
         .padding(12)
         .daylineCard()

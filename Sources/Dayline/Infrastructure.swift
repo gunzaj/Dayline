@@ -365,7 +365,7 @@ final class CalendarService: ObservableObject {
 // MARK: - Notifications
 
 @MainActor
-final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
+final class NotificationService: NSObject, UNUserNotificationCenterDelegate, ObservableObject {
     static let breakCategory = "DAYLINE_BREAK"
     static let windDownCategory = "DAYLINE_WINDDOWN"
     static let standingCategory = "DAYLINE_STANDING"
@@ -382,6 +382,11 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
     var onWindDownEndDay: (() -> Void)?
     var onWindDownLater: (() -> Void)?
     @Published private(set) var authorized = false
+    /// True when macOS remembers a "Don't Allow" for this build. Asking again
+    /// cannot show a prompt, so the UI points at System Settings instead.
+    @Published private(set) var denied = false
+    /// The last thing that went wrong, shown next to the button.
+    @Published private(set) var lastError: String?
     private var didRequestAuthorization = false
     private var snoozeMinutes = 10
     private var sessionIdentifiers: Set<String> = []
@@ -420,28 +425,111 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate {
         let session = UNNotificationCategory(identifier: Self.sessionCategory,
                                              actions: [count, discard], intentIdentifiers: [], options: [])
         center.setNotificationCategories([breakCategory, windDown, standing, session])
+        refreshStatus()
     }
 
-    /// Ask for permission explicitly from onboarding. The automatic path still
-    /// waits until a notification is actually needed.
-    func requestPermission() {
+    /// Read the current permission without asking. Called at launch and when
+    /// the app becomes active again after a trip to System Settings.
+    func refreshStatus() {
         guard canNotify else { return }
-        didRequestAuthorization = true
         Task {
-            let granted = (try? await UNUserNotificationCenter.current()
-                .requestAuthorization(options: [.alert, .sound, .badge])) ?? false
-            await MainActor.run { self.authorized = granted }
+            let settings = await UNUserNotificationCenter.current().notificationSettings()
+            await MainActor.run { self.apply(settings.authorizationStatus) }
         }
     }
+
+    private func apply(_ status: UNAuthorizationStatus) {
+        switch status {
+        case .authorized, .provisional:
+            authorized = true
+            denied = false
+        case .denied:
+            authorized = false
+            denied = true
+        case .notDetermined:
+            authorized = false
+            denied = false
+        @unknown default:
+            authorized = false
+            denied = false
+        }
+    }
+
+    /// Ask for permission explicitly from onboarding or Settings. Returns
+    /// visibly: a system prompt, "Connected", or an explanation plus the
+    /// Notification pane when macOS will not prompt again.
+    func requestPermission() {
+        guard canNotify else {
+            lastError = "Notifications need the installed Dayline app, not the bare build."
+            return
+        }
+        didRequestAuthorization = true
+        Task {
+            let center = UNUserNotificationCenter.current()
+            let current = await center.notificationSettings()
+            switch current.authorizationStatus {
+            case .authorized, .provisional:
+                await MainActor.run {
+                    self.apply(current.authorizationStatus)
+                    self.lastError = nil
+                }
+                return
+            case .denied:
+                await MainActor.run {
+                    self.apply(.denied)
+                    self.lastError = "Notifications are off for Dayline. Turn them on in System Settings → Notifications."
+                    self.openNotificationSettings()
+                }
+                return
+            default:
+                break
+            }
+            do {
+                _ = try await center.requestAuthorization(options: [.alert, .sound, .badge])
+                let after = await center.notificationSettings()
+                await MainActor.run {
+                    self.apply(after.authorizationStatus)
+                    switch after.authorizationStatus {
+                    case .authorized, .provisional:
+                        self.lastError = nil
+                    case .denied:
+                        self.lastError = "macOS did not allow notifications. Turn them on in System Settings."
+                    default:
+                        self.lastError = "macOS did not show the permission prompt. Open Notification Settings and allow Dayline."
+                    }
+                }
+            } catch {
+                await MainActor.run {
+                    self.lastError = "macOS refused the request: \(error.localizedDescription)"
+                    self.openNotificationSettings()
+                }
+            }
+        }
+    }
+
+    private func openNotificationSettings() {
+        let id = Bundle.main.bundleIdentifier ?? "com.gunther.dayline"
+        let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(id)")
+            ?? URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")
+        if let url { NSWorkspace.shared.open(url) }
+    }
+
+    /// Let the UI link straight to the pane when macOS will not prompt again.
+    func openSettings() { openNotificationSettings() }
 
     /// Ask the first time a notification is actually needed, not at launch.
     private func requestAuthorizationIfNeeded() {
         guard !didRequestAuthorization else { return }
         didRequestAuthorization = true
         Task {
-            let granted = (try? await UNUserNotificationCenter.current()
-                .requestAuthorization(options: [.alert, .sound, .badge])) ?? false
-            await MainActor.run { self.authorized = granted }
+            let center = UNUserNotificationCenter.current()
+            do {
+                _ = try await center.requestAuthorization(options: [.alert, .sound, .badge])
+                let after = await center.notificationSettings()
+                await MainActor.run { self.apply(after.authorizationStatus) }
+            } catch {
+                await MainActor.run { self.lastError = error.localizedDescription }
+            }
         }
     }
 

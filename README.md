@@ -60,7 +60,7 @@ switch.
 
 ## Release
 
-Version 1.2 (`CFBundleVersion` 5). `make test` must pass before packaging; the
+Version 1.2 (`CFBundleVersion` 6). `make test` must pass before packaging; the
 DMG is built from the same release binary:
 
 ```sh
