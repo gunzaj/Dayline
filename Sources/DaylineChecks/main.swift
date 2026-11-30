@@ -4,8 +4,8 @@ import DaylineCore
 // A tiny check runner. XCTest ships with Xcode, which this Mac does not have,
 // so the same assertions live in an executable (`swift run dayline-checks`).
 
-var checks = 0
-var failures: [String] = []
+nonisolated(unsafe) var checks = 0
+nonisolated(unsafe) var failures: [String] = []
 
 func check(_ condition: Bool, _ name: String, _ detail: @autoclosure () -> String = "") {
     checks += 1
@@ -162,6 +162,66 @@ equal(SessionTiming.confirmedMinutes(startedAt: at("2026-11-27", 9, 30),
                                      endedAt: at("2026-11-27", 10),
                                      plannedMinutes: 45),
       30, "planned minutes do not inflate a late start")
+equal(SessionTiming.confirmedMinutes(startedAt: at("2026-11-27", 10),
+                                     endedAt: at("2026-11-27", 10)),
+      0, "a started-and-stopped session credits nothing")
+equal(SessionTiming.confirmedMinutes(startedAt: at("2026-11-27", 10),
+                                     endedAt: at("2026-11-27", 10, 1), pausedSeconds: 60),
+      0, "a fully paused minute credits nothing")
+
+// A cancelled event is not busy, so it neither blocks gaps nor counts as a
+// meeting. The Meetings tab already ignored it; the planner must agree.
+let cancelledEvent = CalendarEvent(id: "cancelled", title: "Cancelled",
+                                   start: at("2026-11-27", 10), end: at("2026-11-27", 11),
+                                   attendeeCount: 5, isCancelled: true)
+check(!cancelledEvent.blocksTime, "cancelled events do not block time")
+let focusOnly = CalendarEvent(id: "focus", title: "Focus block",
+                              start: at("2026-11-27", 10), end: at("2026-11-27", 11),
+                              attendeeCount: 0)
+check(focusOnly.blocksTime, "a focus block still blocks time")
+equal(Meetings.minutes([focusOnly]), 0, "a focus block is not a meeting")
+equal(Meetings.minutes([cancelledEvent]), 0, "a cancelled call is not a meeting")
+equal(Meetings.minutes([cancelledEvent, focusOnly, standup]), 30,
+      "meeting minutes count only real meetings")
+
+// Hand-edited values are clamped where they enter the model.
+let wideTime = try JSONDecoder().decode(TimeOfDay.self, from: Data(#"{"minutes":3000}"#.utf8))
+equal(wideTime, TimeOfDay(hour: 23, minute: 59), "TimeOfDay clamps on decode")
+
+var outOfRange = AppSettings()
+outOfRange.moveIntervalMin = -30
+outOfRange.moveIntervalMax = 9999
+outOfRange.snoozeMinutes = 0
+let repaired = outOfRange.clamped()
+check(repaired.moveIntervalMin >= 20, "a negative interval is repaired")
+check(repaired.moveIntervalMax >= repaired.moveIntervalMin && repaired.moveIntervalMax <= 480,
+      "an oversized interval is repaired")
+equal(repaired.snoozeMinutes, 1, "a zero snooze is repaired")
+
+// The old sentinel for "no calendars selected" is migrated and understood.
+let noCalendars = try JSONDecoder().decode(AppSettings.self,
+                                           from: Data(#"{"selectedCalendarIDs":[""]}"#.utf8))
+check(noCalendars.hasNoCalendars, "an all-off calendar selection survives decoding")
+let sentinelWithID = try JSONDecoder().decode(
+    AppSettings.self,
+    from: Data(#"{"selectedCalendarIDs":["", "work"]}"#.utf8))
+equal(sentinelWithID.selectedCalendarIDs, ["work"],
+      "the old empty sentinel is dropped next to a real calendar")
+var sentinelWithRealID = AppSettings()
+sentinelWithRealID.selectedCalendarIDs = [AppSettings.noCalendarsID, "work"]
+equal(sentinelWithRealID.clamped().selectedCalendarIDs, [AppSettings.noCalendarsID],
+      "an explicit none overrides a stale real calendar ID")
+
+// A night shift ends on the following morning.
+var night = AppSettings()
+night.dayHours = (1...7).map {
+    DayHoursSetting(weekday: $0, enabled: $0 == 3, start: TimeOfDay(hour: 22),
+                    end: TimeOfDay(hour: 6))
+}
+let nightRange = night.workRange(for: day("2026-11-24"), calendar: cal)!
+check(nightRange.end > nightRange.start, "an overnight shift does not invert")
+equal(TimeRange.minutesBetween(nightRange.start, nightRange.end), 480,
+      "an overnight shift is eight hours, not sixteen")
 
 // MARK: - Exercise tuning
 
@@ -439,6 +499,21 @@ skippedLunch.lunchSkipped = true
 decision = decide(at("2026-11-27", 12), day: skippedLunch, events: lunchEvents)
 check(decision.exercise?.kind != .lunch, "skipped lunch is not offered again")
 
+// A lunch window whose end is earlier than its start wraps past midnight. The
+// planner already handled it; the engine used to read it as an empty window.
+var lateLunchSettings = settings
+lateLunchSettings.lunchWindowStart = TimeOfDay(hour: 16)
+lateLunchSettings.lunchWindowEnd = TimeOfDay(hour: 15)
+lateLunchSettings.lunchTargetMinutes = 20
+let lateLunchPlan = Planner.plan(events: [], date: day("2026-11-27"),
+                                 settings: lateLunchSettings, calendar: cal)
+let lateLunchDecision = BreakEngine.decide(
+    now: at("2026-11-27", 16, 30), day: makeDay(), settings: lateLunchSettings,
+    plan: lateLunchPlan, health: HealthSnapshot(), media: .clear,
+    activeBreak: false, calendar: cal)
+equal(lateLunchDecision.exercise?.kind, .lunch,
+      "a lunch window that crosses midnight still prompts")
+
 var longDay = makeDay()
 longDay.nextBreakDue = at("2026-11-27", 17)
 let longEvents = [CalendarEvent(id: "long", title: "Design review", start: at("2026-11-27", 9, 30),
@@ -473,6 +548,8 @@ let saturdayDecision = BreakEngine.decide(now: at("2026-11-28", 10), day: saturd
                                           health: HealthSnapshot(), media: .clear,
                                           activeBreak: false, calendar: cal)
 equal(saturdayDecision.phase, .active, "a started weekend day keeps prompting")
+check(saturdayDecision.isDue, "a manually started weekend day reaches a due break")
+check(saturdayDecision.exercise != nil, "a manually started weekend day offers an exercise")
 let unstartedSaturday = BreakEngine.decide(now: at("2026-11-28", 10), day: nil,
                                            settings: settings, plan: nil,
                                            health: HealthSnapshot(), media: .clear,
@@ -490,6 +567,31 @@ let todayMetrics = Summarizer.metrics(dayKey: "2026-11-27", state: demo)
 check(todayMetrics.isWorkday, "today is a workday")
 check(todayMetrics.goals.count == 5, "five goals")
 check(todayMetrics.breaksTaken > 0, "breaks counted")
+
+// Backfilled calendar events are the record for days the app was not running.
+// The stored WorkDay cache must not turn that history into zero meeting hours.
+var historyState = AppState(settings: settings)
+historyState.calendarSnapshots["2026-11-25"] = [
+    CalendarEvent(id: "h1", title: "Planning", start: at("2026-11-25", 10),
+                  end: at("2026-11-25", 11), attendeeCount: 4),
+    CalendarEvent(id: "h2", title: "Focus", start: at("2026-11-25", 13),
+                  end: at("2026-11-25", 15), attendeeCount: 0),
+]
+let historyMetrics = Summarizer.metrics(dayKey: "2026-11-25", state: historyState)
+equal(historyMetrics.meetingMinutes, 60,
+      "meeting minutes come from stored calendar snapshots")
+equal(historyMetrics.longestBackToBackMinutes, 60,
+      "back-to-back minutes come from stored calendar snapshots")
+
+// Deselecting a calendar prunes its events to an empty snapshot. The stale
+// WorkDay cache must not resurrect those meeting hours.
+var clearedDay = WorkDay(dayKey: "2026-11-25", date: day("2026-11-25"), targets: settings.targets)
+clearedDay.meetingMinutes = 120
+var clearedState = AppState(settings: settings)
+clearedState.calendarSnapshots["2026-11-25"] = []
+clearedState.days.append(clearedDay)
+equal(Summarizer.metrics(dayKey: "2026-11-25", state: clearedState).meetingMinutes, 0,
+      "an empty snapshot wins over the cached meeting total")
 
 // An untouched day record left behind by an edit is not a worked day.
 var blankDayState = AppState(settings: settings)
@@ -647,6 +749,35 @@ let lossyDecoder = JSONDecoder()
 lossyDecoder.dateDecodingStrategy = .iso8601
 let lossyState = try lossyDecoder.decode(AppState.self, from: lossyJSON)
 equal(lossyState.checkIns.map(\.id), ["ok"], "a malformed element is dropped, not the array")
+equal(lossyState.loadDropCount, 1, "a dropped element is counted for the load note")
+
+// A day written before targets or totals existed still opens with defaults
+// instead of vanishing from the history.
+let sparseDayJSON = """
+{"version":4,"days":[{"dayKey":"2026-11-27","date":"2026-11-27T00:00:00Z"}]}
+""".data(using: .utf8)!
+let sparseDay = try lossyDecoder.decode(AppState.self, from: sparseDayJSON)
+equal(sparseDay.days.count, 1, "a sparse day is kept")
+equal(sparseDay.days.first?.standingMinutes, 0, "a missing total defaults to zero")
+check(sparseDay.days.first?.targets.standingMinutes == AppSettings().targets.standingMinutes,
+      "a missing target falls back to the default")
+
+// A corrupt main file is parked, and the backup is restored rather than
+// starting from an empty state.
+let corruptDirectory = FileManager.default.temporaryDirectory
+    .appendingPathComponent("dayline-corrupt-\(UUID().uuidString)", isDirectory: true)
+let corruptStore = Store(directory: corruptDirectory)
+var backupState = AppState()
+backupState.journal = [JournalEntry(at: at("2026-11-27", 10), kind: .free, text: "kept")]
+_ = corruptStore.backupNow(backupState)
+try? "not json at all".data(using: .utf8)?
+    .write(to: corruptDirectory.appendingPathComponent("state.json"))
+let recovered = corruptStore.load()
+equal(recovered.journal.first?.text, "kept", "a corrupt file loads the backup")
+let quarantined = (try? FileManager.default.contentsOfDirectory(atPath: corruptDirectory.path))?
+    .filter { $0.hasPrefix("state.corrupt-") } ?? []
+check(!quarantined.isEmpty, "the corrupt file is parked, not deleted")
+try? FileManager.default.removeItem(at: corruptDirectory)
 
 // An activity written before the pause, manual and custom fields existed
 // still decodes, so its minutes are not lost with the record.
@@ -710,6 +841,32 @@ let request = try AIClient.buildRequest(settings: anthropic, apiKey: "secret",
 equal(request.value(forHTTPHeaderField: "x-api-key"), "secret", "Anthropic uses x-api-key")
 equal(request.value(forHTTPHeaderField: "anthropic-version"), "2023-06-01", "Anthropic version header")
 
+// An error body is provider-controlled. Only its labelled message may reach
+// the UI; keys, request echoes and internal URLs stay out.
+let leakyBody = #"{"error":{"message":"rate limited"},"echo":"sk-proj-secret/auth"}"#
+let leakyError = AIError.http(500, leakyBody).errorDescription ?? ""
+check(leakyError.contains("rate limited"), "the provider message is shown")
+check(!leakyError.contains("sk-proj-secret"), "the raw response body is not shown")
+check(!leakyError.contains("auth"), "unrelated body fields are not shown")
+
+let nullContent = Data(#"{"choices":[{"finish_reason":"stop","message":{"content":null}}]}"#.utf8)
+do {
+    _ = try AIClient.extractText(provider: .openai, data: nullContent)
+    check(false, "null content should not read as text")
+} catch {
+    check(true, "null content reports a readable error")
+}
+let parts = Data(#"{"choices":[{"finish_reason":"stop","message":{"content":[{"type":"text","text":"Hello"},{"type":"text","text":"world"}]}}]}"#.utf8)
+equal(try AIClient.extractText(provider: .openai, data: parts), "Hello\nworld",
+      "content-part arrays are joined")
+let filtered = Data(#"{"choices":[{"finish_reason":"content_filter","message":{"content":null}}]}"#.utf8)
+do {
+    _ = try AIClient.extractText(provider: .openai, data: filtered)
+    check(false, "a filtered answer should throw")
+} catch {
+    check(error.localizedDescription.contains("filtered"), "the filter reason is reported")
+}
+
 let parsed = try AIClient.parseInsight("""
 Sure. {"observations": ["Wednesdays cost you."], "suggestions": ["Block 30 min."], "days": ["2026-11-25"]}
 """, period: InsightPeriod.lastDays(7, endingAt: at("2026-11-27", 12)), settings: anthropic)
@@ -725,6 +882,117 @@ privacyState.calendarSnapshots["2026-11-27"] = [
 privacyState.settings.ai.shareCalendarTitles = false
 let weekPeriod = InsightPeriod.week(containing: at("2026-11-25", 12))
 equal(DayKey.make(weekPeriod.end), "2026-11-29", "a weekly insight covers the weekend")
+
+// AI retries: a 429/5xx is attempted twice more before the provider's answer
+// is shown. The transport mock also proves a long Retry-After is not waited
+// on, so a provider cannot stall the app for minutes.
+final class FlakyTransport: HTTPTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var storedCalls = 0
+    private let failures: Int
+    private let retryAfter: String?
+
+    init(failures: Int, retryAfter: String? = "0") {
+        self.failures = failures
+        self.retryAfter = retryAfter
+    }
+
+    var calls: Int {
+        lock.withLock { storedCalls }
+    }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let call = lock.withLock {
+            storedCalls += 1
+            return storedCalls
+        }
+        let code = call <= failures ? 500 : 200
+        var headers: [String: String] = ["Content-Type": "application/json"]
+        if let retryAfter { headers["Retry-After"] = retryAfter }
+        let http = HTTPURLResponse(url: request.url!, statusCode: code,
+                                   httpVersion: "HTTP/1.1", headerFields: headers)!
+        if code == 500 { return (Data(), http) }
+        return (Data(#"{"choices":[{"message":{"content":"OK"}}]}"#.utf8), http)
+    }
+}
+
+var retrySettings = AISettings()
+retrySettings.provider = .openai
+let flaky = FlakyTransport(failures: 2)
+nonisolated(unsafe) var retryText: String?
+let retryDone = DispatchSemaphore(value: 0)
+Task {
+    do {
+        retryText = try await AIClient(transport: flaky)
+            .testConnection(settings: retrySettings, apiKey: "test-key")
+    } catch {
+        retryText = "error: \(error)"
+    }
+    retryDone.signal()
+}
+retryDone.wait()
+equal(retryText, "OK", "a retried AI request returns the eventual answer")
+equal(flaky.calls, 3, "a 5xx is retried twice")
+
+let tooLong = HTTPURLResponse(url: URL(string: "https://example.com")!,
+                              statusCode: 429, httpVersion: nil,
+                              headerFields: ["Retry-After": "120"])!
+check(AIClient.retryDelay(http: tooLong, attempt: 0) == nil,
+      "a Retry-After longer than the cap is not waited on")
+
+// Garmin helper warnings are shown in Settings and copied into diagnostics.
+// An email or a signed request URL must not survive.
+let rawWarnings = [
+    "stats 2026-11-27: 401 for https://connect.garmin.com/user/abc?email=me@example.com",
+    "two\nlines",
+]
+let cleanedWarnings = GarminClient.sanitize(warnings: rawWarnings)
+check(!cleanedWarnings.joined().contains("me@example.com"),
+      "a Garmin warning does not leak the account email")
+check(!cleanedWarnings.joined().contains("https://"),
+      "a Garmin warning does not leak a request URL")
+equal(cleanedWarnings.count, 2, "warnings keep one entry per helper line")
+
+// A helper that exits without JSON is a normal failure, not a crash or a hang.
+let helperDirectory = FileManager.default.temporaryDirectory
+    .appendingPathComponent("dayline-helper-\(UUID().uuidString)", isDirectory: true)
+try? FileManager.default.createDirectory(at: helperDirectory, withIntermediateDirectories: true)
+let inertHelper = helperDirectory.appendingPathComponent("garmin_helper.py")
+try? "import sys\nsys.stdin.read()\nprint('not json')\n".write(to: inertHelper, atomically: true, encoding: .utf8)
+let inertClient = GarminClient(helperURL: inertHelper,
+                               pythonURL: URL(fileURLWithPath: "/usr/bin/python3"))
+nonisolated(unsafe) var garminFailure: String?
+let garminDone = DispatchSemaphore(value: 0)
+Task {
+    do {
+        _ = try await inertClient.login(email: "a@example.com", password: "secret")
+        garminFailure = ""
+    } catch {
+        garminFailure = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+    }
+    garminDone.signal()
+}
+garminDone.wait()
+check(garminFailure?.contains("no JSON") == true,
+      "a helper without JSON reports a usable error")
+try? FileManager.default.removeItem(at: helperDirectory)
+
+// Week keys must not move when the Mac's region changes the first weekday.
+var sundayFirst = Calendar(identifier: .gregorian)
+sundayFirst.timeZone = TimeZone(identifier: "America/New_York")!
+sundayFirst.firstWeekday = 1
+var mondayFirst = sundayFirst
+mondayFirst.firstWeekday = 2
+equal(Meetings.weekKey(for: day("2026-11-23"), calendar: sundayFirst),
+      Meetings.weekKey(for: day("2026-11-23"), calendar: mondayFirst),
+      "the ISO week key ignores the region's first weekday")
+
+// A DST transition must not skip or repeat a day key.
+let springForward = sundayFirst.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 12))!
+equal(DayKey.make(DayKey.adding(days: 1, to: springForward, calendar: sundayFirst),
+                  calendar: sundayFirst),
+      "2026-03-09", "the day after a spring-forward is still the next day")
+
 let weeklyState = AppState(settings: settings)
 check(InsightPeriod.due(state: weeklyState, now: at("2026-11-26", 16)) == nil,
       "no weekly insight before the last workday")
@@ -783,13 +1051,18 @@ let pausedDone = SessionReducer.reduce(pausedAtFinish, .finish, now: at("2026-11
 equal(pausedDone.creditedMinutes, 4, "ending while paused excludes the running pause")
 
 var creditDay = WorkDay(dayKey: "2026-11-27", date: sessionStart, targets: settings.targets)
-BreakAccount.credit(minutes: 20, kind: .walkingPad, to: &creditDay)
-equal(creditDay.standingMinutes, 20, "walking lands in the moved bucket once")
+var creditBreaks = [
+    BreakEvent(id: "credit-walk", dayKey: "2026-11-27", exerciseID: "walkingPad",
+               kind: .walkingPad, plannedAt: sessionStart, outcome: .done, minutes: 20),
+    BreakEvent(id: "credit-stand", dayKey: "2026-11-27", exerciseID: "standingBlock",
+               kind: .standingBlock, plannedAt: sessionStart, outcome: .done, minutes: 10),
+]
+BreakAccount.rebuild(day: &creditDay, breaks: creditBreaks)
+equal(creditDay.standingMinutes, 30, "walking and standing share one moved bucket")
 equal(creditDay.walkingMinutes, 0, "walking is never added twice")
-BreakAccount.credit(minutes: 10, kind: .standingBlock, to: &creditDay)
-equal(creditDay.standingMinutes, 30, "standing and walking share one bucket")
-BreakAccount.revert(minutes: 20, kind: .walkingPad, from: &creditDay)
-equal(creditDay.standingMinutes, 10, "revert removes exactly the credited minutes")
+creditBreaks.removeFirst()
+BreakAccount.rebuild(day: &creditDay, breaks: creditBreaks)
+equal(creditDay.standingMinutes, 10, "removing a credited activity leaves only the rest")
 
 // MARK: Custom equipment and edited activities
 
@@ -807,13 +1080,19 @@ check(customExercise?.displayTitle == "Rowing machine" && BreakKind.custom.title
       "a custom activity shows its own name")
 
 var customDay = WorkDay(dayKey: "2026-11-27", date: sessionStart, targets: settings.targets)
-BreakAccount.credit(minutes: 12, kind: .custom, countsAsStanding: true, to: &customDay)
+BreakAccount.rebuild(day: &customDay, breaks: [
+    BreakEvent(id: "custom-full", dayKey: "2026-11-27", exerciseID: "rowing",
+               kind: .custom, plannedAt: sessionStart, outcome: .done,
+               minutes: 12, countsAsStanding: true),
+])
 equal(customDay.standingMinutes, 12, "a movement custom activity counts in full")
 var halfDay = WorkDay(dayKey: "2026-11-27", date: sessionStart, targets: settings.targets)
-BreakAccount.credit(minutes: 12, kind: .custom, countsAsStanding: false, to: &halfDay)
+BreakAccount.rebuild(day: &halfDay, breaks: [
+    BreakEvent(id: "custom-half", dayKey: "2026-11-27", exerciseID: "rowing",
+               kind: .custom, plannedAt: sessionStart, outcome: .done,
+               minutes: 12, countsAsStanding: false),
+])
 equal(halfDay.standingMinutes, 6, "a non-movement custom activity counts half")
-BreakAccount.revert(minutes: 12, kind: .custom, countsAsStanding: true, from: &customDay)
-equal(customDay.standingMinutes, 0, "reverting a custom activity removes the credited minutes")
 
 var editDay = WorkDay(dayKey: "2026-11-27", date: sessionStart, targets: settings.targets)
 var editBreaks = [
@@ -869,7 +1148,7 @@ let lead = StandingSuggestion(event: CalendarEvent(id: "call", title: "Review",
                                                    start: at("2026-11-27", 10),
                                                    end: at("2026-11-27", 11)),
                               target: .desk, rule: StandingRule(kind: .minimumLength), leadMinutes: 10)
-equal(lead.suggestAt, at("2026-11-27", 9, 58), "standing call surfaces two minutes ahead")
+equal(lead.suggestAt, at("2026-11-27", 9, 50), "standing call surfaces by its configured lead time")
 
 // MARK: - Meetings
 
@@ -978,7 +1257,7 @@ let saturdayMeeting = Meetings.weekStats(
     weekStart: day("2026-11-23"),
     events: [meetingEvent("satcall", "2026-11-28", 10, 11)],
     settings: saturdayMeetingSettings,
-    now: at("2026-11-28", 15), calendar: cal)
+    calendar: cal)
 check(saturdayMeeting.days.contains { $0.dayKey == "2026-11-28" },
       "a Saturday workday appears in the meeting week")
 equal(saturdayMeeting.occupiedMinutes, 60, "Saturday meetings count")
@@ -1003,11 +1282,23 @@ var talkStats = Meetings.weekStats(
         TalkSession(start: at("2026-11-26", 15), end: at("2026-11-26", 15, 20),
                     appName: "Google Chrome", usedCamera: true),
     ],
-    settings: settings, now: meetingNow, calendar: cal)
-equal(talkStats.occupiedMinutes, 50, "detected calls replace scheduled time and add ad-hoc time once")
+    settings: settings, calendar: cal)
+equal(talkStats.occupiedMinutes, 80, "a call inside a scheduled block does not shrink the block")
 equal(talkStats.actualTalkMinutes, 50, "detected talk time is recorded")
 equal(talkStats.adHocMinutes, 20, "a call without a calendar match is ad-hoc")
 equal(talkStats.scheduledMinutes, 60, "scheduled minutes stay available for comparison")
+
+// A call that runs two minutes into the next meeting must not hide that
+// meeting. The plan's example: 62 minutes counted instead of 120.
+let spillStats = Meetings.weekStats(
+    weekStart: day("2026-11-23"),
+    events: [meetingEvent("first", "2026-11-24", 10, 11),
+             meetingEvent("next", "2026-11-24", 11, 12)],
+    talkSessions: [TalkSession(start: at("2026-11-24", 10), end: at("2026-11-24", 11, 2),
+                               appName: "Zoom", usedCamera: true)],
+    settings: settings, calendar: cal)
+equal(spillStats.occupiedMinutes, 120, "a partial call overlap keeps the next meeting's block")
+equal(spillStats.adHocMinutes, 0, "a call inside two blocks is not counted as ad-hoc")
 
 var noCallSettings = settings
 noCallSettings.meetingCountDetectedCalls = false
@@ -1016,7 +1307,7 @@ let noCallStats = Meetings.weekStats(
     events: [meetingEvent("call", "2026-11-24", 10, 11)],
     talkSessions: [TalkSession(start: at("2026-11-24", 10, 5), end: at("2026-11-24", 10, 35),
                                appName: "Slack", usedMicrophone: true)],
-    settings: noCallSettings, now: meetingNow, calendar: cal)
+    settings: noCallSettings, calendar: cal)
 equal(noCallStats.occupiedMinutes, 60, "turning call detection off falls back to the calendar")
 equal(noCallStats.adHocMinutes, 0, "turning call detection off drops ad-hoc calls")
 
@@ -1025,7 +1316,7 @@ let longCallStats = Meetings.weekStats(
     events: [meetingEvent("call", "2026-11-24", 10, 11)],
     talkSessions: [TalkSession(start: at("2026-11-24", 10), end: at("2026-11-24", 11, 30),
                                appName: "Zoom", usedCamera: true)],
-    settings: settings, now: meetingNow, calendar: cal)
+    settings: settings, calendar: cal)
 equal(longCallStats.occupiedMinutes, 90, "a call longer than its calendar block keeps the extra time")
 equal(longCallStats.adHocMinutes, 30, "only the tail outside the meeting is ad-hoc")
 
@@ -1057,6 +1348,204 @@ check(MeetingDetection.shouldCount(camera: true, microphone: false, microphoneIg
 check(!MeetingDetection.shouldCount(camera: true, microphone: false, microphoneIgnored: false,
                                     bundleID: "com.apple.Notes", appIsFrontmost: true),
       "an unrelated app never counts")
+
+// MARK: - Decoding and hardening
+
+let isoEncoder: JSONEncoder = {
+    let e = JSONEncoder()
+    e.dateEncodingStrategy = .iso8601
+    return e
+}()
+let isoDecoder: JSONDecoder = {
+    let d = JSONDecoder()
+    d.dateDecodingStrategy = .iso8601
+    return d
+}()
+
+func jsonObject<T: Encodable>(_ value: T) -> [String: Any] {
+    let data = try! isoEncoder.encode(value)
+    return try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+}
+
+func decodeStateObject(_ object: [String: Any]) -> AppState? {
+    let data = try! JSONSerialization.data(withJSONObject: object)
+    return try? isoDecoder.decode(AppState.self, from: data)
+}
+
+var wrongShapeSource = AppState()
+wrongShapeSource.journal = [JournalEntry(at: at("2026-11-27", 10), kind: .free, text: "keep me")]
+var wrongDays = jsonObject(wrongShapeSource)
+wrongDays["days"] = ["not": "an array"]
+let wrongDaysState = decodeStateObject(wrongDays)
+check(wrongDaysState != nil, "a wrong-shaped days value does not discard the whole state")
+equal(wrongDaysState?.journal.first?.text, "keep me", "the rest of the state survives a bad collection")
+var wrongSnapshots = jsonObject(wrongShapeSource)
+wrongSnapshots["calendarSnapshots"] = ["wrong", "shape"]
+let wrongSnapshotsState = decodeStateObject(wrongSnapshots)
+equal(wrongSnapshotsState?.journal.first?.text, "keep me",
+      "a wrong-shaped snapshot map does not discard the whole state")
+var wrongWeeks = jsonObject(wrongShapeSource)
+wrongWeeks["meetingWeeks"] = 42
+check(decodeStateObject(wrongWeeks) != nil, "a wrong-shaped meeting week map does not discard the state")
+
+var forwardState = AppState()
+forwardState.days = [WorkDay(dayKey: "2026-11-27", date: at("2026-11-27", 9))]
+var forwardJSON = jsonObject(forwardState)
+var forwardDays = forwardJSON["days"] as! [[String: Any]]
+forwardDays[0].removeValue(forKey: "focusMinutes")
+forwardDays[0].removeValue(forKey: "targets")
+forwardJSON["days"] = forwardDays
+let decodedForward = decodeStateObject(forwardJSON)
+check(decodedForward?.days.first?.dayKey == "2026-11-27",
+      "a persisted record missing a newer field still decodes")
+
+var duplicateState = AppState()
+var firstCopy = WorkDay(dayKey: "2026-11-27", date: at("2026-11-27", 9))
+firstCopy.standingMinutes = 5
+var lastCopy = WorkDay(dayKey: "2026-11-27", date: at("2026-11-27", 9))
+lastCopy.standingMinutes = 9
+duplicateState.days = [firstCopy, lastCopy]
+let decodedDuplicates = decodeStateObject(jsonObject(duplicateState))
+check(decodedDuplicates?.days.count == 1,
+      "a duplicated day key is collapsed on load")
+equal(decodedDuplicates?.days.first?.standingMinutes, 9,
+      "the last record wins when a day key is duplicated")
+
+var prunedState = AppState()
+for offset in 0..<470 {
+    let key = DayKey.make(DayKey.adding(days: offset, to: at("2026-01-01", 0), calendar: cal),
+                          calendar: cal)
+    prunedState.setPlanEvents([], for: key)
+}
+equal(prunedState.calendarSnapshots.count, 460, "stored calendar snapshots stay bounded")
+check(prunedState.calendarSnapshots[DayKey.make(DayKey.adding(days: 469, to: at("2026-01-01", 0), calendar: cal), calendar: cal)] != nil,
+      "snapshot pruning keeps the newest days")
+
+let unconfirmed = BreakEvent(dayKey: "2026-11-27", exerciseID: "standUpStretch",
+                             kind: .standUpStretch, plannedAt: at("2026-11-27", 10),
+                             startedAt: at("2026-11-27", 10), endedAt: at("2026-11-27", 10, 15),
+                             outcome: .planned, minutes: 15, needsConfirmation: true)
+var unconfirmedJSON = jsonObject(unconfirmed)
+unconfirmedJSON.removeValue(forKey: "outcome")
+let unconfirmedData = try! JSONSerialization.data(withJSONObject: unconfirmedJSON)
+let decodedUnconfirmed = try! isoDecoder.decode(BreakEvent.self, from: unconfirmedData)
+check(decodedUnconfirmed.awaitsConfirmation,
+      "an unconfirmed session with no stored outcome stays in the queue")
+check(decodedUnconfirmed.outcome == .planned,
+      "an unconfirmed session is not credited on load")
+
+var lossySettings = AppSettings()
+if let index = lossySettings.dayHours.firstIndex(where: { $0.weekday == 2 }) {
+    lossySettings.dayHours[index].enabled = false
+}
+if let index = lossySettings.equipment.firstIndex(where: { $0.id == .standingDesk }) {
+    lossySettings.equipment[index].enabled = false
+}
+var lossySettingsJSON = jsonObject(lossySettings)
+var hoursJSON = lossySettingsJSON["dayHours"] as! [[String: Any]]
+hoursJSON.append(["weekday": 3, "enabled": "sometimes", "start": "09:00", "end": "17:00"])
+lossySettingsJSON["dayHours"] = hoursJSON
+var equipmentJSON = lossySettingsJSON["equipment"] as! [[String: Any]]
+equipmentJSON.append(["id": "unknown-device", "enabled": true, "note": ""])
+lossySettingsJSON["equipment"] = equipmentJSON
+let lossySettingsData = try! JSONSerialization.data(withJSONObject: lossySettingsJSON)
+let decodedLossySettings = try! isoDecoder.decode(AppSettings.self, from: lossySettingsData)
+check(decodedLossySettings.dayHours.first { $0.weekday == 2 }?.enabled == false,
+      "one malformed weekday row does not re-enable the day")
+check(decodedLossySettings.isEquipmentEnabled(.standingDesk) == false,
+      "one unknown equipment row does not reset the user's hardware")
+
+var clampedSettings = AppSettings()
+clampedSettings.equipment.append(clampedSettings.equipment[0])
+clampedSettings.focusLengths = []
+clampedSettings.lunchTargetMinutes = 0
+clampedSettings.selectedCalendarIDs = ["cal-a", "cal-a", AppSettings.noCalendarsID]
+let cleanSettings = clampedSettings.clamped()
+equal(cleanSettings.equipment.filter { $0.id == .standingDesk }.count, 1,
+      "duplicate equipment rows are collapsed")
+equal(cleanSettings.focusLengths, [60, 120], "an empty focus list falls back to the defaults")
+equal(cleanSettings.lunchTargetMinutes, 1, "a zero lunch target cannot book a phantom lunch")
+equal(cleanSettings.selectedCalendarIDs, [AppSettings.noCalendarsID],
+      "the no-calendars sentinel cannot sit beside real ids")
+
+check(DayKey.date(from: "2026-13-45") == nil, "a key with an impossible month is rejected")
+check(DayKey.date(from: "2026-02-30") == nil, "a key with an impossible day is rejected")
+check(DayKey.date(from: "-2026-11-27") == nil, "a key with an empty part is rejected")
+check(DayKey.date(from: "26-11-27") == nil, "a key without a four-digit year is rejected")
+check(DayKey.date(from: "2026-11-27") != nil, "a valid key still parses")
+var japanese = Calendar(identifier: .japanese)
+japanese.timeZone = TimeZone(secondsFromGMT: 0)!
+equal(DayKey.make(at("2026-11-27", 9), calendar: japanese), "2026-11-27",
+      "day keys stay Gregorian under a non-Gregorian system calendar")
+
+var calendarOnly = AppState(settings: settings)
+calendarOnly.calendarSnapshots["2026-11-24"] = [meetingEvent("only", "2026-11-24", 10, 11)]
+let calendarOnlyHeat = Summarizer.heatmap(state: calendarOnly, endingAt: day("2026-11-27"),
+                                          weeks: 4, calendar: cal)
+let meetingStats = calendarOnlyHeat.stats(for: .meetings)
+check(!(meetingStats.count == 1 && meetingStats[0].value == "—"),
+      "the meeting heat map includes days known only from the calendar")
+
+var weekendCalendar = AppState(settings: settings)
+weekendCalendar.calendarSnapshots["2026-11-28"] = [meetingEvent("weekend", "2026-11-28", 10, 11)]
+let weekendHeat = Summarizer.heatmap(state: weekendCalendar, endingAt: day("2026-11-29"),
+                                     weeks: 4, calendar: cal)
+let weekendCell = weekendHeat.allCells.first { $0.dayKey == "2026-11-28" }
+equal(weekendCell?.meetingMinutes, 60, "a weekend meeting keeps its minutes on a disabled workday")
+check(weekendCell?.isOff == false, "a weekend meeting is not shown as a day off")
+
+var demoState = AppState(settings: settings)
+DemoData.seed(into: &demoState, endingAt: at("2026-11-24", 15), days: 30, calendar: cal)
+let lateBreaks = demoState.breaks.filter { event in
+    guard let end = event.endedAt else { return false }
+    return end > at(DayKey.make(end, calendar: cal), 17, 30)
+}
+check(lateBreaks.isEmpty, "sample breaks never run past the end of the working day")
+let futureTodayBreaks = demoState.breaks.filter {
+    $0.dayKey == "2026-11-24" && ($0.startedAt ?? $0.plannedAt) > at("2026-11-24", 15)
+}
+check(futureTodayBreaks.isEmpty, "sample breaks stop at the sample 'now'")
+let firstDemoBreakCount = demoState.breaks.count
+let firstDemoDayCount = demoState.days.count
+DemoData.seed(into: &demoState, endingAt: at("2026-11-24", 15), days: 30, calendar: cal)
+equal(demoState.breaks.count, firstDemoBreakCount, "re-seeding replaces breaks instead of stacking them")
+equal(demoState.days.count, firstDemoDayCount, "re-seeding replaces days instead of stacking them")
+
+// A year of samples is the largest state the UI renders. Both the heat map and
+// the AI dataset used to scan every sample once per day (1.2 s and 1.1 s).
+var perfState = AppState(settings: settings)
+DemoData.seed(into: &perfState, endingAt: at("2026-11-24", 15), days: 365, calendar: cal)
+let heatStart = Date()
+let yearHeat = Summarizer.heatmap(state: perfState, endingAt: at("2026-11-24", 15), calendar: cal)
+let heatSeconds = Date().timeIntervalSince(heatStart)
+check(!yearHeat.allCells.isEmpty, "a year of samples renders a heat map")
+check(heatSeconds < 5, "the year heat map stays inside its time budget",
+      String(format: "%.2f s", heatSeconds))
+let datasetStart = Date()
+let yearDataset = AIPrompt.dataset(
+    state: perfState,
+    period: InsightPeriod(start: at("2025-11-24", 0), end: at("2026-11-24", 0), label: "Year"))
+let datasetSeconds = Date().timeIntervalSince(datasetStart)
+check(!yearDataset.isEmpty, "the AI dataset builds for a year")
+check(datasetSeconds < 5, "the AI dataset stays inside its time budget",
+      String(format: "%.2f s", datasetSeconds))
+
+let restoreDirectory = FileManager.default.temporaryDirectory
+    .appendingPathComponent("dayline-restore-\(UUID().uuidString)", isDirectory: true)
+let restoreStore = Store(directory: restoreDirectory)
+var beforeRestore = AppState()
+beforeRestore.journal = [JournalEntry(at: at("2026-11-27", 10), kind: .free, text: "backup")]
+_ = restoreStore.save(beforeRestore)
+_ = restoreStore.backupNow(beforeRestore)
+var afterBackup = beforeRestore
+afterBackup.journal = [JournalEntry(at: at("2026-11-27", 11), kind: .free, text: "current")]
+_ = restoreStore.save(afterBackup)
+let restored = restoreStore.restoreBackup()
+equal(restored?.journal.first?.text, "backup", "restore brings the backup back")
+let parked = (try? FileManager.default.contentsOfDirectory(atPath: restoreDirectory.path))?
+    .filter { $0.hasPrefix("state.pre-restore-") } ?? []
+check(!parked.isEmpty, "a restore keeps the file it replaced")
+try? FileManager.default.removeItem(at: restoreDirectory)
 
 // MARK: - Result
 

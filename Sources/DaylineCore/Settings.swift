@@ -102,6 +102,28 @@ public struct GarminSettings: Codable, Equatable, Sendable {
     public var walkStepsThreshold: Int = 150
 
     public init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case email, stressHigh, batteryLow, useSleepAndHRV, connected, lastLoginAt,
+             lastError, syncMinutes, walkStepsThreshold
+    }
+
+    /// Decode field by field. With synthesized decoding a single missing key
+    /// (an older file, or a field added in a later version) throws away the
+    /// whole block, including `connected` and the stored email.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = GarminSettings()
+        email = (try? c.decode(String.self, forKey: .email)) ?? d.email
+        stressHigh = (try? c.decode(Int.self, forKey: .stressHigh)) ?? d.stressHigh
+        batteryLow = (try? c.decode(Int.self, forKey: .batteryLow)) ?? d.batteryLow
+        useSleepAndHRV = (try? c.decode(Bool.self, forKey: .useSleepAndHRV)) ?? d.useSleepAndHRV
+        connected = (try? c.decode(Bool.self, forKey: .connected)) ?? d.connected
+        lastLoginAt = try? c.decode(Date.self, forKey: .lastLoginAt)
+        lastError = try? c.decode(String.self, forKey: .lastError)
+        syncMinutes = (try? c.decode(Int.self, forKey: .syncMinutes)) ?? d.syncMinutes
+        walkStepsThreshold = (try? c.decode(Int.self, forKey: .walkStepsThreshold)) ?? d.walkStepsThreshold
+    }
 }
 
 // MARK: - Hotkey
@@ -116,6 +138,22 @@ public struct HotkeySetting: Codable, Equatable, Sendable {
     public var display: String = "⌥⌘J"
 
     public init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case keyCode, command, option, control, shift, display
+    }
+
+    /// Field-by-field so a missing modifier key cannot reset the whole hotkey.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = HotkeySetting()
+        keyCode = (try? c.decode(UInt32.self, forKey: .keyCode)) ?? d.keyCode
+        command = (try? c.decode(Bool.self, forKey: .command)) ?? d.command
+        option = (try? c.decode(Bool.self, forKey: .option)) ?? d.option
+        control = (try? c.decode(Bool.self, forKey: .control)) ?? d.control
+        shift = (try? c.decode(Bool.self, forKey: .shift)) ?? d.shift
+        display = (try? c.decode(String.self, forKey: .display)) ?? d.display
+    }
 
     public init(keyCode: UInt32, command: Bool, option: Bool, control: Bool, shift: Bool,
                 display: String) {
@@ -184,8 +222,17 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var exerciseCustomizations: [String: ExerciseCustomization] = [:]
 
     // Calendar
+    /// Empty means "all calendars". Turning the last one off needs a stored
+    /// marker, because an empty list would silently turn everything back on.
     public var selectedCalendarIDs: [String] = []
     public var calendarAccessRequested: Bool = false
+
+    /// A calendar identifier that cannot exist, used for an explicit "none".
+    public static let noCalendarsID = "\u{0000}none"
+
+    public var hasNoCalendars: Bool {
+        selectedCalendarIDs.contains(Self.noCalendarsID)
+    }
     public var longMeetingMinutes: Int = 60
     public var backToBackMinutes: Int = 90
     public var standingRules: [StandingRule] = StandingRule.defaults
@@ -222,6 +269,60 @@ public struct AppSettings: Codable, Equatable, Sendable {
 
     public init() {}
 
+    /// Repair values that a free-form number field (or a hand-edited file) can
+    /// push outside a usable range. Called after every settings mutation, so a
+    /// negative snooze can never schedule a break in the past and an inverted
+    /// interval can never be displayed.
+    public func clamped() -> AppSettings {
+        var s = self
+        s.moveIntervalMin = max(20, min(240, s.moveIntervalMin))
+        s.moveIntervalMax = max(s.moveIntervalMin, min(480, s.moveIntervalMax))
+        s.escalationNotificationAfter = max(0, min(120, s.escalationNotificationAfter))
+        s.escalationOverlayAfter = max(s.escalationNotificationAfter, min(240, s.escalationOverlayAfter))
+        s.snoozeLimit = max(0, min(10, s.snoozeLimit))
+        s.snoozeMinutes = max(1, min(180, s.snoozeMinutes))
+        s.standingTargetMinutes = max(0, min(720, s.standingTargetMinutes))
+        s.breaksTarget = max(0, min(40, s.breaksTarget))
+        s.breathingTarget = max(0, min(20, s.breathingTarget))
+        // Zero would book a lunch in the plan that the engine treats as done.
+        s.lunchTargetMinutes = max(1, min(240, s.lunchTargetMinutes))
+        s.openMicCapMinutes = max(5, min(480, s.openMicCapMinutes))
+        s.standingLeadMinutes = max(0, min(120, s.standingLeadMinutes))
+        s.extendWorkMinutes = max(5, min(480, s.extendWorkMinutes))
+        s.lunchReminderMinutes = max(0, min(180, s.lunchReminderMinutes))
+        s.longMeetingMinutes = max(1, min(600, s.longMeetingMinutes))
+        s.backToBackMinutes = max(1, min(600, s.backToBackMinutes))
+        s.meetingWarningHours = max(1, min(80, s.meetingWarningHours))
+        s.meetingWarningLoadPercent = max(1, min(100, s.meetingWarningLoadPercent))
+        s.meetingMinimumCallMinutes = max(0, min(240, s.meetingMinimumCallMinutes))
+        s.garmin.syncMinutes = max(5, min(240, s.garmin.syncMinutes))
+        s.garmin.stressHigh = max(0, min(100, s.garmin.stressHigh))
+        s.garmin.batteryLow = max(0, min(100, s.garmin.batteryLow))
+        s.garmin.walkStepsThreshold = max(0, min(10_000, s.garmin.walkStepsThreshold))
+        // The sentinel means "none", so it cannot sit beside real IDs.
+        var seenCalendars = Set<String>()
+        s.selectedCalendarIDs = s.selectedCalendarIDs
+            .filter { !$0.isEmpty && seenCalendars.insert($0).inserted }
+        if s.selectedCalendarIDs.contains(Self.noCalendarsID) {
+            s.selectedCalendarIDs = [Self.noCalendarsID]
+        }
+        // `first`-based lookups assume one row per id. A duplicated row would
+        // be uneditable and its state silently ignored.
+        var seenEquipment = Set<EquipmentKind>()
+        s.equipment = s.equipment.filter { seenEquipment.insert($0.id).inserted }
+        var seenCustom = Set<String>()
+        s.customEquipment = s.customEquipment.filter {
+            !$0.id.isEmpty && seenCustom.insert($0.id).inserted
+        }
+        var seen = Set<Int>()
+        s.focusLengths = s.focusLengths
+            .map { max(1, min(480, $0)) }
+            .filter { seen.insert($0).inserted }
+            .sorted()
+        if s.focusLengths.isEmpty { s.focusLengths = [60, 120] }
+        return s
+    }
+
     public static let defaultPrompts = [
         "What drained you today?",
         "What frustrated you, and was it in your control?",
@@ -249,9 +350,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
 
     public func workRange(for date: Date, calendar: Calendar = .current) -> TimeRange? {
         guard let s = schedule(for: date, calendar: calendar) else { return nil }
-        let start = s.start.date(on: date, calendar: calendar)
-        let end = s.end.date(on: date, calendar: calendar)
-        return TimeRange(start: start, end: end)
+        // A night shift ends on the next calendar day.
+        return s.start.window(to: s.end, on: date, calendar: calendar)
     }
 
     public var enabledEquipment: Set<EquipmentKind> {
@@ -339,7 +439,20 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = AppSettings()
-        let storedHours = (try? c.decode([DayHoursSetting].self, forKey: .dayHours)) ?? d.dayHours
+        // One unknown enum or malformed row must cost that row, not the whole
+        // list. These blocks drive the schedule, equipment and standing rules.
+        func lossy<T: Decodable>(_ type: T.Type, _ key: CodingKeys, fallback: [T]) -> [T] {
+            guard let raw = try? c.decode([LossyDecoded<T>].self, forKey: key) else { return fallback }
+            return raw.compactMap(\.value)
+        }
+        func lossyMap<T: Decodable>(_ type: T.Type, _ key: CodingKeys,
+                                    fallback: [String: T]) -> [String: T] {
+            guard let raw = try? c.decode([String: LossyDecoded<T>].self, forKey: key) else {
+                return fallback
+            }
+            return raw.compactMapValues(\.value)
+        }
+        let storedHours = lossy(DayHoursSetting.self, .dayHours, fallback: d.dayHours)
         // Always show seven rows: an older or hand-edited file may be missing a
         // weekday, which would otherwise make that day impossible to edit.
         let defaults = d.dayHours
@@ -372,24 +485,34 @@ public struct AppSettings: Codable, Equatable, Sendable {
         escalationOverlayAfter = (try? c.decode(Int.self, forKey: .escalationOverlayAfter)) ?? d.escalationOverlayAfter
         snoozeLimit = (try? c.decode(Int.self, forKey: .snoozeLimit)) ?? d.snoozeLimit
         snoozeMinutes = (try? c.decode(Int.self, forKey: .snoozeMinutes)) ?? d.snoozeMinutes
-        micIgnoreBundleIDs = (try? c.decode([String].self, forKey: .micIgnoreBundleIDs)) ?? d.micIgnoreBundleIDs
+        micIgnoreBundleIDs = lossy(String.self, .micIgnoreBundleIDs, fallback: d.micIgnoreBundleIDs)
         openMicCapMinutes = (try? c.decode(Int.self, forKey: .openMicCapMinutes)) ?? d.openMicCapMinutes
         pauseOnMedia = (try? c.decode(Bool.self, forKey: .pauseOnMedia)) ?? d.pauseOnMedia
-        focusLengths = (try? c.decode([Int].self, forKey: .focusLengths)) ?? d.focusLengths
+        focusLengths = lossy(Int.self, .focusLengths, fallback: d.focusLengths)
         compactSessions = (try? c.decode(Bool.self, forKey: .compactSessions)) ?? d.compactSessions
         standingLeadMinutes = (try? c.decode(Int.self, forKey: .standingLeadMinutes)) ?? d.standingLeadMinutes
         extendWorkMinutes = (try? c.decode(Int.self, forKey: .extendWorkMinutes)) ?? d.extendWorkMinutes
         lunchReminderMinutes = (try? c.decode(Int.self, forKey: .lunchReminderMinutes)) ?? d.lunchReminderMinutes
-        equipment = (try? c.decode([Equipment].self, forKey: .equipment)) ?? d.equipment
-        customEquipment = (try? c.decode([CustomEquipment].self, forKey: .customEquipment)) ?? d.customEquipment
-        disabledExerciseIDs = (try? c.decode([String].self, forKey: .disabledExerciseIDs)) ?? d.disabledExerciseIDs
-        exerciseCustomizations = (try? c.decode([String: ExerciseCustomization].self,
-                                                forKey: .exerciseCustomizations)) ?? d.exerciseCustomizations
-        selectedCalendarIDs = (try? c.decode([String].self, forKey: .selectedCalendarIDs)) ?? d.selectedCalendarIDs
+        equipment = lossy(Equipment.self, .equipment, fallback: d.equipment)
+        customEquipment = lossy(CustomEquipment.self, .customEquipment, fallback: d.customEquipment)
+        disabledExerciseIDs = lossy(String.self, .disabledExerciseIDs, fallback: d.disabledExerciseIDs)
+        exerciseCustomizations = lossyMap(ExerciseCustomization.self, .exerciseCustomizations,
+                                          fallback: d.exerciseCustomizations)
+        let storedCalendars = (try? c.decode([String].self, forKey: .selectedCalendarIDs)) ?? d.selectedCalendarIDs
+        // Older builds stored an empty string for "none selected", and could
+        // leave it beside real IDs after re-enabling one.
+        let cleanCalendars = storedCalendars.filter { !$0.isEmpty }
+        if cleanCalendars.contains(Self.noCalendarsID) {
+            selectedCalendarIDs = [Self.noCalendarsID]
+        } else if cleanCalendars.isEmpty && !storedCalendars.isEmpty {
+            selectedCalendarIDs = [Self.noCalendarsID]
+        } else {
+            selectedCalendarIDs = cleanCalendars
+        }
         calendarAccessRequested = (try? c.decode(Bool.self, forKey: .calendarAccessRequested)) ?? d.calendarAccessRequested
         longMeetingMinutes = (try? c.decode(Int.self, forKey: .longMeetingMinutes)) ?? d.longMeetingMinutes
         backToBackMinutes = (try? c.decode(Int.self, forKey: .backToBackMinutes)) ?? d.backToBackMinutes
-        standingRules = (try? c.decode([StandingRule].self, forKey: .standingRules)) ?? d.standingRules
+        standingRules = lossy(StandingRule.self, .standingRules, fallback: d.standingRules)
         ignoreAllDay = (try? c.decode(Bool.self, forKey: .ignoreAllDay)) ?? d.ignoreAllDay
         meetingWarningHours = (try? c.decode(Int.self, forKey: .meetingWarningHours)) ?? d.meetingWarningHours
         meetingWarningLoadPercent = (try? c.decode(Int.self, forKey: .meetingWarningLoadPercent)) ?? d.meetingWarningLoadPercent

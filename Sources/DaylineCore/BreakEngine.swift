@@ -67,7 +67,7 @@ public enum EscalationStep: Int, Codable, Comparable, Sendable {
 
 // MARK: - Decision
 
-public enum EnginePhase: String, Sendable {
+public enum EnginePhase: String, Equatable, Sendable {
     case dayOff, beforeHours, afterHours, notStarted, ended, active, inBreak
 }
 
@@ -78,12 +78,12 @@ public enum BreakReason: Equatable, Sendable {
     case standingBehind
     case stressHigh(Int)
     case lowEnergy(Int)
+    case lowSleep(Int)
     case none
 }
 
-public struct BreakDecision: Sendable {
+public struct BreakDecision: Equatable, Sendable {
     public var phase: EnginePhase
-    public var now: Date
     public var isDue: Bool
     public var dueAt: Date?
     public var step: EscalationStep
@@ -107,26 +107,6 @@ public struct BreakDecision: Sendable {
     public var seatedMinutes: Int
     public var dayTargets: DayTargets
 
-    public var isFocusActive: Bool {
-        if let focusUntil { return focusUntil > now }
-        return false
-    }
-
-    public var secondsUntilDue: Int? {
-        guard let dueAt, dueAt > now else { return nil }
-        return Int(dueAt.timeIntervalSince(now))
-    }
-
-    public var nextBreakLabel: String {
-        if isDue {
-            return exercise?.displayTitle ?? "Break"
-        }
-        if let seconds = secondsUntilDue {
-            let minutes = max(1, Int(ceil(Double(seconds) / 60.0)))
-            return "Break in \(minutes) min"
-        }
-        return "No break planned"
-    }
 }
 
 // MARK: - Engine
@@ -161,7 +141,7 @@ public enum BreakEngine {
         let targets = day?.targets ?? settings.targets
 
         func base(_ phase: EnginePhase) -> BreakDecision {
-            BreakDecision(phase: phase, now: now, isDue: false, dueAt: nil, step: .none,
+            BreakDecision(phase: phase, isDue: false, dueAt: nil, step: .none,
                           exercise: nil, kind: nil, reason: .none,
                           snoozesUsed: day?.snoozeCount ?? 0,
                           snoozesLeft: max(0, settings.snoozeLimit - (day?.snoozeCount ?? 0)),
@@ -247,8 +227,13 @@ public enum BreakEngine {
         let nextMeeting = plan?.nextMeeting(after: now)
         decision.waitingForMeeting = currentMeeting
         if let currentMeeting {
-            decision.menuLabel = "In call"
-            decision.why = "In a meeting until \(Fmt.time.string(from: currentMeeting.end)). Waiting for the gap."
+            // A focus block is busy, not a call. Both suppress the prompt, but
+            // the menu bar and popover should say which one it is.
+            let isCall = Meetings.isMeetingCandidate(currentMeeting)
+            decision.menuLabel = isCall ? "In call" : "Busy"
+            decision.why = isCall
+                ? "In a meeting until \(Fmt.time.string(from: currentMeeting.end)). Waiting for the gap."
+                : "Calendar block until \(Fmt.time.string(from: currentMeeting.end)). Waiting for the gap."
             decision.isPausedByMedia = true
             decision.media = media
             // No escalation during a call. A due break waits.
@@ -257,32 +242,48 @@ public enum BreakEngine {
             return decision
         }
 
-        // Gap now (or upcoming).
+        // Gap now (or upcoming). `DayPlan.gap(at:)` returns the whole gap, so
+        // the time available is from now to its end, never its full length.
+        // A manually started day has no plan and no next meeting; without a
+        // fallback the engine reports zero free minutes and never prompts.
         let gap = plan?.gap(at: now)
         var gapEndDate = gap?.end ?? nextMeeting?.start
         if let extended = day.extendedUntil, extended > now {
             gapEndDate = max(gapEndDate ?? now, extended)
         }
-        let gapMinutes = gap.map { $0.minutes } ?? (gapEndDate.map { TimeRange.minutesBetween(now, $0) } ?? 0)
+        if gapEndDate == nil {
+            gapEndDate = workRange?.end ?? now.adding(minutes: max(30, settings.moveIntervalMax))
+        }
+        let gapMinutes = gapEndDate.map { TimeRange.minutesBetween(now, $0) } ?? 0
         decision.gapMinutes = gapMinutes
         decision.gapEnd = gapEndDate
 
-        // Lunch: within the protected window, not taken yet.
-        let lunchDone = day.lunchMinutes >= max(20, settings.lunchTargetMinutes - 10)
-        let inLunchWindow = settings.lunchWindowStart.date(on: now, calendar: calendar) <= now
-            && now < settings.lunchWindowEnd.date(on: now, calendar: calendar)
-        let lunchGap = plan?.lunchGap.map { $0.minutes } ?? 0
+        // Lunch: within the protected window, not taken yet. The engine and
+        // the goal use the same threshold; a lower target must not make lunch
+        // impossible to finish.
+        let lunchDone = day.lunchMinutes >= settings.lunchTargetMinutes
+        // A late lunch (22:00–01:00) belongs to the previous day's window for
+        // its post-midnight tail; resolving only today's would miss it.
+        let todayLunch = settings.lunchWindowStart.window(to: settings.lunchWindowEnd,
+                                                         on: now, calendar: calendar)
+        let yesterdayLunch = settings.lunchWindowStart.window(to: settings.lunchWindowEnd,
+                                                             on: now.adding(days: -1),
+                                                             calendar: calendar)
+        let inLunchWindow = todayLunch.contains(now) || yesterdayLunch.contains(now)
+        // A manually started day has no plan; the time actually free is the
+        // best available answer.
+        let lunchGap = plan?.lunchGap.map { $0.minutes } ?? gapMinutes
         let lunchDue = inLunchWindow && !lunchDone && !day.lunchSkipped
             && lunchGap >= settings.lunchTargetMinutes && gapMinutes >= settings.lunchTargetMinutes
 
         // Long block that just ended and has not been answered by a break.
-        var longBlockDue: Date?
+        var longBlockDue: TimeRange?
         if let plan {
             if let block = Planner.longBlockEndingBefore(now, events: plan.events, settings: settings),
                block.end <= now,
                day.lastBreakEnd.map({ block.end > $0 }) ?? true,
                day.longBlockHandledAt.map({ block.end > $0 }) ?? true {
-                longBlockDue = block.end
+                longBlockDue = block
             }
         }
 
@@ -298,15 +299,18 @@ public enum BreakEngine {
             reason = .lunchWindow
         }
         if let longBlockDue {
-            let candidate = longBlockDue.adding(minutes: 2)
+            let candidate = longBlockDue.end.adding(minutes: 2)
             if isEarlier(candidate) {
                 dueAt = candidate
-                reason = .afterLongBlock(0)
+                reason = .afterLongBlock(longBlockDue.minutes)
             }
         }
-        if let next = day.nextBreakDue, isEarlier(next) {
+        // A stale seated deadline must not rewind the deadline that a fresh
+        // lunch/long-block reason just set. When it does win, the reason has
+        // to follow it, or the escalation text names the wrong cause.
+        if let next = day.nextBreakDue, !lunchDue, isEarlier(next) {
             dueAt = next
-            if reason == .none { reason = .seated(day.seatedMinutes) }
+            reason = .seated(day.seatedMinutes)
         } else if day.nextBreakDue == nil,
                   day.seatedMinutes >= seatedInterval || now >= start.adding(minutes: seatedInterval) {
             let candidate = start.adding(minutes: seatedInterval)
@@ -322,7 +326,6 @@ public enum BreakEngine {
         }
 
         guard let due = dueAt else {
-            decision.menuLabel = ""
             decision.why = "Sitting \(day.seatedMinutes) min. Next break in \(max(0, seatedInterval - day.seatedMinutes)) min."
             decision.menuLabel = "\(max(0, seatedInterval - day.seatedMinutes))m"
             decision.reason = .seated(day.seatedMinutes)
@@ -363,7 +366,8 @@ public enum BreakEngine {
         decision.isDue = now >= due && !decision.isPausedByMedia
         decision.reason = reason
 
-        if now < due, let seconds = decision.secondsUntilDue {
+        if now < due {
+            let seconds = Int(due.timeIntervalSince(now))
             decision.menuLabel = "\(max(1, Int(ceil(Double(seconds) / 60.0))))m"
             decision.why = "Next break \(Fmt.time.string(from: due))."
             return decision
@@ -375,7 +379,7 @@ public enum BreakEngine {
         decision.exercise = choice.exercise
         decision.kind = choice.exercise?.kind
         switch choice.reason {
-        case .stressHigh, .lowEnergy, .standingBehind, .lunchWindow:
+        case .stressHigh, .lowEnergy, .lowSleep, .standingBehind, .lunchWindow:
             decision.reason = choice.reason
         default:
             decision.reason = reason
@@ -412,6 +416,7 @@ public enum BreakEngine {
         let lastKind = day.lastBreakKind
 
         func pick(_ kinds: [BreakKind], minGap: Int) -> ExerciseDef? {
+            guard gap >= minGap else { return nil }
             for kind in kinds {
                 let pool = candidates.filter { $0.kind == kind && $0.minutesLow <= max(gap, 2) }
                 guard !pool.isEmpty else { continue }
@@ -446,18 +451,24 @@ public enum BreakEngine {
         let poorSleep = settings.garmin.useSleepAndHRV && (health.sleepScore ?? 100) < 65
 
         if gap < 2 {
-            return Choice(exercise: nil, reason: .none, microBreak: true)
+            // Nothing fits in under two minutes.
+            return Choice(exercise: nil, reason: .none, microBreak: false)
         }
 
         if lowBattery || poorSleep {
+            // Name the measurement that actually triggered this, so a missing
+            // Body Battery reading is not reported as "Body Battery 0".
+            let lowReason: BreakReason = lowBattery
+                ? .lowEnergy(health.bodyBattery ?? 0)
+                : .lowSleep(health.sleepScore ?? 0)
             if gap >= 15, let ex = pick([.walkingPad], minGap: 15) {
-                return Choice(exercise: ex, reason: .lowEnergy(health.bodyBattery ?? 0), microBreak: false)
+                return Choice(exercise: ex, reason: lowReason, microBreak: false)
             }
             if gap >= 5, let ex = pick([.matMobility], minGap: 5) {
-                return Choice(exercise: ex, reason: .lowEnergy(health.bodyBattery ?? 0), microBreak: false)
+                return Choice(exercise: ex, reason: lowReason, microBreak: false)
             }
             if let ex = pick([.standUpStretch, .boxBreathing], minGap: 2) {
-                return Choice(exercise: ex, reason: .lowEnergy(health.bodyBattery ?? 0), microBreak: false)
+                return Choice(exercise: ex, reason: lowReason, microBreak: false)
             }
         }
 
@@ -472,7 +483,7 @@ public enum BreakEngine {
         if let ex = candidates.filter({ $0.kind != .lunch }).min(by: { $0.minutesLow < $1.minutesLow }) {
             return Choice(exercise: ex, reason: .seated(day.seatedMinutes), microBreak: gap < 5)
         }
-        return Choice(exercise: nil, reason: .none, microBreak: true)
+        return Choice(exercise: nil, reason: .none, microBreak: false)
     }
 
     static func whyText(decision: BreakDecision, day: WorkDay, health: HealthSnapshot,
@@ -489,6 +500,8 @@ public enum BreakEngine {
             parts.append("Stress \(value)")
         case .lowEnergy(let value):
             parts.append("Body Battery \(value)")
+        case .lowSleep(let value):
+            parts.append("Sleep score \(value)")
         case .seated(let minutes):
             parts.append("\(max(minutes, 0)) min seated")
         case .none:

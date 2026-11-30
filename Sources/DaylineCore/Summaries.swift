@@ -147,6 +147,9 @@ public enum Summarizer {
         public var journal: [String: [JournalEntry]]
         public var health: [String: [HealthSample]]
         public var daily: [String: DailyHealth]
+        /// Explicitly marked days off. Without this, every streak day called
+        /// `isOffDay`, which scanned the whole day list.
+        public var offDays: Set<String>
 
         public init(state: AppState) {
             days = Dictionary(state.days.map { ($0.dayKey, $0) }, uniquingKeysWith: { _, last in last })
@@ -155,6 +158,18 @@ public enum Summarizer {
             journal = Dictionary(grouping: state.journal) { DayKey.make($0.at) }
             health = Dictionary(grouping: state.healthSamples) { DayKey.make($0.at) }
             daily = Dictionary(state.healthDaily.map { ($0.dayKey, $0) }, uniquingKeysWith: { _, last in last })
+            offDays = Set(state.offDays)
+        }
+
+        public func recordedWorkday(_ dayKey: String) -> Bool? {
+            guard let day = days[dayKey] else { return nil }
+            if day.isOff { return false }
+            if day.start != nil { return true }
+            return nil
+        }
+
+        public func isOff(_ dayKey: String) -> Bool {
+            offDays.contains(dayKey) || (days[dayKey]?.isOff ?? false)
         }
     }
 
@@ -162,11 +177,37 @@ public enum Summarizer {
 
     public static func metrics(dayKey: String, state: AppState, index: Index? = nil) -> DayMetrics {
         let date = DayKey.date(from: dayKey) ?? Date()
-        let day = index?.days[dayKey] ?? state.day(dayKey)
-        let checkIns = (index?.checkIns[dayKey] ?? state.checkIns(on: dayKey)).sorted { $0.at < $1.at }
-        let entries = (index?.journal[dayKey] ?? state.journal(on: dayKey)).sorted { $0.at < $1.at }
-        let breaks = index?.breaks[dayKey] ?? state.breaks(on: dayKey)
-        let done = breaks.filter { $0.outcome == .done && $0.kind.countsAsBreak }
+        // With an index, every map is authoritative: a missing key means the
+        // day has no record. Falling back to `state.breaks(on:)` here scanned
+        // all 38k health samples and every break once per empty day, which is
+        // what made the year heat map take 1.25 s.
+        let day: WorkDay?
+        let checkIns: [CheckIn]
+        let entries: [JournalEntry]
+        let breaks: [BreakEvent]
+        let samples: [HealthSample]
+        let daily: DailyHealth?
+        if let index {
+            day = index.days[dayKey]
+            checkIns = (index.checkIns[dayKey] ?? []).sorted { $0.at < $1.at }
+            entries = (index.journal[dayKey] ?? []).sorted { $0.at < $1.at }
+            breaks = index.breaks[dayKey] ?? []
+            samples = (index.health[dayKey] ?? []).sorted { $0.at < $1.at }
+            daily = index.daily[dayKey]
+        } else {
+            day = state.day(dayKey)
+            checkIns = state.checkIns(on: dayKey)
+            entries = state.journal(on: dayKey)
+            breaks = state.breaks(on: dayKey)
+            samples = state.healthSamples
+                .filter { DayKey.make($0.at) == dayKey }
+                .sorted { $0.at < $1.at }
+            daily = state.dailyHealth(dayKey)
+        }
+        // A zero-minute session is not a break. The old credit maths turned a
+        // started-and-stopped session into one minute; it would also satisfy a
+        // break goal without the person leaving the chair.
+        let done = breaks.filter { $0.outcome == .done && $0.kind.countsAsBreak && $0.minutes > 0 }
         let skipped = breaks.filter { $0.outcome == .skipped }
         let snoozes = breaks.filter { $0.outcome == .snoozed }.count
         let targets = day?.targets ?? state.settings.targets
@@ -174,18 +215,27 @@ public enum Summarizer {
         let linkedCheckIn = reflection?.checkInID.flatMap { id in checkIns.first { $0.id == id } }
         let lastCheckIn = linkedCheckIn ?? checkIns.last
 
-        let samples = (index?.health[dayKey] ?? state.healthSamples.filter { DayKey.make($0.at) == dayKey })
-            .sorted { $0.at < $1.at }
         let stresses = samples.compactMap(\.stress)
         let batteries = samples.compactMap(\.bodyBattery)
-        let daily = index.map { $0.daily[dayKey] } ?? state.dailyHealth(dayKey)
 
         let breathing = done.filter { $0.kind == .boxBreathing }.count
         let lunch = max(day?.lunchMinutes ?? 0, done.filter { $0.kind == .lunch }.map(\.minutes).max() ?? 0)
-        let isWorkday = state.settings.schedule(for: date) != nil
-        let isOff = state.isOffDay(dayKey)
+        let isWorkday = (index?.recordedWorkday(dayKey) ?? state.recordedWorkday(dayKey))
+            ?? (state.settings.schedule(for: date) != nil)
+        let isOff = index?.isOff(dayKey) ?? state.isOffDay(dayKey)
         let hasData = (day?.hasRecordedContent ?? false)
             || !checkIns.isEmpty || !entries.isEmpty || !breaks.isEmpty
+
+        // Meeting load belongs to the stored calendar, not only to days the app
+        // happened to be running. Backfilled snapshots are the record; the
+        // WorkDay fields are a cache that only today's refresh updates.
+        // A stored key, even an empty list, is the answered record for that day.
+        // Falling back to the cached WorkDay totals after a calendar was
+        // deselected would keep showing meetings the user just excluded.
+        let derivedMeetings: (minutes: Int, longest: Int)? = state.calendarSnapshots[dayKey].map { events in
+            (minutes: Meetings.minutes(events, in: state.settings.workRange(for: date)),
+             longest: events.isEmpty ? 0 : Meetings.longestBackToBack(events))
+        }
 
         let stressAvg = stresses.isEmpty ? daily?.stressAverage : stresses.reduce(0, +) / max(1, stresses.count)
         let stressMax = stresses.max()
@@ -221,8 +271,8 @@ public enum Summarizer {
             breathingCount: breathing,
             lunchMinutes: lunch,
             longestSeatedMinutes: day?.longestSeatedMinutes ?? 0,
-            meetingMinutes: day?.meetingMinutes ?? 0,
-            longestBackToBackMinutes: day?.longestBackToBackMinutes ?? 0,
+            meetingMinutes: derivedMeetings?.minutes ?? day?.meetingMinutes ?? 0,
+            longestBackToBackMinutes: derivedMeetings?.longest ?? day?.longestBackToBackMinutes ?? 0,
             stressAverage: stressAvg,
             stressMax: stressMax,
             bodyBatteryStart: batteryStart,
@@ -235,10 +285,6 @@ public enum Summarizer {
             moodWord: lastCheckIn?.word,
             goals: goals
         )
-    }
-
-    public static func healthCurve(dayKey: String, state: AppState) -> [HealthSample] {
-        state.healthSamples.filter { DayKey.make($0.at) == dayKey }.sorted { $0.at < $1.at }
     }
 
     // MARK: Streaks
@@ -256,13 +302,14 @@ public enum Summarizer {
 
         while cursor >= cutoff {
             let key = DayKey.make(cursor, calendar: calendar)
-            let workday = state.settings.schedule(for: cursor, calendar: calendar) != nil
-            let off = state.isOffDay(key)
+            let workday = index.recordedWorkday(key)
+                ?? (state.settings.schedule(for: cursor, calendar: calendar) != nil)
+            let off = index.isOff(key)
             if workday && !off {
                 let metrics = metrics(dayKey: key, state: state, index: index)
                 let hit = metrics.goal(goal)?.hit ?? false
                 let isToday = key == todayKey
-                let dayRunning = state.day(key)?.end == nil && isToday
+                let dayRunning = index.days[key]?.end == nil && isToday
 
                 if recent.count < 5 { recent.insert(hit, at: 0) }
 
@@ -337,9 +384,11 @@ public enum Summarizer {
                 let metrics = metrics(dayKey: key, state: state, index: index)
                 let cell = HeatmapCell(
                     dayKey: key, date: date,
-                    // A weekend session is real work even on a Monday–Friday
-                    // schedule. Only an empty non-workday looks like a day off.
-                    isOff: metrics.isOff || (!metrics.isWorkday && !metrics.hasData),
+                    // A weekend session or a weekend meeting is real work even
+                    // on a Monday–Friday schedule. Only an empty non-workday
+                    // looks like a day off.
+                    isOff: metrics.isOff || (!metrics.isWorkday && !metrics.hasData
+                                             && metrics.meetingMinutes == 0),
                     goals: metrics.goalsHit,
                     quadrant: metrics.quadrant,
                     energy: metrics.energy, mood: metrics.mood,
@@ -398,22 +447,25 @@ public enum HeatmapMetric: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    public var lowLabel: String {
+    public func lowLabel(targets: DayTargets) -> String {
         switch self {
         case .goals: return "0 goals"
         case .mood: return "Paler = middle"
-        case .standing: return "under 30 min"
+        case .standing:
+            // The ramp scales with the user's own target, so a 45-minute goal
+            // is not stuck in the two lightest colours.
+            return "under \(Fmt.duration(max(1, targets.standingMinutes / 4)))"
         case .breaks: return "0 to 1"
         case .meetings: return "under 1 h"
         case .stress: return "under 25"
         }
     }
 
-    public var highLabel: String {
+    public func highLabel(targets: DayTargets) -> String {
         switch self {
-        case .goals: return "5 goals"
+        case .goals: return "\(GoalKind.allCases.count) goals"
         case .mood: return "Stronger = corner"
-        case .standing: return "2 h target"
+        case .standing: return "\(Fmt.duration(targets.standingMinutes)) target"
         case .breaks: return "6+ breaks"
         case .meetings: return "5 h+"
         case .stress: return "50+"
@@ -435,14 +487,16 @@ public enum HeatmapMetric: String, CaseIterable, Identifiable, Sendable {
             default: return 4
             }
         case .mood:
-            guard cell.quadrant != nil else { return nil }
+            // Mood uses the quadrant grid's own colour, not a level ramp.
             return nil
         case .standing:
             guard cell.hasData else { return nil }
-            if cell.standingMinutes < 30 { return 0 }
-            if cell.standingMinutes < 60 { return 1 }
-            if cell.standingMinutes < 90 { return 2 }
-            if cell.standingMinutes < targets.standingMinutes { return 3 }
+            let target = max(1, targets.standingMinutes)
+            let fraction = Double(cell.standingMinutes) / Double(target)
+            if fraction < 0.25 { return 0 }
+            if fraction < 0.5 { return 1 }
+            if fraction < 0.75 { return 2 }
+            if fraction < 1 { return 3 }
             return 4
         case .breaks:
             guard cell.hasData else { return nil }
@@ -454,7 +508,7 @@ public enum HeatmapMetric: String, CaseIterable, Identifiable, Sendable {
             default: return 4
             }
         case .meetings:
-            guard cell.hasData else { return nil }
+            guard cell.hasData || cell.meetingMinutes > 0 else { return nil }
             let h = Double(cell.meetingMinutes) / 60.0
             if h < 1 { return 0 }
             if h < 2 { return 1 }
@@ -473,10 +527,10 @@ public enum HeatmapMetric: String, CaseIterable, Identifiable, Sendable {
 
     public func formatted(_ cell: HeatmapCell) -> String {
         switch self {
-        case .goals: return "\(cell.goals) of 5 goals"
+        case .goals: return "\(cell.goals) of \(GoalKind.allCases.count) goals"
         case .mood: return cell.quadrant.map { "\(cell.moodWord ?? "") · \($0.name)" } ?? "No check-in"
         case .standing: return "\(cell.standingMinutes) min standing or walking"
-        case .breaks: return "\(cell.breaks) breaks taken"
+        case .breaks: return "\(Fmt.count(cell.breaks, "break")) taken"
         case .meetings: return String(format: "%.2g h of meetings", Double(cell.meetingMinutes) / 60.0)
         case .stress: return "Average stress \(cell.stress.map(String.init) ?? "—")"
         }
@@ -524,7 +578,11 @@ public struct Heatmap: Sendable {
     public var dataCells: [HeatmapCell] { allCells.filter { $0.hasData && !$0.isOff } }
 
     public func stats(for metric: HeatmapMetric) -> [(value: String, label: String)] {
-        let cells = dataCells
+        // A day reconstructed from the calendar has meeting data even though
+        // the app was not open, so the meeting view must include it.
+        let cells = metric == .meetings
+            ? allCells.filter { ($0.hasData || $0.meetingMinutes > 0) && !$0.isOff }
+            : dataCells
         guard !cells.isEmpty else { return [("—", "No days yet")] }
         let wdNames = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
         func weekdayAverage(_ values: [HeatmapCell], _ value: (HeatmapCell) -> Double) -> (String, Double) {
@@ -553,7 +611,7 @@ public struct Heatmap: Sendable {
             let perfect = cells.filter { $0.goals == 5 }.count
             let (wd, wdv) = weekdayAverage(cells) { Double($0.goals) }
             let low = cells.filter { $0.goals <= 1 }.count
-            return [(round1(avgGoals), "goals hit on average, of 5"),
+            return [(round1(avgGoals), "goals hit on average, of \(GoalKind.allCases.count)"),
                     ("\(perfect)", "days with all 5 goals"),
                     (wd, "best day, \(round1(wdv)) goals on average"),
                     ("\(low)", "days with 0 or 1 goal")]
@@ -623,18 +681,23 @@ public struct Heatmap: Sendable {
         let cells = dataCells
         guard !cells.isEmpty else { return "Not enough days yet. Keep the app running for a week and the pattern shows up here." }
         let wdNames = ["Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays", "Sundays"]
-        func weekdayNumbers(_ value: (HeatmapCell) -> Double) -> [Double] {
+        func weekdayAverages(_ value: (HeatmapCell) -> Double) -> (values: [Double], counts: [Int]) {
             var sums = Array(repeating: 0.0, count: 7), counts = Array(repeating: 0, count: 7)
             for c in cells {
                 let idx = DayKey.mondayIndex(c.date)
                 sums[idx] += value(c); counts[idx] += 1
             }
-            return (0..<7).map { counts[$0] > 0 ? sums[$0] / Double(counts[$0]) : 0 }
+            return ((0..<7).map { counts[$0] > 0 ? sums[$0] / Double(counts[$0]) : 0 }, counts)
         }
-        func extreme(_ values: [Double], max: Bool) -> Int {
-            var best = 0
-            for i in 1..<values.count {
-                if (max && values[i] > values[best]) || (!max && values[i] < values[best]) { best = i }
+        /// Ignore weekdays with no data. Treating them as 0.0 made a pattern
+        /// claim "Sundays have the fewest breaks" when no Sunday was recorded.
+        func extreme(_ values: [Double], counts: [Int], max: Bool) -> Int? {
+            var best: Int?
+            for i in 0..<values.count where counts[i] > 0 {
+                guard let current = best else { best = i; continue }
+                if (max && values[i] > values[current]) || (!max && values[i] < values[current]) {
+                    best = i
+                }
             }
             return best
         }
@@ -645,13 +708,15 @@ public struct Heatmap: Sendable {
             guard !heavy.isEmpty, !light.isEmpty else { return "Log a few more days to compare meeting-heavy and light days." }
             let ha = Double(heavy.map(\.goals).reduce(0, +)) / Double(heavy.count)
             let la = Double(light.map(\.goals).reduce(0, +)) / Double(light.count)
-            return String(format: "On days with 5+ h of meetings you hit %.1f of 5 goals, against %.1f on lighter days.", ha, la)
+            return String(format: "On days with 5+ h of meetings you hit %.1f of \(GoalKind.allCases.count) goals, against %.1f on lighter days.", ha, la)
         case .mood:
             let drained = cells.filter { $0.quadrant == .drainedFlat }
             guard !drained.isEmpty else { return "No Drained · flat days in this range." }
             var counts = Array(repeating: 0, count: 7)
             for c in drained { counts[DayKey.mondayIndex(c.date)] += 1 }
-            let idx = extreme(counts.map(Double.init), max: true)
+            guard let idx = extreme(counts.map(Double.init), counts: counts, max: true) else {
+                return "No Drained · flat days in this range."
+            }
             return "Drained · flat days cluster on \(wdNames[idx]): \(counts[idx]) of \(drained.count)."
         case .standing:
             let third = end.timeIntervalSince(start) / 3
@@ -662,20 +727,39 @@ public struct Heatmap: Sendable {
             let la = Double(late.map(\.standingMinutes).reduce(0, +)) / Double(late.count)
             return "Standing time went from \(Int(ea.rounded())) min a day in the first third to \(Int(la.rounded())) min in the last third."
         case .breaks:
-            let values = weekdayNumbers { Double($0.breaks) }
-            let idx = extreme(values, max: false)
+            let (values, counts) = weekdayAverages { Double($0.breaks) }
+            guard let idx = extreme(values, counts: counts, max: false) else {
+                return "Log a few more days to see which weekday has the fewest breaks."
+            }
             return String(format: "%@ have the fewest breaks: %.1f on average.", wdNames[idx].capitalized, values[idx])
         case .meetings:
-            let values = weekdayNumbers { Double($0.meetingMinutes) / 60.0 }
-            let idx = extreme(values, max: true)
+            let (values, counts) = weekdayAverages { Double($0.meetingMinutes) / 60.0 }
+            guard let idx = extreme(values, counts: counts, max: true) else {
+                return "Log a few more days to see which weekday is heaviest for meetings."
+            }
             return String(format: "%@ are your heaviest meeting day: %.1f h on average.", wdNames[idx].capitalized, values[idx])
         case .stress:
             let heavy = cells.filter { $0.stress != nil && $0.meetingMinutes >= 300 }.compactMap(\.stress)
             let light = cells.filter { $0.stress != nil && $0.meetingMinutes < 300 }.compactMap(\.stress)
             guard !heavy.isEmpty, !light.isEmpty else {
-                let values = weekdayNumbers { Double($0.stress ?? 0) }
-                let idx = extreme(values, max: true)
-                return "Stress is highest on \(wdNames[idx])."
+                let stressed = cells.filter { $0.stress != nil }
+                guard !stressed.isEmpty else { return "Not enough stress data yet." }
+                // Only weekdays with a reading may win; a nil-stress day is
+                // not a zero-stress day.
+                var sums = Array(repeating: 0.0, count: 7)
+                var present = Array(repeating: 0, count: 7)
+                for c in stressed {
+                    let idx = DayKey.mondayIndex(c.date)
+                    sums[idx] += Double(c.stress ?? 0); present[idx] += 1
+                }
+                // Compare averages, not totals: a weekday with more readings
+                // would otherwise win just by having more samples.
+                let averages = (0..<7).map { present[$0] > 0 ? sums[$0] / Double(present[$0]) : 0 }
+                guard let idx = extreme(averages, counts: present, max: true) else {
+                    return "Not enough stress data yet."
+                }
+                let average = averages[idx]
+                return String(format: "Stress is highest on %@, averaging %.0f.", wdNames[idx], average)
             }
             let ha = heavy.reduce(0, +) / heavy.count
             let la = light.reduce(0, +) / light.count

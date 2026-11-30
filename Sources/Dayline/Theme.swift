@@ -28,13 +28,17 @@ extension Color {
     // Text
     static let textPrimary         = Color(hex: 0x14213D)
     static let textSecondary       = Color(hex: 0x5C677D)
-    static let textMuted           = Color(hex: 0x8A93A5)
+    static let textMuted           = Color(hex: 0x66707F)
     static let textOnAccent        = Color(hex: 0xFFFFFF)
     static let textCallout         = Color(hex: 0x4A5568)
 
-    // Primary action: Sun Orange
+    // Primary action: Sun Orange. `accentAction` carries white labels at AA
+    // contrast; `accentPrimary` stays for fills, progress and due markers.
     static let accentPrimary       = Color(hex: 0xF27D16)
     static let accentPrimaryHover  = Color(hex: 0xD96B0B)
+    static let accentAction        = Color(hex: 0xB85C00)
+    static let accentActionHover   = Color(hex: 0xA85000)
+    static let accentText          = Color(hex: 0xA85000)
     static let accentPrimaryTint   = Color(hex: 0xFFF3E6)
     static let accentPrimaryBorder = Color(hex: 0xFAD7B3)
 
@@ -47,7 +51,7 @@ extension Color {
 
     // Caution / snooze / info: Warm Amber
     static let semanticWarm        = Color(hex: 0xE09F3E)
-    static let semanticWarmText    = Color(hex: 0xB87314)
+    static let semanticWarmText    = Color(hex: 0x8F5A0B)
     static let semanticWarmTint    = Color(hex: 0xFDF6E7)
     static let semanticWarmBorder  = Color(hex: 0xECDAB4)
 
@@ -115,16 +119,6 @@ enum Radius {
     static let card: CGFloat = 12
     static let overlayCard: CGFloat = 16
     static let control: CGFloat = 8
-    static let checkbox: CGFloat = 4
-}
-
-enum Spacing {
-    static let xs: CGFloat = 4
-    static let s: CGFloat = 8
-    static let m: CGFloat = 12
-    static let l: CGFloat = 16
-    static let xl: CGFloat = 24
-    static let xxl: CGFloat = 32
 }
 
 // MARK: - Reusable styles
@@ -154,7 +148,7 @@ struct PrimaryButtonStyle: ButtonStyle {
             .foregroundStyle(Color.textOnAccent)
             .padding(.horizontal, 16)
             .frame(height: 32)
-            .background(configuration.isPressed ? Color.accentPrimaryHover : Color.accentPrimary)
+            .background(configuration.isPressed ? Color.accentActionHover : Color.accentAction)
             .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
             .opacity(isEnabled ? 1 : 0.4)
             .contentShape(Rectangle())

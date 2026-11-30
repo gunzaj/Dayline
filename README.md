@@ -44,7 +44,7 @@ Requires macOS 14+ and the Swift toolchain. This project builds with the
 Command Line Tools alone; no Xcode project, no external Swift packages.
 
 ```sh
-make test     # swift build + 273 behavioural checks + release build
+make test     # swift build + 352 behavioural checks + release build
 make build    # dist/Dayline.app, ad-hoc signed
 make install  # copy to /Applications and launch
 make dmg      # dist/Dayline-<version>-<arch>.dmg, drag to Applications
@@ -61,12 +61,12 @@ switch.
 
 ## Release
 
-Version 1.2.2 (`CFBundleVersion` 9). `make test` must pass before packaging; the
+Version 1.2.3 (`CFBundleVersion` 10). `make test` must pass before packaging; the
 DMG is built from the same release binary:
 
 ```sh
 make test
-make dmg      # dist/Dayline-1.2.2-arm64.dmg
+make dmg      # dist/Dayline-1.2.3-arm64.dmg
 ```
 
 The app is ad-hoc signed, not notarised. On another Mac, right-click the app
@@ -109,7 +109,7 @@ docs/DECISIONS.md       why the app is shaped this way
 
 ## Design
 
-The interface follows the v4 prototype: warm paper background, green accent
-(`#2C6A56`), amber for a due break, blue for calm/focus, red for an overlay
+The interface follows the v4 prototype: warm paper background, Sun Orange accent
+(`#F27D16`), sage green for progress, amber for a due break, blue for calm/focus, red for an overlay
 that has escalated. Rounded type for headings, system sans for body, monospaced
 digits for times and metrics.

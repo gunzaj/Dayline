@@ -1,5 +1,73 @@
 # Changelog
 
+## 1.2.3 — 2026-11-30
+
+### Reliability and data safety
+
+- Saves encode and write off the main thread, and `state.json` and the daily
+  backup share one compact format. Quit, restore and clear-sample still flush
+  synchronously so nothing is lost on exit.
+- A corrupt store is quarantined rather than discarded: the newest usable
+  backup is restored and the file it replaced is kept beside it.
+- Field-level lossy decoding keeps a partly damaged day or setting instead of
+  dropping the whole state.
+- Break notifications carry the moment they were due, so an old banner can no
+  longer snooze or skip a later break.
+- Garmin sign-out only disconnects when the token is actually gone; a refused
+  keychain deletion is reported instead of silently wiping the connection.
+- Overnight work windows, manual-start plans and partial meeting overlap are
+  handled, and ad-hoc or back-to-back minutes are no longer credited twice.
+- Loading sample data no longer merges into real data, and clearing it restores
+  the parked copy exactly as it was.
+- Health history is capped at 400 days and weekly insights at 450; journals,
+  breaks and check-ins are never pruned. IDs are 128-bit, not 32.
+
+### Interface
+
+- Rings ease to a new value and show a checkmark at target, with Reduce Motion
+  support. The session confirmation ring reads "+15 → 95 of 120 min".
+- The break overlay fades in, takes keyboard focus, starts with Return and
+  dismisses with Esc. It rebuilds when displays change and hides once the
+  decision is no longer an overlay.
+- The menu bar shows what is happening with template icons: a breathing glyph
+  during a session, a bell when a break is due, a warning for meeting load and
+  a progress arc for standing minutes.
+- A Friday "Your week" card shows standing time against last week, the best
+  day, streak dots and the most common mood.
+- The heatmap gains an outlined today cell, hover highlight, a crossfade when
+  switching metrics, and a ghost grid that explains it fills in as you go.
+- The popover keeps one state card, Journal and Check-in near the top, and
+  moves Focus and Off today into the footer.
+- Body Battery is dashed so the stress curves do not rely on hue alone. Page
+  titles and big numbers use rounded type, small labels are larger, and the
+  sharper empty states and copy are softened.
+
+### Accessibility
+
+- Icon-only buttons and previously unlabelled toggles and number fields carry
+  labels.
+- Every heatmap cell is a labelled button with its date and value, each ring is
+  one element with a percentage, the stress chart reads out its range and break
+  count, and breathing phases are announced to VoiceOver.
+
+### Performance
+
+- The heatmap and AI summaries each build one index; streaks, weekday averages
+  and off days use dictionaries instead of linear scans.
+- The clock publishes separately from the model, so a view redraws only when
+  the time it shows changes. A running session uses a one-second ticker and
+  allows idle sleep.
+- Calendar reads are reused and observer reloads throttled; the journal list is
+  lazy and health lookups are memoised.
+
+### Quality
+
+- 352 behavioural checks pass on the release build, including corrupt-store
+  recovery, partial call overlap, DST days, ISO week keys, retry handling and
+  heatmap performance budgets.
+- CI builds with warnings as errors and strict concurrency, runs ShellCheck,
+  plist and Python syntax checks, and uploads a DMG only after the checks pass.
+
 ## 1.2.2 — 2026-11-30
 
 ### Interface

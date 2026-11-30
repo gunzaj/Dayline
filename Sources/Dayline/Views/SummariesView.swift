@@ -18,6 +18,7 @@ final class SummariesUI: ObservableObject {
     @Published var weekOffset: Int = 0
     @Published var heatMetric: HeatmapMetric = .goals
     @Published var selectedCellKey: String?
+    @Published var hoverCellKey: String?
     @Published var question = ""
     @Published var insightRange: InsightRange = .last7
     // Manual session correction on the day view.
@@ -26,13 +27,20 @@ final class SummariesUI: ObservableObject {
     @Published var addMinutes = 10
     @Published var addStart = Date()
     @Published var editingBreakID: String?
+    /// Minutes for the session being edited, separate from the add editor so
+    /// changing one does not retarget the other.
+    @Published var editMinutes = 10
     /// Set on the first open so a later reopen keeps the chosen day.
     var hasLoadedSelection = false
 }
 
 struct SummariesView: View {
     @EnvironmentObject private var model: AppModel
-    @StateObject private var ui = SummariesUI.shared
+    /// The clock publishes separately so this screen redraws every second
+    /// only when it shows live time, not on the model's 10-second tick.
+    @ObservedObject private var clock = AppModel.shared.clock
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var ui = SummariesUI.shared
 
     var body: some View {
         VStack(spacing: 0) {
@@ -46,10 +54,13 @@ struct SummariesView: View {
                     case .year: yearView
                     }
                 }
+                .id(model.summaryTab)
+                .transition(reduceMotion ? .identity : .opacity)
                 .padding(.horizontal, 32)
                 .padding(.vertical, 28)
             }
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: model.summaryTab)
         .background(DL.window)
         .onAppear {
             // Choose today on the first open; later opens restore the chosen day.
@@ -64,7 +75,7 @@ struct SummariesView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Kicker(text: "Summaries and insights")
                 Text("The shape of the work")
-                    .font(.system(size: 26, weight: .bold))
+                    .font(.system(size: 26, weight: .bold, design: .rounded))
                     .tracking(-0.4)
             }
             Spacer()
@@ -93,15 +104,17 @@ struct SummariesView: View {
             HStack(alignment: .center) {
                 Button { shiftDay(-1) } label: { Image(systemName: "chevron.left") }
                     .buttonStyle(.plain).foregroundStyle(DL.muted)
+                    .accessibilityLabel("Previous day")
                 VStack(alignment: .leading, spacing: 1) {
                     Text("\(Fmt.weekdayLong.string(from: date)), \(Fmt.dayMonthYear.string(from: date))")
-                        .font(.system(size: 20, weight: .semibold))
+                        .font(.system(size: 20, weight: .semibold, design: .rounded))
                     Text(daySubtitle(metrics))
                         .font(.system(size: 11.5))
                         .foregroundStyle(DL.muted)
                 }
                 Button { shiftDay(1) } label: { Image(systemName: "chevron.right") }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("Next day")
                     .foregroundStyle(ui.dayKey >= DayKey.make(model.now) ? DL.faint : DL.muted)
                     .disabled(ui.dayKey >= DayKey.make(model.now))
                 Spacer()
@@ -134,7 +147,7 @@ struct SummariesView: View {
                         Spacer()
                         if let mood = metrics.moodWord { Chip(text: mood, style: .accent) }
                     }
-                    DayCurveChart(samples: model.state.healthSamples.filter { DayKey.make($0.at) == ui.dayKey },
+                    DayCurveChart(samples: model.healthSamples(on: ui.dayKey),
                                   breaks: breaks,
                                   start: day?.start ?? date.adding(minutes: 9 * 60),
                                   end: day?.end ?? date.adding(minutes: 17 * 60 + 30))
@@ -149,7 +162,7 @@ struct SummariesView: View {
                     GoalRows(metrics: metrics, targets: targets)
                     Divider().overlay(DL.line)
                     HStack(spacing: 5) {
-                        Text("\(metrics.goalsHit) of 5").font(.system(size: 12, weight: .semibold))
+                        Text("\(metrics.goalsHit) of \(GoalKind.allCases.count)").font(.system(size: 12, weight: .semibold))
                         Text("goals hit").font(.system(size: 11)).foregroundStyle(DL.muted)
                     }
                 }
@@ -193,11 +206,16 @@ struct SummariesView: View {
 
     private func daySubtitle(_ metrics: DayMetrics) -> String {
         if metrics.isOff { return "Day off. Streaks paused." }
-        if !metrics.hasData { return "No data for this day yet." }
+        if !metrics.hasData {
+            if metrics.meetingHours > 0 {
+                return String(format: "%.1f h of meetings. No activity recorded.", metrics.meetingHours)
+            }
+            return "No data for this day yet. Log a break or a check-in and it will appear here."
+        }
         if let q = metrics.quadrant, let word = metrics.moodWord {
             return "\(q.name) · \(word)"
         }
-        return "\(metrics.checkInCount) check-in\(metrics.checkInCount == 1 ? "" : "s")"
+        return Fmt.count(metrics.checkInCount, "check-in")
     }
 
     private func breaksCard(_ breaks: [BreakEvent]) -> some View {
@@ -240,7 +258,7 @@ struct SummariesView: View {
                         }
                         Spacer()
                         if let reason = brk.skipReason {
-                            Chip(text: reason.rawValue, style: .warn)
+                            Chip(text: reason.label, style: .warn)
                         } else if brk.outcome == .snoozed {
                             Chip(text: "Snoozed", style: .plain)
                         } else if brk.verifiedBy == .auto {
@@ -248,21 +266,22 @@ struct SummariesView: View {
                         }
                         Button {
                             ui.editingBreakID = ui.editingBreakID == brk.id ? nil : brk.id
-                            ui.addMinutes = brk.minutes
+                            ui.editMinutes = max(1, brk.minutes)
                         } label: {
-                            Image(systemName: "pencil").font(.system(size: 9))
+                            Image(systemName: "pencil").font(.system(size: 9.5))
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(DL.muted)
                         .help("Edit or delete this session")
+                        .accessibilityLabel("Edit or delete this session")
                         .accessibilityLabel("Edit session")
                     }
                     if ui.editingBreakID == brk.id {
                         HStack(spacing: 8) {
                             Stepper("Minutes: \(brk.minutes)", value: Binding(
-                                get: { ui.addMinutes },
+                                get: { ui.editMinutes },
                                 set: { next in
-                                    ui.addMinutes = next
+                                    ui.editMinutes = next
                                     model.updateBreak(id: brk.id, minutes: next)
                                 }), in: 1...240)
                                 .fixedSize()
@@ -382,15 +401,17 @@ struct SummariesView: View {
             HStack {
                 Button { ui.weekOffset -= 1 } label: { Image(systemName: "chevron.left") }
                     .buttonStyle(.plain).foregroundStyle(DL.muted)
+                    .accessibilityLabel("Previous week")
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Week of \(Fmt.dayMonth.string(from: monday))")
-                        .font(.system(size: 20, weight: .semibold))
-                    Text("\(worked.count) day\(worked.count == 1 ? "" : "s") with data · \(goalsHit) of \(goalsPossible) goals hit")
+                        .font(.system(size: 20, weight: .semibold, design: .rounded))
+                    Text("\(Fmt.count(worked.count, "day")) with data · \(goalsHit) of \(goalsPossible) goals hit")
                         .font(.system(size: 11.5))
                         .foregroundStyle(DL.muted)
                 }
                 Button { ui.weekOffset += 1 } label: { Image(systemName: "chevron.right") }
-                    .buttonStyle(.plain).foregroundStyle(ui.weekOffset >= 0 ? DL.faint : DL.muted)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Next week").foregroundStyle(ui.weekOffset >= 0 ? DL.faint : DL.muted)
                     .disabled(ui.weekOffset >= 0)
                 Spacer()
                 if ui.weekOffset != 0 {
@@ -551,7 +572,7 @@ struct SummariesView: View {
                                 .font(.system(size: 10))
                                 .foregroundStyle(streak.current > 0 ? DL.calm : DL.muted)
                             Text("\(streak.current)")
-                                .font(.system(size: 20, weight: .semibold))
+                                .font(.system(size: 20, weight: .semibold, design: .rounded))
                                 .monospacedDigit()
                                 .foregroundStyle(streak.current > 0 ? DL.ink : DL.muted)
                             Text(streak.current == 1 ? "day" : "days")
@@ -587,14 +608,16 @@ struct SummariesView: View {
         // highlight and the detail card.
         let selectedKey = heatmap.allCells.contains { $0.dayKey == ui.selectedCellKey }
             ? ui.selectedCellKey
-            : heatmap.allCells.last { $0.hasData }?.dayKey
+            : heatmap.allCells.last {
+                $0.hasData || (ui.heatMetric == .meetings && $0.meetingMinutes > 0)
+            }?.dayKey
         let selected = heatmap.allCells.first { $0.dayKey == selectedKey }
         return VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Last 12 months")
-                        .font(.system(size: 20, weight: .semibold))
-                    Text("\(heatmap.dataCells.count) days with data · \(Fmt.dayMonthYear.string(from: heatmap.start)) to \(Fmt.dayMonthYear.string(from: heatmap.end))")
+                        .font(.system(size: 20, weight: .semibold, design: .rounded))
+                    Text("\(Fmt.count(heatmap.dataCells.count, "day")) with data · \(Fmt.dayMonthYear.string(from: heatmap.start)) to \(Fmt.dayMonthYear.string(from: heatmap.end))")
                         .font(.system(size: 11.5))
                         .foregroundStyle(DL.muted)
                 }
@@ -605,9 +628,19 @@ struct SummariesView: View {
             }
 
             HStack(alignment: .top, spacing: 12) {
-                heatmapGrid(heatmap, targets: heatmap.targets, selectedKey: selectedKey)
-                if let cell = selected {
-                    cellDetail(cell, metric: ui.heatMetric, targets: heatmap.targets)
+                if heatmap.dataCells.isEmpty {
+                    heatmapPlaceholder
+                } else {
+                    // 53 weeks never shrink below their cell size. Scroll the
+                    // grid instead of letting it push the detail card off the
+                    // window.
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        heatmapGrid(heatmap, targets: heatmap.targets, selectedKey: selectedKey)
+                    }
+                    if let cell = selected {
+                        cellDetail(cell, metric: ui.heatMetric, targets: heatmap.targets)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
                 }
             }
 
@@ -623,13 +656,13 @@ struct SummariesView: View {
                        background: ui.heatMetric.isWarning ? DL.warnSoft : DL.accentSoft)
 
             HStack(spacing: 6) {
-                Text(ui.heatMetric.lowLabel).font(.system(size: 9.5)).foregroundStyle(DL.muted)
+                Text(ui.heatMetric.lowLabel(targets: model.settings.targets)).font(.system(size: 9.5)).foregroundStyle(DL.muted)
                 ForEach(0...4, id: \.self) { level in
                     RoundedRectangle(cornerRadius: 2)
                         .fill(cellColor(level: level, metric: ui.heatMetric, quadrant: nil))
                         .frame(width: 12, height: 12)
                 }
-                Text(ui.heatMetric.highLabel).font(.system(size: 9.5)).foregroundStyle(DL.muted)
+                Text(ui.heatMetric.highLabel(targets: model.settings.targets)).font(.system(size: 9.5)).foregroundStyle(DL.muted)
                 Spacer()
                 RoundedRectangle(cornerRadius: 2)
                     .strokeBorder(DL.muted.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
@@ -642,12 +675,49 @@ struct SummariesView: View {
         }
     }
 
+    /// A ghost grid before the first year of data exists. It shows the shape
+    /// of what will fill in, with one sentence about how.
+    private var heatmapPlaceholder: some View {
+        ZStack {
+            HStack(alignment: .top, spacing: 2) {
+                ForEach(0..<53, id: \.self) { _ in
+                    VStack(spacing: 2) {
+                        ForEach(0..<7, id: \.self) { _ in
+                            RoundedRectangle(cornerRadius: 2.5)
+                                .fill(DL.line.opacity(0.22))
+                                .frame(width: 10, height: 10)
+                        }
+                    }
+                }
+            }
+            .padding(12)
+            VStack(spacing: 4) {
+                Text("This fills in as you go.")
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(DL.ink)
+                Text("Log a break or finish a session and the year starts to colour in.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(DL.muted)
+                    .multilineTextAlignment(.center)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DL.panel))
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("No year data yet. It fills in as you log breaks and sessions.")
+    }
+
     private func heatmapGrid(_ heatmap: Heatmap, targets: DayTargets, selectedKey: String?) -> some View {
         HStack(alignment: .top, spacing: 6) {
             VStack(alignment: .trailing, spacing: 2) {
                 ForEach(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], id: \.self) { day in
                     Text(day)
-                        .font(.system(size: 8.5))
+                        .font(.system(size: 9.5))
                         .foregroundStyle(DL.muted)
                         .frame(height: 12)
                 }
@@ -659,10 +729,10 @@ struct SummariesView: View {
                     Color.clear.frame(height: 12)
                     ForEach(heatmap.months) { month in
                         Text(month.label)
-                            .font(.system(size: 8.5))
+                            .font(.system(size: 9.5))
                             .foregroundStyle(DL.muted)
                             .fixedSize()
-                            .offset(x: CGFloat(month.index) * 13)
+                            .offset(x: CGFloat(month.index) * 12)
                     }
                 }
                 .frame(height: 12, alignment: .bottomLeading)
@@ -688,6 +758,8 @@ struct SummariesView: View {
     private func cellView(_ cell: HeatmapCell?, metric: HeatmapMetric, targets: DayTargets,
                           selectedKey: String?) -> some View {
         let selected = cell?.dayKey == selectedKey
+        let isToday = cell?.dayKey == model.now.dayKey
+        let hovered = cell != nil && cell?.dayKey == ui.hoverCellKey
         return Button {
             if let cell { ui.selectedCellKey = cell.dayKey }
         } label: {
@@ -695,18 +767,39 @@ struct SummariesView: View {
                 .fill(cell.map { cellFill($0, metric: metric, targets: targets) } ?? Color.clear)
                 .overlay(
                     RoundedRectangle(cornerRadius: 2.5)
-                        .strokeBorder(strokeColor(cell, selected: selected),
+                        .strokeBorder(strokeColor(cell, selected: selected, hovered: hovered),
                                       style: StrokeStyle(lineWidth: selected ? 1.6 : 0.8,
                                                          dash: cell?.isOff == true ? [2, 1.5] : []))
                 )
-                .frame(width: 11, height: 11)
+                // Today gets a faint outer ring even when another day is
+                // selected, so "where am I in the year" never disappears.
+                .overlay {
+                    if isToday, !selected {
+                        RoundedRectangle(cornerRadius: 3.5)
+                            .strokeBorder(DL.ink.opacity(0.45), lineWidth: 1)
+                            .frame(width: 13, height: 13)
+                    }
+                }
+                .frame(width: 10, height: 10)
         }
         .buttonStyle(.plain)
+        .onHover { inside in
+            if inside { ui.hoverCellKey = cell?.dayKey }
+            else if ui.hoverCellKey == cell?.dayKey { ui.hoverCellKey = nil }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: metric)
         .help(cell.map { "\(Fmt.dayMonth.string(from: $0.date)) · \(metric.formatted($0))" } ?? "No data")
+        .accessibilityLabel(cell.map { "\(Fmt.weekdayLong.string(from: $0.date)), \(Fmt.dayMonth.string(from: $0.date))" }
+                            ?? "No data")
+        .accessibilityValue((cell.map { metric.formatted($0) } ?? "") + (isToday ? " Today" : ""))
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
 
     private func cellFill(_ cell: HeatmapCell, metric: HeatmapMetric, targets: DayTargets) -> Color {
-        guard cell.hasData, !cell.isOff else { return DL.line.opacity(0.25) }
+        // A day known only from the calendar still has meeting load to show.
+        let hasRelevantData = cell.hasData
+            || (metric == .meetings && cell.meetingMinutes > 0)
+        guard hasRelevantData, !cell.isOff else { return DL.line.opacity(0.25) }
         if metric == .mood {
             guard cell.quadrant != nil else { return DL.line.opacity(0.25) }
             return MoodGrid.color(energy: cell.energy ?? 2, mood: cell.mood ?? 2)
@@ -721,15 +814,15 @@ struct SummariesView: View {
         if metric == .mood {
             return quadrant.map { DL.quadrant($0).opacity(0.35 + Double(level) * 0.15) } ?? DL.line.opacity(0.25)
         }
-        let base = metric.isWarning ? DL.crit : DL.accent
+        let base = metric.isWarning ? DL.crit : DL.calm
         if level <= 0 { return DL.line.opacity(0.5) }
         return base.opacity(0.12 + Double(level) * 0.2)
     }
 
-    private func strokeColor(_ cell: HeatmapCell?, selected: Bool) -> Color {
+    private func strokeColor(_ cell: HeatmapCell?, selected: Bool, hovered: Bool) -> Color {
         if selected { return DL.ink }
         if cell == nil { return .clear }
-        return DL.line.opacity(0.5)
+        return DL.ink.opacity(hovered ? 0.55 : 0.18)
     }
 
     private func cellDetail(_ cell: HeatmapCell, metric: HeatmapMetric, targets: DayTargets) -> some View {
@@ -742,10 +835,10 @@ struct SummariesView: View {
             }
             Text(metric.formatted(cell))
                 .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(metric.isWarning ? DL.crit : DL.accent)
+                .foregroundStyle(metric.isWarning ? DL.crit : DL.accentText)
             Divider().overlay(DL.line)
             detailRow("Mood", cell.moodWord.map { "\($0) · \(cell.quadrant?.name ?? "")" } ?? "No check-in")
-            detailRow("Goals", "\(cell.goals) of 5")
+            detailRow("Goals", "\(cell.goals) of \(GoalKind.allCases.count)")
             detailRow("Standing", "\(cell.standingMinutes) min")
             detailRow("Breaks", "\(cell.breaks)")
             detailRow("Meetings", String(format: "%.1f h", Double(cell.meetingMinutes) / 60))
@@ -784,7 +877,7 @@ struct SummariesView: View {
                 insightCard(insight)
             } else {
                 HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "sparkles").font(.system(size: 16)).foregroundStyle(DL.accent)
+                    Image(systemName: "sparkles").font(.system(size: 16)).foregroundStyle(DL.accentText)
                     VStack(alignment: .leading, spacing: 3) {
                         Text("No insight for this period yet")
                             .font(.system(size: 12.5, weight: .semibold))
@@ -854,7 +947,7 @@ struct SummariesView: View {
                 Chip(text: insight.periodLabel, style: .accent, symbol: "sparkles")
                 Chip(text: insight.provider, style: .plain)
                 Spacer()
-                Text("\(insight.observations.count) observations · \(insight.basedOnDays.count) days")
+                Text("\(Fmt.count(insight.observations.count, "observation")) · \(Fmt.count(insight.basedOnDays.count, "day"))")
                     .font(.system(size: 10))
                     .foregroundStyle(DL.muted)
             }
@@ -880,7 +973,7 @@ struct SummariesView: View {
                     Eyebrow(text: "Try")
                     ForEach(insight.suggestions, id: \.self) { suggestion in
                         HStack(alignment: .top, spacing: 6) {
-                            Image(systemName: "arrow.right").font(.system(size: 9)).foregroundStyle(DL.calm)
+                            Image(systemName: "arrow.right").font(.system(size: 9.5)).foregroundStyle(DL.calm)
                             Text(suggestion).font(.system(size: 11.5)).fixedSize(horizontal: false, vertical: true)
                         }
                     }

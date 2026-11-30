@@ -29,7 +29,7 @@ struct StartActivityMenu: View {
                 Text("Start activity")
                     .font(.system(size: 13, weight: .semibold))
                 Image(systemName: "chevron.down")
-                    .font(.system(size: 8.5, weight: .bold))
+                    .font(.system(size: 9.5, weight: .bold))
                     .foregroundStyle(DL.muted)
             }
             .foregroundStyle(DL.ink)
@@ -45,6 +45,7 @@ struct StartActivityMenu: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .accessibilityIdentifier("activity.startMenu")
+        .accessibilityLabel("Start an activity")
         .help("Start any activity with the length you choose")
     }
 
@@ -125,6 +126,7 @@ struct ActivityStartSheet: View {
                     .foregroundStyle(DL.muted)
                 TextField("", value: $ui.minutes, format: .number)
                     .textFieldStyle(.plain)
+                    .accessibilityLabel("Minutes")
                     .multilineTextAlignment(.center)
                     .font(.system(size: 13, design: .monospaced))
                     .frame(width: 56)

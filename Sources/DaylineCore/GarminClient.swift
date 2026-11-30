@@ -56,15 +56,22 @@ public struct GarminClient: Sendable {
         // Only trusted locations: the app bundle, an explicit developer
         // override, and the source tree this binary was built from. Never the
         // current working directory, which another program can control.
-        let candidates: [URL] = [
+        var candidates: [URL] = [
             Bundle.main.resourceURL?.appendingPathComponent("garmin/garmin_helper.py"),
             Bundle.main.resourceURL?.appendingPathComponent("garmin_helper.py"),
             ProcessInfo.processInfo.environment["DAYLINE_GARMIN_HELPER"].map {
                 URL(fileURLWithPath: $0)
             },
-            URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-                .deletingLastPathComponent().appendingPathComponent("scripts/garmin_helper.py"),
         ].compactMap { $0 }
+        #if DEBUG
+        // The source-tree fallback is for running the debug binary during
+        // development. A release build reaches the helper through the app
+        // bundle or the explicit override above, never a path compiled into
+        // the binary.
+        candidates.append(URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("scripts/garmin_helper.py"))
+        #endif
         guard let helper = candidates.first(where: { fm.fileExists(atPath: $0.path) }) else { return nil }
         let python: URL
         if fm.isExecutableFile(atPath: venv.path) {
@@ -163,8 +170,30 @@ public struct GarminClient: Sendable {
         return GarminSync(samples: samples, daily: daily,
                           tokens: result["tokens"] as? String,
                           fetchedAt: parseDate(result["fetchedAt"]) ?? Date(),
-                          warnings: (result["warnings"] as? [String]) ?? [],
+                          warnings: Self.sanitize(warnings: (result["warnings"] as? [String]) ?? []),
                           lastDeviceSync: result["lastDeviceSync"] as? String)
+    }
+
+    /// Helper warnings are exception text. They are shown in Settings, stored in
+    /// state and copied into diagnostics, so anything that looks like an
+    /// account or a signed request URL is redacted first.
+    public static func sanitize(warnings: [String]) -> [String] {
+        let patterns = [
+            ("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "<email>"),
+            ("https?://\\S+", "<link>"),
+        ]
+        return warnings.prefix(8).map { warning in
+            var text = warning
+                .replacingOccurrences(of: "\n", with: " ")
+                .replacingOccurrences(of: "\r", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            for (pattern, replacement) in patterns {
+                text = text.replacingOccurrences(of: pattern, with: replacement,
+                                                 options: .regularExpression)
+            }
+            return String(text.prefix(200))
+        }
+        .filter { !$0.isEmpty }
     }
 
     // MARK: Process
@@ -252,8 +281,20 @@ public struct GarminClient: Sendable {
 
                     if box.isCancelled { process.terminate() }
 
-                    try? stdin.fileHandleForWriting.write(contentsOf: inputData)
-                    try? stdin.fileHandleForWriting.close()
+                    do {
+                        try stdin.fileHandleForWriting.write(contentsOf: inputData)
+                        try stdin.fileHandleForWriting.close()
+                    } catch {
+                        // The helper exited before reading its input. Report a
+                        // normal failure instead of letting the call hang or,
+                        // without SIGPIPE ignored, killing the app.
+                        try? stdin.fileHandleForWriting.close()
+                        process.terminate()
+                        guard box.claim() else { return }
+                        continuation.resume(throwing: GarminError.process(
+                            "The Garmin helper closed its input before the request was sent."))
+                        return
+                    }
 
                     // Drain both pipes at the same time. Reading stdout to the end
                     // before touching stderr can deadlock when the helper fills the
@@ -276,6 +317,12 @@ public struct GarminClient: Sendable {
                     timer.setEventHandler {
                         guard box.claim() else { return }
                         process.terminate()
+                        // A Python helper can ignore SIGTERM (blocked in a
+                        // network read). Escalate so the pipe readers and
+                        // waitUntilExit below cannot block forever.
+                        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
+                            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+                        }
                         continuation.resume(throwing: box.isCancelled
                                             ? CancellationError()
                                             : GarminError.timedOut(timeout))
@@ -292,7 +339,10 @@ public struct GarminClient: Sendable {
                         return
                     }
                     let outText = String(data: out.read(), encoding: .utf8) ?? ""
-                    let errText = String(data: err.read(), encoding: .utf8) ?? ""
+                    // stderr is drained above so the helper cannot block, but
+                    // its text is not surfaced: a traceback can contain the
+                    // account email or request URLs.
+                    _ = err.read()
 
                     let lines = outText.split(separator: "\n").map(String.init)
                     for line in lines.reversed() {
@@ -305,8 +355,8 @@ public struct GarminClient: Sendable {
                         continuation.resume(returning: object)
                         return
                     }
-                    let hint = errText.isEmpty ? "exit \(process.terminationStatus)" : String(errText.suffix(400))
-                    continuation.resume(throwing: GarminError.process("Garmin helper gave no JSON (\(hint))"))
+                    continuation.resume(throwing: GarminError.process(
+                        "Garmin helper gave no JSON (exit \(process.terminationStatus))."))
                 }
             }
         } onCancel: {
@@ -314,7 +364,12 @@ public struct GarminClient: Sendable {
             // sync. The waiting task resumes with CancellationError once the
             // process exits.
             box.cancel()
-            if process.isRunning { process.terminate() }
+            if process.isRunning {
+                process.terminate()
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
+                    if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+                }
+            }
         }
     }
 }

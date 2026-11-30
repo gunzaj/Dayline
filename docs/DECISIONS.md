@@ -17,7 +17,7 @@ macro plugin. Consequences:
   `@Model` all fail to compile (`external macro implementation ... not found`).
   The app uses `ObservableObject`/`@Published` and one small `ObservableObject`
   per screen instead of `@State`.
-- There is no XCTest, so `Sources/DaylineChecks` is a plain executable with 104
+- There is no XCTest, so `Sources/DaylineChecks` is a plain executable with 352
   assertions. `make test` runs it. A GitHub Actions workflow runs the same
   target on macOS.
 - There is no `.xcodeproj`. `scripts/build.sh` compiles with SwiftPM, copies the
@@ -32,8 +32,8 @@ app starts instead of crashing.
 The periodic save now encodes on the calling thread and writes on a serial
 utility queue, so a large journal never stalls the menu bar. Quit flushes the
 queue before the process exits, and a restore flushes first so an older write
-cannot overtake a newer one. `state.json` is pretty-printed and readable;
-backups are compact. `AppState.version` is 3 and migrations are applied on
+cannot overtake a newer one. `state.json` and backups are both compact JSON, written through the same
+  serial queue so two saves cannot land out of order. `AppState.version` is 3 and migrations are applied on
 decode, so an older file opens without losing sessions, dismissals or device
 sync state.
 
@@ -43,7 +43,7 @@ Standing minutes and walking-pad minutes are two descriptions of the same
 thing: time away from the chair. Keeping them apart made a walking session
 count once as standing and again as walking, and made the standing goal
 impossible to reason about. `DayMetrics.movedMinutes` now returns
-`standingMinutes` only. `BreakAccount.credit` is the single place a confirmed
+`standingMinutes` only. `BreakAccount.rebuild` is the single place a confirmed
 session lands, and every kind writes to the same bucket. `walkingMinutes`
 remains in the model so older files still decode, but nothing adds to it.
 
@@ -172,8 +172,9 @@ seal on every package update. The helper path is resolved at runtime; if Python
 or the venv is missing, Garmin is simply offline and the rest of the app works.
 
 Sync is read-only and capped at 400 days of history. The helper runs with a
-45-second timeout and both output pipes drained concurrently, so a hung login
-cannot freeze the app. Errors and warnings are shown in Settings, not as modal
+120-second login timeout and a 60 + 30·(days + 1) second sync timeout,
+and both output pipes drained concurrently, so a hung login cannot freeze the
+app. Errors and warnings are shown in Settings, not as modal
 alerts, because a failed Garmin sync must never block a break. The last device
 sync and any helper warnings are kept in state and shown in the health check.
 
@@ -182,8 +183,8 @@ sync and any helper warnings are kept in state and shown in the health check.
 AI is opt-in and provider-agnostic: Anthropic Messages API, OpenAI Chat
 Completions, or any OpenAI-compatible base URL. The prompt is built in
 `AIPrompt` from daily aggregates; calendar titles and journal text are separate
-opt-ins, both off by default except journal text, which the spec treats as the
-point of an insight. The test connection call sends a tiny prompt so a bad key
+opt-ins, both off by default. Journal text is the point of an insight, so the
+AI screen offers it as a separate opt-in. The test connection call sends a tiny prompt so a bad key
 fails fast without spending a weekly insight.
 
 ## Heatmap
@@ -205,11 +206,17 @@ shows a short alert and exits instead of racing the first.
 First launch shows a three-step onboarding: what the app does and what leaves
 the Mac, calendar and notification permission, then defaults. It can be
 reopened from Settings. The app is light mode only (`NSAppearance.aqua`), so
-there is no appearance setting to get wrong.
+there is no appearance setting to get wrong. A dark palette is deliberately
+deferred rather than approximated: it needs dynamic tokens, a second heatmap
+ramp and a dark mood grid, not a colour-scheme flip.
 
 Controls carry accessibility labels and the menu-bar item is named for
-VoiceOver. The status item still shows a text countdown, but every action is
-reachable from the menu for keyboard and assistive use.
+VoiceOver. Every heatmap cell is a labelled button with its date and value, the
+stress and Body Battery chart reads out its range and break count as one
+element, each ring is one element with a percentage value, and the breathing
+square announces each phase when VoiceOver is running. The status item still
+shows a text countdown, but every action is reachable from the menu for
+keyboard and assistive use.
 
 ## What is intentionally not here
 

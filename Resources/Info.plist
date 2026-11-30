@@ -19,9 +19,9 @@
     <key>CFBundleSignature</key>
     <string>????</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.2.2</string>
+    <string>1.2.3</string>
     <key>CFBundleVersion</key>
-    <string>9</string>
+    <string>10</string>
     <key>CFBundleIconFile</key>
     <string>Dayline</string>
     <key>CFBundleIconName</key>
@@ -42,9 +42,5 @@
     <string>Dayline reads your calendar to find free gaps between meetings and time breaks around them. It never creates or edits events.</string>
     <key>NSCalendarsUsageDescription</key>
     <string>Dayline reads your calendar to find free gaps between meetings and time breaks around them. It never creates or edits events.</string>
-    <key>NSCameraUsageDescription</key>
-    <string>Dayline checks whether the camera is in use so it can pause break prompts during calls. It never records video.</string>
-    <key>NSMicrophoneUsageDescription</key>
-    <string>Dayline checks whether the microphone is in use so it can pause break prompts during calls. It never records audio.</string>
 </dict>
 </plist>

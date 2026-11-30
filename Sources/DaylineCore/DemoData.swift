@@ -38,6 +38,12 @@ public enum DemoData {
         let rngSeed: UInt64 = 0xD4A11E
         var rng = RNG(seed: rngSeed)
         let end = DayKey.startOfDay(endingAt, calendar: calendar)
+        // Seeding over an existing sample year replaces it. Without this a
+        // re-seed on a later day would leave the old sample days and future
+        // calendar keys beside the new ones.
+        if state.settings.showDemoData {
+            clearSampleData(from: &state)
+        }
 
         var workingDays: [Date] = []
         for offset in stride(from: -days, through: 0, by: 1) {
@@ -50,6 +56,18 @@ public enum DemoData {
             "-12-24", "-12-25", "-12-26", "-12-29", "-12-30", "-12-31", "-01-01", "-01-02",
         ])
         let today = end
+
+        // Seeding the same state twice must replace the sample year, not stack
+        // a second copy of every break, sample and check-in on top of it.
+        let seededKeys = Set(workingDays.map { DayKey.make($0, calendar: calendar) })
+        state.days.removeAll { seededKeys.contains($0.dayKey) }
+        state.breaks.removeAll { seededKeys.contains($0.dayKey) }
+        state.checkIns.removeAll { seededKeys.contains(DayKey.make($0.at, calendar: calendar)) }
+        state.journal.removeAll { seededKeys.contains(DayKey.make($0.at, calendar: calendar)) }
+        state.healthDaily.removeAll { seededKeys.contains($0.dayKey) }
+        state.healthSamples.removeAll { seededKeys.contains(DayKey.make($0.at, calendar: calendar)) }
+        state.calendarSnapshots = state.calendarSnapshots.filter { !seededKeys.contains($0.key) }
+        state.talkSessions.removeAll { seededKeys.contains(DayKey.make($0.start, calendar: calendar)) }
 
         for date in workingDays {
             let key = DayKey.make(date, calendar: calendar)
@@ -128,7 +146,10 @@ public enum DemoData {
             day.start = calendar.date(bySettingHour: startHour, minute: rng.int(0...12), second: 0, of: date)
             day.startSource = .auto
             day.meetingMinutes = busyMinutes
-            day.longestBackToBackMinutes = busyMinutes >= 150 ? busyMinutes : max(60, busyMinutes / 2)
+            // With no meetings there is no back-to-back run to show.
+            day.longestBackToBackMinutes = busyMinutes == 0
+                ? 0
+                : (busyMinutes >= 150 ? busyMinutes : max(60, busyMinutes / 2))
 
             // Performance improves across the year.
             let yearProgress = Double(workingDays.firstIndex(of: date) ?? 0) / Double(max(1, workingDays.count - 1))
@@ -157,7 +178,9 @@ public enum DemoData {
             var battery = batteryWake
             var stress = 20
             var minute = 9 * 60
-            let endMinute = isToday ? max(9 * 60 + 30, min(17 * 60 + 30, minutesNow(endingAt))) : 17 * 60 + 30
+            // Never write intraday samples into the future. Before 09:00 the
+            // loop simply does not run for today.
+            let endMinute = isToday ? min(17 * 60 + 30, minutesNow(endingAt, calendar: calendar)) : 17 * 60 + 30
             while minute <= endMinute {
                 guard let sampleDate = calendar.date(bySettingHour: minute / 60, minute: minute % 60, second: 0, of: date) else { break }
                 let inMeeting = events.contains { $0.isActive(at: sampleDate) }
@@ -175,12 +198,16 @@ public enum DemoData {
                                            .matMobility, .gripSets, .standingBlock, .balanceBoard]
             if weekday == 2 { breakKinds.append(.boxBreathing) }
             let breakCount = max(2, min(8, Int((Double(day.standingMinutes) / 22.0).rounded())))
+            // Today only has history up to now, and no break may run past the
+            // end of the working day.
+            let workEnd = calendar.date(bySettingHour: (endMinute / 60), minute: endMinute % 60,
+                                        second: 0, of: date) ?? date
             var breakStart = (day.start ?? date).adding(minutes: 50)
             for _ in 0..<breakCount {
-                if breakStart > (day.start ?? date).adding(minutes: max(60, endMinute - 540)) { break }
                 let kind = rng.pick(breakKinds)
                 let exercise = ExerciseLibrary.forKind(kind).first
                 let minutes = kind == .boxBreathing ? rng.pick([2, 3, 4]) : (kind == .walkingPad ? rng.pick([15, 20, 25]) : kind.defaultMinutes)
+                guard breakStart.adding(minutes: minutes) <= workEnd else { break }
                 let skipped = rng.chance(0.12)
                 let event = BreakEvent(dayKey: key,
                                        exerciseID: exercise?.id ?? kind.rawValue,
@@ -190,19 +217,24 @@ public enum DemoData {
                                        startedAt: skipped ? nil : breakStart,
                                        endedAt: skipped ? nil : breakStart.adding(minutes: minutes),
                                        outcome: skipped ? .skipped : .done,
-                                       skipReason: skipped ? rng.pick(SkipReason.allCases) : nil,
+                                       skipReason: skipped ? rng.pick(SkipReason.offered) : nil,
                                        verifiedBy: skipped ? nil : rng.pick([.auto, .confirm, .honor]),
                                        minutes: minutes)
                 state.breaks.append(event)
                 breakStart = breakStart.adding(minutes: minutes + 35 + rng.int(0...20))
             }
             if day.lunchMinutes >= 30 {
-                state.breaks.append(BreakEvent(dayKey: key, exerciseID: "lunch-away", kind: .lunch,
-                                               plannedAt: (day.start ?? date).adding(minutes: 195),
-                                               startedAt: (day.start ?? date).adding(minutes: 195),
-                                               endedAt: (day.start ?? date).adding(minutes: 195 + day.lunchMinutes),
-                                               outcome: .done, verifiedBy: .confirm,
-                                               minutes: day.lunchMinutes))
+                let lunchStart = (day.start ?? date).adding(minutes: 195)
+                let lunchEnd = lunchStart.adding(minutes: day.lunchMinutes)
+                // Not a lunch that has not happened yet.
+                if lunchEnd <= workEnd {
+                    state.breaks.append(BreakEvent(dayKey: key, exerciseID: "lunch-away", kind: .lunch,
+                                                   plannedAt: lunchStart,
+                                                   startedAt: lunchStart,
+                                                   endedAt: lunchEnd,
+                                                   outcome: .done, verifiedBy: .confirm,
+                                                   minutes: day.lunchMinutes))
+                }
             }
 
             // Check-ins and the reflection.
@@ -328,8 +360,8 @@ public enum DemoData {
         state.lastGarminSync = endingAt.adding(minutes: -6)
     }
 
-    private static func minutesNow(_ date: Date) -> Int {
-        let c = Calendar.current.dateComponents([.hour, .minute], from: date)
+    private static func minutesNow(_ date: Date, calendar: Calendar = .current) -> Int {
+        let c = calendar.dateComponents([.hour, .minute], from: date)
         return (c.hour ?? 0) * 60 + (c.minute ?? 0)
     }
 

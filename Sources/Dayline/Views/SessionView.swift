@@ -21,14 +21,20 @@ final class SessionUI: ObservableObject {
 
 struct SessionView: View {
     @EnvironmentObject private var model: AppModel
-    @StateObject private var ui = SessionUI.shared
+    /// The clock publishes separately so this screen redraws every second
+    /// only when it shows live time, not on the model's 10-second tick.
+    @ObservedObject private var clock = AppModel.shared.clock
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject private var ui = SessionUI.shared
 
-    private let ticker = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
         Group {
             if let session = model.session {
-                content(session)
+                // Some exercises stack a 230 pt guidance card, the step list
+                // and two button rows. Scrolling keeps the finish buttons
+                // reachable even at the window's minimum height.
+                ScrollView { content(session) }
             } else if let pending = model.pendingConfirmation {
                 confirmation(pending)
             } else {
@@ -41,7 +47,9 @@ struct SessionView: View {
                 .background(DL.window)
             }
         }
-        .frame(minWidth: 520, minHeight: 600)
+        // Keep this below the window's own minimum height. A larger intrinsic
+        // minimum here would clip the bottom controls instead of scrolling.
+        .frame(minWidth: 520, minHeight: 480)
         .background(DL.window)
         .onAppear {
             ui.clock = Date()
@@ -69,7 +77,7 @@ struct SessionView: View {
             ui.sets = 1
             ui.restUntil = nil
         }
-        .onReceive(ticker) { date in
+        .onChange(of: clock.now) { _, date in
             ui.clock = date
             guard let session = model.session else { return }
             // While paused the elapsed time is frozen as well, so the
@@ -90,7 +98,7 @@ struct SessionView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Kicker(text: session.kind.isBreakSession ? "Guided break" : session.kind.title)
                     Text(session.exercise.name)
-                        .font(.system(size: 26, weight: .bold))
+                        .font(.system(size: 26, weight: .bold, design: .rounded))
                         .tracking(-0.4)
                         .foregroundStyle(DL.ink)
                     Text("\(session.minutes) min · \(session.exercise.displayTitle)\(session.meetingTitle.map { " · during \($0)" } ?? "")")
@@ -118,11 +126,16 @@ struct SessionView: View {
                         .stroke(session.isPaused ? DL.warnFill : DL.calm,
                                 style: StrokeStyle(lineWidth: 8, lineCap: .round))
                         .rotationEffect(.degrees(-90))
+                        // The ticker fires once a second; ease across the step
+                        // so the ring sweeps instead of ticking.
+                        .animation(reduceMotion ? nil : .linear(duration: 1),
+                                   value: session.progress(at: ui.clock))
                     VStack(spacing: 1) {
                         Text(clockString(remaining))
                             .font(.system(size: 24, weight: .semibold, design: .rounded))
                             .monospacedDigit()
                             .foregroundStyle(DL.ink)
+                            .contentTransition(reduceMotion ? .identity : .numericText())
                         Text(session.isPaused ? "paused" : "left").font(.system(size: 10.5)).foregroundStyle(DL.muted)
                     }
                 }
@@ -178,7 +191,7 @@ struct SessionView: View {
                     .buttonStyle(SecondaryButtonStyle())
                     .accessibilityIdentifier("session.extend")
                 Spacer()
-                Button("Stop without credit") { model.abandonSession() }
+                Button("Stop, no credit") { model.abandonSession() }
                     .buttonStyle(GhostDestructiveButtonStyle())
                     .accessibilityIdentifier("session.abandon")
             }
@@ -241,6 +254,20 @@ struct SessionView: View {
             Text("\(pending.title) · \(Fmt.time.string(from: pending.startedAt))–\(Fmt.time.string(from: pending.endedAt))")
                 .font(.system(size: 13, design: .monospaced))
                 .foregroundStyle(DL.muted)
+            if pending.kind == .standingBlock || pending.kind == .walkingPad {
+                let metrics = model.todayMetrics
+                let target = max(1, model.settings.targets.standingMinutes)
+                let total = metrics.movedMinutes + pending.minutes
+                VStack(spacing: 6) {
+                    Ring(progress: Double(total) / Double(target),
+                         value: "\(total)",
+                         label: "of \(target) min",
+                         size: 56)
+                    Text("+\(pending.minutes) min → \(total) of \(target) min")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(DL.ink)
+                }
+            }
             Text("\(pending.minutes) min will count. Nothing has been counted yet.")
                 .font(.system(size: 12))
                 .foregroundStyle(DL.muted)
@@ -274,7 +301,8 @@ struct SessionView: View {
                             pausedSeconds: session.pausedSeconds,
                             pausedAt: session.pausedAt,
                             pattern: session.exercise.breath ?? .box,
-                            accent: DL.calm)
+                            accent: DL.calm,
+                            soundsEnabled: model.settings.sounds)
                 .frame(height: 230)
         case .repCounter:
             repContent(session)
@@ -296,6 +324,7 @@ struct SessionView: View {
                 Text("\(ui.reps)")
                     .font(.system(size: 58, weight: .semibold, design: .rounded))
                     .monospacedDigit()
+                    .contentTransition(reduceMotion ? .identity : .numericText())
                     .foregroundStyle(ui.reps >= target ? DL.calm : DL.ink)
                 Text("of \(target) reps")
                     .font(.system(size: 14))
@@ -325,13 +354,16 @@ struct SessionView: View {
     private func stepsContent(_ session: BreakSession) -> some View {
         let steps = session.exercise.steps
         let total = max(1, session.endsAt.timeIntervalSince(session.startedAt))
-        let perStep = total / Double(max(1, steps.count))
-        let index = min(steps.count - 1, Int(ui.elapsed / perStep))
+        // An exercise without steps must still read "Step 1 of 1"; the old
+        // subtraction produced "Step 0 of 0" and an index of -1.
+        let count = max(1, steps.count)
+        let perStep = total / Double(count)
+        let index = min(count - 1, max(0, Int(ui.elapsed / perStep)))
         let stepElapsed = ui.elapsed - Double(index) * perStep
         let stepRemaining = max(0, perStep - stepElapsed)
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Chip(text: "Step \(index + 1) of \(steps.count)", style: .accent)
+                Chip(text: "Step \(index + 1) of \(count)", style: .accent)
                 Spacer()
                 Text("\(Int(ceil(stepRemaining)))s on this one")
                     .font(.system(size: 11.5, weight: .medium, design: .monospaced))
@@ -360,7 +392,7 @@ struct SessionView: View {
             HStack(spacing: 10) {
                 Image(systemName: session.kind == .lunch ? "fork.knife" : (session.kind == .walkingPad ? "figure.walk" : "figure.stand"))
                     .font(.system(size: 22))
-                    .foregroundStyle(DL.accent)
+                    .foregroundStyle(DL.accentText)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(countdownHeadline(session))
                         .font(.system(size: 14, weight: .semibold))
@@ -381,7 +413,7 @@ struct SessionView: View {
     private func countdownHeadline(_ session: BreakSession) -> String {
         switch session.kind {
         case .standingBlock: return "Standing. Let the desk do the work."
-        case .walkingPad: return "Easy pace. No sprinting."
+        case .walkingPad: return "Easy pace. Keep it comfortable."
         case .lunch: return "Away from the Mac."
         default: return "Keep going."
         }
@@ -520,110 +552,5 @@ struct SessionView: View {
     private func clockString(_ seconds: TimeInterval) -> String {
         let total = Int(seconds.rounded(.up))
         return String(format: "%d:%02d", total / 60, total % 60)
-    }
-}
-
-// MARK: - Breathing square
-
-struct BreathingSquare: View {
-    var startedAt: Date
-    var pausedSeconds: TimeInterval
-    var pausedAt: Date?
-    var pattern: BreathPattern = .box
-    var accent: Color
-
-    private let side: CGFloat = 180
-    private let corner: CGFloat = 18
-
-    var body: some View {
-        // A display-linked clock keeps the line and the dot moving together
-        // instead of stepping once a second. It stops while the session is
-        // paused.
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: pausedAt != nil)) { context in
-            let pausedNow = pausedAt.map { max(0, context.date.timeIntervalSince($0)) } ?? 0
-            let elapsed = max(0, context.date.timeIntervalSince(startedAt)
-                                - pausedSeconds - pausedNow)
-            let moment = BreathMoment(elapsed: elapsed, pattern: pattern)
-            VStack(spacing: 10) {
-                square(moment)
-                    .frame(width: side, height: side)
-                    .frame(height: 200)
-                HStack(spacing: 5) {
-                    ForEach(0..<4, id: \.self) { index in
-                        Capsule()
-                            .fill(index <= moment.phaseIndex ? accent : DL.line)
-                            .frame(width: 42, height: 4)
-                    }
-                }
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
-    }
-
-    /// A rounded square that starts at the top-left corner and runs clockwise,
-    /// so each phase is exactly one side: the top for breathing in, the right
-    /// for the hold, the bottom for breathing out and the left for the second
-    /// hold. The four quarters of the path are equal, so the phase changes on
-    /// the corners instead of halfway along a side.
-    private var squarePath: Path {
-        let rect = CGRect(x: 0, y: 0, width: side, height: side)
-        let radius = corner
-        // Start halfway around the top-left corner, so every quarter of the
-        // path is half a corner, one full side and half the next corner.
-        let start = radius * (1 - 0.70710678)
-        var path = Path()
-        path.move(to: CGPoint(x: start, y: start))
-        path.addArc(center: CGPoint(x: radius, y: radius),
-                    radius: radius, startAngle: .degrees(225), endAngle: .degrees(270),
-                    clockwise: false)
-        path.addLine(to: CGPoint(x: rect.maxX - radius, y: rect.minY))
-        path.addArc(center: CGPoint(x: rect.maxX - radius, y: radius),
-                    radius: radius, startAngle: .degrees(270), endAngle: .degrees(360),
-                    clockwise: false)
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - radius))
-        path.addArc(center: CGPoint(x: rect.maxX - radius, y: rect.maxY - radius),
-                    radius: radius, startAngle: .degrees(0), endAngle: .degrees(90),
-                    clockwise: false)
-        path.addLine(to: CGPoint(x: rect.minX + radius, y: rect.maxY))
-        path.addArc(center: CGPoint(x: rect.minX + radius, y: rect.maxY - radius),
-                    radius: radius, startAngle: .degrees(90), endAngle: .degrees(180),
-                    clockwise: false)
-        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + radius))
-        path.addArc(center: CGPoint(x: rect.minX + radius, y: rect.minY + radius),
-                    radius: radius, startAngle: .degrees(180), endAngle: .degrees(225),
-                    clockwise: false)
-        path.closeSubpath()
-        return path
-    }
-
-    private func square(_ moment: BreathMoment) -> some View {
-        let path = squarePath
-        // The dot rides the very same path as the stroke, so the two cannot
-        // drift apart regardless of where the shape's path starts.
-        let progress = max(0.0001, moment.progress)
-        let dot = path.trimmedPath(from: 0, to: progress).currentPoint
-            ?? CGPoint(x: corner * (1 - 0.70710678), y: corner * (1 - 0.70710678))
-        return ZStack {
-            path.stroke(DL.line, lineWidth: 1.5)
-            path.trimmedPath(from: 0, to: progress)
-                .stroke(accent, style: StrokeStyle(lineWidth: 4, lineCap: .round))
-            Circle()
-                .fill(accent)
-                .frame(width: 12, height: 12)
-                .position(x: dot.x, y: dot.y)
-                .shadow(color: accent.opacity(0.4), radius: 8)
-            VStack(spacing: 2) {
-                Text(moment.phaseName)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(DL.ink)
-                Text("\(moment.secondsLeft)")
-                    .font(.system(size: 30, weight: .semibold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(accent)
-            }
-        }
     }
 }

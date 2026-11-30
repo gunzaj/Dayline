@@ -7,12 +7,28 @@ public protocol HTTPTransport: Sendable {
 }
 
 public struct URLSessionTransport: HTTPTransport {
+    /// An insight is a few kilobytes. A custom endpoint that streams forever
+    /// must not be allowed to grow the app's memory until the 90 s timeout.
+    public static let maxResponseBytes = 1_048_576
+
     public init() {}
 
     public func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (bytes, response) = try await URLSession.shared.bytes(for: request)
         guard let http = response as? HTTPURLResponse else {
             throw AIError.transport("No HTTP response")
+        }
+        if http.expectedContentLength > Int64(Self.maxResponseBytes) {
+            throw AIError.transport("The provider response was larger than 1 MB.")
+        }
+        var data = Data()
+        data.reserveCapacity(min(Self.maxResponseBytes, max(0, Int(http.expectedContentLength))))
+        for try await byte in bytes {
+            try Task.checkCancellation()
+            data.append(byte)
+            if data.count > Self.maxResponseBytes {
+                throw AIError.transport("The provider response was larger than 1 MB.")
+            }
         }
         return (data, http)
     }
@@ -31,10 +47,41 @@ public enum AIError: LocalizedError {
         case .missingKey: return "Add an API key in Settings → AI."
         case .badURL: return "The base URL is not valid."
         case .transport(let message): return "Could not reach the provider: \(message)"
-        case .http(let code, let body): return "Provider returned HTTP \(code). \(String(body.prefix(240)))"
+        case .http(let code, let body):
+            // The body is provider-controlled. A proxy can echo the request
+            // (including headers) or internal URLs, so show only the message
+            // the provider itself labelled as an error.
+            let detail = AIError.providerMessage(from: body)
+            return detail.isEmpty
+                ? "Provider returned HTTP \(code)."
+                : "Provider returned HTTP \(code). \(detail)"
         case .decoding(let message): return "Could not read the provider response: \(message)"
         case .empty: return "The provider returned an empty answer."
         }
+    }
+
+    /// Pull `error.message` / `message` out of a JSON error body and collapse
+    /// it to one bounded line. Anything else in the body stays out of the UI.
+    static func providerMessage(from body: String) -> String {
+        let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        if let data = trimmed.data(using: .utf8),
+           let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            let nested = (root["error"] as? [String: Any])?["message"] as? String
+            let direct = root["message"] as? String
+            if let message = nested ?? direct {
+                return sanitized(message)
+            }
+        }
+        return ""
+    }
+
+    private static func sanitized(_ message: String) -> String {
+        let singleLine = message
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(singleLine.prefix(160))
     }
 }
 
@@ -42,6 +89,9 @@ public enum AIError: LocalizedError {
 
 public enum Keychain {
     public static let service = "com.gunther.dayline"
+    /// The one Garmin token account, so no string literal drifts between the
+    /// sync, login and sign-out paths.
+    public static let garminTokensAccount = "garmin.tokens"
 
     private static func query(_ account: String, dataProtection: Bool) -> [String: Any] {
         var q: [String: Any] = [
@@ -80,17 +130,37 @@ public enum Keychain {
         return SecItemAdd(legacy as CFDictionary, nil) == errSecSuccess
     }
 
-    public static func get(_ account: String) -> String? {
+    /// The result of reading a Keychain item. "Missing" and "the Keychain
+    /// refused the read" are different facts: an ad-hoc signature changes the
+    /// code hash on every build, so macOS may prompt for, or deny, access to a
+    /// token that still exists. Treating that as "no item" signed the user out
+    /// of Garmin on the next launch.
+    public enum ReadResult: Equatable, Sendable {
+        case value(String)
+        case missing
+        case failed(OSStatus)
+    }
+
+    public static func read(_ account: String) -> ReadResult {
+        var failure: OSStatus = errSecItemNotFound
         for protection in [true, false] {
             var q = query(account, dataProtection: protection)
             q[kSecReturnData as String] = true
             q[kSecMatchLimit as String] = kSecMatchLimitOne
             var item: CFTypeRef?
-            if SecItemCopyMatching(q as CFDictionary, &item) == errSecSuccess,
-               let data = item as? Data {
-                return String(data: data, encoding: .utf8)
+            let status = SecItemCopyMatching(q as CFDictionary, &item)
+            if status == errSecSuccess, let data = item as? Data {
+                return .value(String(data: data, encoding: .utf8) ?? "")
+            }
+            if status != errSecItemNotFound {
+                failure = status
             }
         }
+        return failure == errSecItemNotFound ? .missing : .failed(failure)
+    }
+
+    public static func get(_ account: String) -> String? {
+        if case .value(let value) = read(account) { return value }
         return nil
     }
 
@@ -126,8 +196,16 @@ public struct InsightPeriod: Sendable {
         // Include the weekend: a Tuesday–Saturday schedule does its last
         // workday there, and the range end is inclusive.
         let sunday = DayKey.adding(days: 6, to: monday, calendar: calendar)
-        let week = calendar.component(.weekOfYear, from: monday)
+        let week = Self.weekNumber(monday, calendar: calendar)
         return InsightPeriod(start: monday, end: sunday, label: "Week \(week)")
+    }
+
+    /// ISO week number. The label must not follow the Mac's region settings,
+    /// or the same Monday is called a different week after a region change.
+    static func weekNumber(_ date: Date, calendar: Calendar) -> Int {
+        var iso = Calendar(identifier: .iso8601)
+        iso.timeZone = calendar.timeZone
+        return iso.component(.weekOfYear, from: date)
     }
 
     /// The weekly insight becomes due once the last configured workday is
@@ -183,13 +261,18 @@ public enum AIPrompt {
 
         // Bound what leaves the Mac: journal text is the most sensitive part of
         // the dataset and a long period could otherwise upload an entire diary.
-        var journalBudget = 6_000
+        var journalBudget = Tuning.journalBudget
+
+        // One pass over the state. Without an index, every empty day scanned
+        // all 38k health samples and every break, and a 90-day request spent
+        // more than a second just rebuilding those maps.
+        let index = Summarizer.Index(state: state)
 
         var cursor = DayKey.startOfDay(period.start)
         let end = DayKey.startOfDay(period.end)
         while cursor <= end {
             let key = DayKey.make(cursor)
-            let m = Summarizer.metrics(dayKey: key, state: state)
+            let m = Summarizer.metrics(dayKey: key, state: state, index: index)
             if m.isWorkday || m.hasData {
                 var parts: [String] = []
                 parts.append("\(key) \(Fmt.weekdayShort.string(from: cursor))")
@@ -203,17 +286,19 @@ public enum AIPrompt {
                 parts.append("longest seated \(m.longestSeatedMinutes)m")
                 if let stress = m.stressAverage { parts.append("stress avg \(stress)") }
                 if let start = m.bodyBatteryStart { parts.append("battery \(start)→\(m.bodyBatteryEnd.map(String.init) ?? "?")") }
-                if let sleep = state.dailyHealth(key)?.sleepScore { parts.append("sleep score \(sleep)") }
-                if let hrv = state.dailyHealth(key)?.hrvStatus { parts.append("hrv \(hrv)") }
+                if let sleep = index.daily[key]?.sleepScore { parts.append("sleep score \(sleep)") }
+                if let hrv = index.daily[key]?.hrvStatus { parts.append("hrv \(hrv)") }
                 if let word = m.moodWord { parts.append("mood \(word) (energy \(m.energy ?? 0)/4, pleasantness \(m.mood ?? 0)/4)") }
-                parts.append("goals \(m.goalsHit)/5")
+                parts.append("goals \(m.goalsHit)/\(m.goalsTotal)")
                 lines.append("- " + parts.joined(separator: ", "))
 
                 if settings.ai.shareJournalText, journalBudget > 0 {
-                    for entry in state.journal(on: key) {
+                    for entry in (index.journal[key] ?? []).sorted(by: { $0.at < $1.at }) {
                         var text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
                         if !text.isEmpty {
-                            if text.count > 700 { text = String(text.prefix(700)) + "…" }
+                            if text.count > Tuning.journalEntryBudget {
+                                text = String(text.prefix(Tuning.journalEntryBudget)) + "…"
+                            }
                             let line = "  journal \(Fmt.time.string(from: entry.at)) [\(entry.kind.rawValue)]: \(text.replacingOccurrences(of: "\n", with: " "))"
                             if line.count <= journalBudget {
                                 lines.append(line)
@@ -259,7 +344,7 @@ public enum AIPrompt {
 
 // MARK: - Client
 
-public final class AIClient {
+public final class AIClient: Sendable {
     private let transport: HTTPTransport
 
     public init(transport: HTTPTransport = URLSessionTransport()) {
@@ -298,26 +383,75 @@ public final class AIClient {
     }
 
     /// A transient 429, 5xx or dropped connection is retried twice with a
-    /// short backoff instead of losing the whole period's insight.
+    /// short backoff instead of losing the whole period's insight. Permanent
+    /// failures (a bad URL, a rejected key, TLS trust) are surfaced at once,
+    /// and a long `Retry-After` is not slept through while the user waits.
     private func sendWithRetry(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         var attempt = 0
         while true {
             do {
                 let (data, http) = try await transport.send(request)
-                if (http.statusCode == 429 || http.statusCode >= 500), attempt < 2 {
-                    attempt += 1
-                    try await Task.sleep(nanoseconds: UInt64(attempt) * 1_500_000_000)
-                    continue
+                let code = http.statusCode
+                guard (code == 429 || code >= 500), attempt < 2 else {
+                    return (data, http)
                 }
-                return (data, http)
-            } catch {
-                if attempt < 2, !(error is CancellationError) {
-                    attempt += 1
-                    try await Task.sleep(nanoseconds: UInt64(attempt) * 1_500_000_000)
-                    continue
+                guard let wait = Self.retryDelay(http: http, attempt: attempt) else {
+                    // Retry-After asked for longer than we are willing to
+                    // block; let the caller show the provider's message.
+                    return (data, http)
                 }
+                attempt += 1
+                try await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                continue
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let error as AIError {
                 throw error
+            } catch {
+                guard attempt < 2, Self.isTransient(error) else { throw error }
+                attempt += 1
+                try await Task.sleep(nanoseconds: UInt64(attempt) * 1_500_000_000)
+                continue
             }
+        }
+    }
+
+    /// Seconds to wait before the next attempt, or nil when the provider asks
+    /// for more than `maxRetryAfter`. An unusable header falls back to the
+    /// normal backoff.
+    public static func retryDelay(http: HTTPURLResponse, attempt: Int) -> TimeInterval? {
+        let maxRetryAfter: TimeInterval = 15
+        let fallback = TimeInterval(attempt + 1) * 1.5
+        guard let raw = http.value(forHTTPHeaderField: "Retry-After")?
+            .trimmingCharacters(in: .whitespaces), !raw.isEmpty else {
+            return fallback
+        }
+        if let seconds = TimeInterval(raw) {
+            guard seconds <= maxRetryAfter else { return nil }
+            return max(0.5, seconds)
+        }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "GMT")
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+        guard let date = formatter.date(from: raw) else { return fallback }
+        let seconds = date.timeIntervalSinceNow
+        guard seconds <= maxRetryAfter else { return nil }
+        return max(0.5, seconds)
+    }
+
+    static func isTransient(_ error: Error) -> Bool {
+        guard let urlError = error as? URLError else { return false }
+        switch urlError.code {
+        case .timedOut, .networkConnectionLost, .cannotConnectToHost,
+             .cannotFindHost, .dnsLookupFailed, .notConnectedToInternet,
+             .resourceUnavailable, .internationalRoamingOff,
+             .callIsActive, .dataNotAllowed:
+            return true
+        default:
+            // .cancelled, .badURL, .unsupportedURL and the TLS trust failures
+            // are not going to succeed on a second try.
+            return false
         }
     }
 
@@ -398,23 +532,44 @@ public final class AIClient {
             throw AIError.decoding("not JSON")
         }
         if provider == .anthropic {
-            if (root["stop_reason"] as? String) == "max_tokens" {
+            switch root["stop_reason"] as? String {
+            case "max_tokens":
                 throw AIError.decoding("the answer was cut off by the token limit")
+            case "refusal":
+                throw AIError.transport("The provider declined to answer.")
+            default:
+                break
             }
             if let content = root["content"] as? [[String: Any]] {
                 let text = content.compactMap { $0["text"] as? String }.joined(separator: "\n")
                 if !text.isEmpty { return text }
             }
         } else {
-            if let choices = root["choices"] as? [[String: Any]],
-               let first = choices.first,
-               (first["finish_reason"] as? String) == "length" {
-                throw AIError.decoding("the answer was cut off by the token limit")
-            }
-            if let choices = root["choices"] as? [[String: Any]],
-               let message = choices.first?["message"] as? [String: Any],
-               let content = message["content"] as? String {
-                return content
+            // OpenAI-compatible servers disagree on how a blocked or empty
+            // answer is shaped. Report the reason instead of "no text".
+            if let first = (root["choices"] as? [[String: Any]])?.first {
+                switch first["finish_reason"] as? String {
+                case "length":
+                    throw AIError.decoding("the answer was cut off by the token limit")
+                case "content_filter":
+                    throw AIError.transport("The provider filtered the answer.")
+                default:
+                    break
+                }
+                if let message = first["message"] as? [String: Any] {
+                    if let refusal = message["refusal"] as? String, !refusal.isEmpty {
+                        throw AIError.transport("The provider declined to answer.")
+                    }
+                    if let content = message["content"] as? String, !content.isEmpty {
+                        return content
+                    }
+                    if let parts = message["content"] as? [[String: Any]] {
+                        let text = parts.compactMap {
+                            ($0["text"] as? String) ?? ($0["content"] as? String)
+                        }.joined(separator: "\n")
+                        if !text.isEmpty { return text }
+                    }
+                }
             }
         }
         if let error = root["error"] as? [String: Any], let message = error["message"] as? String {

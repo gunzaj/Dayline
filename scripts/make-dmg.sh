@@ -26,7 +26,7 @@ hdiutil create -volname "Dayline $VERSION" -srcfolder "$STAGE" \
   -fs HFS+ -format UDZO -imagekey zlib-level=9 -quiet "$DMG"
 
 # Sign the image itself (ad-hoc), so its contents cannot change unnoticed.
-codesign --force --sign - "$DMG" >/dev/null 2>&1 || true
+codesign --force --timestamp=none --sign - "$DMG"
 
 echo "==> built $DMG"
 shasum -a 256 "$DMG"

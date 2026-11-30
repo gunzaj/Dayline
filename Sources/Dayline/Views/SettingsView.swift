@@ -26,8 +26,9 @@ final class SettingsUI: ObservableObject {
 }
 
 struct SettingsView: View {
-    @EnvironmentObject private var model: AppModel
-    @StateObject private var ui = SettingsUI.shared
+    @EnvironmentObject var model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject var ui = SettingsUI.shared
 
     var body: some View {
         HStack(spacing: 0) {
@@ -51,6 +52,8 @@ struct SettingsView: View {
                         case .general: generalTab
                         }
                     }
+                    .id(model.settingsTab)
+                    .transition(reduceMotion ? .identity : .opacity)
                     HStack(spacing: 6) {
                         Image(systemName: "lock")
                             .font(.system(size: 10, weight: .semibold))
@@ -66,13 +69,24 @@ struct SettingsView: View {
             }
             .background(DL.window)
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: model.settingsTab)
         .background(DL.window)
         .onAppear {
-            ui.garminEmail = model.settings.garmin.email
-            ui.apiKeyDraft = model.storedAPIKey()
+            // The drafts outlive the window, so seed them only when they are
+            // empty. Re-seeding on every appearance threw away an email or key
+            // typed before the Garmin sign-in or the AI test was submitted.
+            if ui.garminEmail.isEmpty { ui.garminEmail = model.settings.garmin.email }
+            if ui.apiKeyDraft.isEmpty { ui.apiKeyDraft = model.storedAPIKey() }
         }
         .onChange(of: model.settings.garmin.connected) { _, connected in
             if connected { ui.garminPassword = ""; ui.garminMFA = "" }
+        }
+        .onDisappear {
+            // `SettingsUI.shared` outlives the window. A password and an API key
+            // should not outlive it too.
+            ui.garminPassword = ""
+            ui.garminMFA = ""
+            ui.apiKeyDraft = ""
         }
         .alert("Load the sample year?", isPresented: $ui.confirmSeedDemo) {
             Button("Cancel", role: .cancel) {}
@@ -114,7 +128,7 @@ struct SettingsView: View {
                 HStack(spacing: 10) {
                     Image(systemName: "calendar.day.timeline.left")
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(DL.accent)
+                        .foregroundStyle(DL.accentText)
                         .frame(width: 16)
                     Text("Today's plan")
                         .font(.system(size: 12.5))
@@ -144,7 +158,7 @@ struct SettingsView: View {
             HStack(spacing: 10) {
                 Image(systemName: tab.symbol)
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(active ? DL.accent : DL.muted)
+                    .foregroundStyle(active ? DL.accentText : DL.muted)
                     .frame(width: 16)
                 Text(tab.rawValue)
                     .font(.system(size: 12.5, weight: active ? .semibold : .regular))
@@ -165,6 +179,8 @@ struct SettingsView: View {
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 10)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: active)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 
     private var title: String {
@@ -195,7 +211,7 @@ struct SettingsView: View {
 
     // MARK: - Bindings
 
-    private func bind<T>(_ keyPath: WritableKeyPath<AppSettings, T>) -> Binding<T> {
+    func bind<T>(_ keyPath: WritableKeyPath<AppSettings, T>) -> Binding<T> {
         Binding(
             get: { model.settings[keyPath: keyPath] },
             set: { value in model.updateSettings { $0[keyPath: keyPath] = value } }
@@ -219,9 +235,10 @@ struct SettingsView: View {
         }
     }
 
-    private func numberField(_ value: Binding<Int>, width: CGFloat = 52) -> some View {
+    func numberField(_ value: Binding<Int>, width: CGFloat = 52) -> some View {
         TextField("", value: value, format: .number)
             .textFieldStyle(.plain)
+            .accessibilityLabel("Number")
             .multilineTextAlignment(.center)
             .font(.system(size: 12.5, design: .monospaced))
             .frame(width: width)
@@ -240,7 +257,7 @@ struct SettingsView: View {
                     Eyebrow(text: "Work hours")
                     ForEach(model.settings.dayHours) { day in
                         HStack(spacing: 10) {
-                            Toggle("", isOn: Binding(
+                            Toggle("Enable \(day.name)", isOn: Binding(
                                 get: { day.enabled },
                                 set: { value in
                                     model.updateSettings { settings in
@@ -390,7 +407,7 @@ struct SettingsView: View {
                             .font(.system(size: 10)).foregroundStyle(DL.muted)
                     }
                     HStack(spacing: 8) {
-                        ForEach(model.settings.focusLengths, id: \.self) { minutes in
+                        ForEach(Array(model.settings.focusLengths.enumerated()), id: \.offset) { _, minutes in
                             Chip(text: minutes >= 60 ? "\(minutes / 60) h" : "\(minutes) min", style: .calm)
                         }
                     }
@@ -421,7 +438,7 @@ struct SettingsView: View {
         let expanded = ui.expandedExerciseID == exercise.id
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                Toggle("", isOn: Binding(
+                Toggle("Enable \(exercise.name)", isOn: Binding(
                     get: { !model.settings.disabledExerciseIDs.contains(exercise.id) },
                     set: { on in
                         model.updateSettings { settings in
@@ -452,7 +469,7 @@ struct SettingsView: View {
                     .font(.system(size: 10.5, design: .monospaced))
                     .foregroundStyle(DL.muted)
                 Button(expanded ? "Done" : "Adjust") {
-                    withAnimation(.easeInOut(duration: 0.15)) {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
                         ui.expandedExerciseID = expanded ? nil : exercise.id
                     }
                 }
@@ -599,163 +616,17 @@ struct SettingsView: View {
         .background(RoundedRectangle(cornerRadius: 8).fill(DL.field))
     }
 
-    // MARK: - Equipment
-
-    private var equipmentTab: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            DlCard {
-                VStack(alignment: .leading, spacing: 8) {
-                    Eyebrow(text: "At your desk")
-                    if model.settings.equipment.isEmpty && model.settings.customEquipment.isEmpty {
-                        Text("No equipment. Bodyweight breaks and breathing are still suggested.")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(DL.muted)
-                    }
-                    ForEach(model.settings.equipment) { item in
-                        builtInEquipmentRow(item)
-                    }
-                    ForEach(model.settings.customEquipment) { item in
-                        customEquipmentRow(item)
-                    }
-                }
-            }
-            DlCard {
-                VStack(alignment: .leading, spacing: 10) {
-                    Eyebrow(text: "Add equipment")
-                    if !model.settings.missingBuiltInEquipment.isEmpty {
-                        HStack(spacing: 8) {
-                            ForEach(model.settings.missingBuiltInEquipment) { kind in
-                                Button {
-                                    model.updateSettings { $0.addEquipment(kind) }
-                                } label: {
-                                    Label(kind.title, systemImage: "plus")
-                                }
-                                .buttonStyle(SecondaryButtonStyle())
-                            }
-                            Spacer()
-                        }
-                    }
-                    Text("Something else? Give it a name and a session length. It gets a timed activity of its own.")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(DL.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: 8) {
-                        TextField("Name, for example Pull-up bar", text: $ui.newEquipmentName)
-                            .textFieldStyle(.plain)
-                            .padding(.horizontal, 8).padding(.vertical, 5)
-                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
-                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
-                            .frame(width: 230)
-                            .onSubmit { addNewEquipment() }
-                        numberField($ui.newEquipmentMinutes, width: 46)
-                        Text("min").font(.system(size: 11)).foregroundStyle(DL.muted)
-                        Toggle("Counts as movement", isOn: $ui.newEquipmentStanding)
-                            .toggleStyle(.checkbox)
-                            .font(.system(size: 11.5))
-                        Spacer()
-                        Button("Add") { addNewEquipment() }
-                            .buttonStyle(PrimaryButtonStyle())
-                            .disabled(ui.newEquipmentName.trimmingCharacters(in: .whitespaces).isEmpty)
-                    }
-                }
-            }
-            NoticeCard(title: "Why this matters",
-                       message: "Switching off or removing a piece of equipment takes every exercise that needs it out of the picker. Activities you already logged stay in your history. Bodyweight breaks and breathing stay available.")
-        }
-    }
-
-    private func addNewEquipment() {
-        model.addCustomEquipment(name: ui.newEquipmentName,
-                                 minutes: max(1, min(240, ui.newEquipmentMinutes)),
-                                 countsAsStanding: ui.newEquipmentStanding)
-        ui.newEquipmentName = ""
-        ui.newEquipmentMinutes = 10
-        ui.newEquipmentStanding = false
-    }
-
-    private func removeButton(_ label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: "trash").font(.system(size: 11))
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(DL.muted)
-        .accessibilityLabel(label)
-        .help(label)
-    }
-
-    private func builtInEquipmentRow(_ item: Equipment) -> some View {
-        let kind = item.id
-        return HStack(alignment: .top, spacing: 10) {
-            Toggle(kind.title, isOn: Binding(
-                get: { model.settings.isEquipmentEnabled(kind) },
-                set: { value in model.updateSettings { $0.setEquipment(kind, enabled: value) } }
-            ))
-            .toggleStyle(.switch)
-            .labelsHidden()
-            .controlSize(.small)
-            .tint(DL.calm)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(kind.title).font(.system(size: 12.5, weight: .medium))
-                Text(kind.defaultNote)
-                    .font(.system(size: 11))
-                    .foregroundStyle(DL.muted)
-            }
-            Spacer()
-            if item.enabled {
-                CategoryPill(title: kind.breakKind.shortTitle)
-            } else {
-                Chip(text: "Off", style: .plain)
-            }
-            removeButton("Remove \(kind.title)") {
-                model.updateSettings { $0.removeEquipment(kind) }
-            }
-        }
-        .padding(.vertical, 5)
-    }
-
-    private func customEquipmentRow(_ item: CustomEquipment) -> some View {
-        HStack(alignment: .center, spacing: 10) {
-            Toggle(item.name, isOn: Binding(
-                get: { item.enabled },
-                set: { value in model.updateCustomEquipment(id: item.id) { $0.enabled = value } }
-            ))
-            .toggleStyle(.switch)
-            .labelsHidden()
-            .controlSize(.small)
-            .tint(DL.calm)
-            TextField("Name", text: Binding(
-                get: { item.name },
-                set: { value in model.updateCustomEquipment(id: item.id) { $0.name = value } }
-            ))
-            .textFieldStyle(.plain)
-            .font(.system(size: 12.5, weight: .medium))
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
-            .frame(width: 200)
-            numberField(Binding(
-                get: { item.minutes },
-                set: { value in model.updateCustomEquipment(id: item.id) { $0.minutes = value } }
-            ), width: 46)
-            Text("min").font(.system(size: 11)).foregroundStyle(DL.muted)
-            Toggle("Counts as movement", isOn: Binding(
-                get: { item.countsAsStanding },
-                set: { value in model.updateCustomEquipment(id: item.id) { $0.countsAsStanding = value } }
-            ))
-            .toggleStyle(.checkbox)
-            .font(.system(size: 11.5))
-            Spacer()
-            if !item.enabled {
-                Chip(text: "Off", style: .plain)
-            }
-            removeButton("Remove \(item.name)") {
-                model.removeCustomEquipment(id: item.id)
-            }
-        }
-        .padding(.vertical, 5)
-    }
-
     // MARK: - Calendar
+
+    /// The checkboxes already show which calendars are on; this line should
+    /// say what that selection means, not repeat the rule at every setting.
+    private var calendarSelectionHint: String {
+        if model.settings.hasNoCalendars { return "No calendars selected" }
+        let all = model.calendarService.calendars.count
+        let chosen = model.settings.selectedCalendarIDs.filter { !$0.isEmpty }.count
+        if chosen == 0 { return all > 0 ? "All calendars included" : "No calendars found" }
+        return "\(chosen) of \(all) included"
+    }
 
     private var calendarTab: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -792,7 +663,7 @@ struct SettingsView: View {
                         HStack {
                             Eyebrow(text: "Calendars")
                             Spacer()
-                            Text("None selected means all")
+                            Text(calendarSelectionHint)
                                 .font(.system(size: 10)).foregroundStyle(DL.muted)
                         }
                         ForEach(model.calendarService.calendars, id: \.id) { calendar in
@@ -805,25 +676,35 @@ struct SettingsView: View {
                                     .font(.system(size: 10.5))
                                     .foregroundStyle(DL.muted)
                                 Spacer()
-                                Toggle("", isOn: Binding(
+                                Toggle("Show \(calendar.title)", isOn: Binding(
                                     get: {
-                                        model.settings.selectedCalendarIDs.isEmpty
-                                            || model.settings.selectedCalendarIDs.contains(calendar.id)
+                                        !model.settings.hasNoCalendars
+                                            && (model.settings.selectedCalendarIDs.isEmpty
+                                                || model.settings.selectedCalendarIDs.contains(calendar.id))
                                     },
                                     set: { on in
                                         model.updateSettings { settings in
-                                            if settings.selectedCalendarIDs.isEmpty {
-                                                settings.selectedCalendarIDs = model.calendarService.calendars.map(\.id)
-                                                    .filter { $0 != calendar.id }
-                                            } else if on {
-                                                if !settings.selectedCalendarIDs.contains(calendar.id) {
+                                            let allIDs = model.calendarService.calendars.map(\.id)
+                                            if on {
+                                                if settings.hasNoCalendars {
+                                                    // Nothing was selected, so turn on
+                                                    // just this one.
+                                                    settings.selectedCalendarIDs = [calendar.id]
+                                                } else if !settings.selectedCalendarIDs.isEmpty,
+                                                          !settings.selectedCalendarIDs.contains(calendar.id) {
                                                     settings.selectedCalendarIDs.append(calendar.id)
                                                 }
+                                                // An empty list already means all.
                                             } else {
-                                                settings.selectedCalendarIDs.removeAll { $0 == calendar.id }
-                                                if settings.selectedCalendarIDs.isEmpty {
-                                                    settings.selectedCalendarIDs = [""]
-                                                }
+                                                // Empty means all, so unchecking one
+                                                // has to name every other calendar.
+                                                var ids = settings.selectedCalendarIDs.isEmpty
+                                                    ? allIDs
+                                                    : settings.selectedCalendarIDs
+                                                ids.removeAll { $0 == calendar.id || $0.isEmpty }
+                                                settings.selectedCalendarIDs = ids.isEmpty
+                                                    ? [AppSettings.noCalendarsID]
+                                                    : ids
                                             }
                                         }
                                     }
@@ -831,6 +712,7 @@ struct SettingsView: View {
                                 .toggleStyle(.checkbox)
                                 .labelsHidden()
                                 .tint(DL.calm)
+                                .accessibilityLabel("Include \(calendar.title) from \(calendar.source)")
                             }
                             .padding(.vertical, 3)
                         }
@@ -912,7 +794,7 @@ struct SettingsView: View {
                 }
                 ForEach(model.settings.standingRules) { rule in
                     HStack(spacing: 7) {
-                        Toggle("", isOn: Binding(
+                        Toggle("Enable rule \(rule.summary)", isOn: Binding(
                             get: { rule.enabled },
                             set: { value in updateStandingRule(rule.id) { $0.enabled = value } }
                         ))
@@ -966,6 +848,7 @@ struct SettingsView: View {
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(DL.muted)
+                        .accessibilityLabel("Delete rule \(rule.summary)")
                     }
                     .padding(.vertical, 3)
                 }
@@ -1079,7 +962,7 @@ struct SettingsView: View {
                     }
                     if !model.state.lastGarminWarnings.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
-                            ForEach(model.state.lastGarminWarnings, id: \.self) { warning in
+                            ForEach(Array(model.state.lastGarminWarnings.enumerated()), id: \.offset) { _, warning in
                                 HStack(alignment: .top, spacing: 6) {
                                     Image(systemName: "exclamationmark.triangle")
                                         .font(.system(size: 10))
@@ -1117,112 +1000,6 @@ struct SettingsView: View {
     }
 
     // MARK: - Journal
-
-    private var journalTab: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            DlCard {
-                VStack(alignment: .leading, spacing: 0) {
-                    Eyebrow(text: "Check-ins").padding(.bottom, 4)
-                    ToggleRow(title: "Morning", subtitle: "One tap on the 4×4 grid when the day starts.", isOn: bind(\.checkInMorning))
-                    ToggleRow(title: "After lunch", subtitle: "A ten-second read on the afternoon.", isOn: bind(\.checkInAfterLunch))
-                    ToggleRow(title: "End of day", subtitle: "Part of the reflection.", isOn: bind(\.checkInEndOfDay))
-                }
-            }
-
-            DlCard {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Eyebrow(text: "Reflection prompts")
-                        Spacer()
-                        Text("One answer is enough to save.")
-                            .font(.system(size: 10)).foregroundStyle(DL.muted)
-                    }
-                    ForEach(Array(model.settings.prompts.enumerated()), id: \.offset) { index, prompt in
-                        HStack(spacing: 8) {
-                            Text("\(index + 1)")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(DL.muted)
-                                .frame(width: 16, height: 16)
-                                .background(Circle().stroke(DL.line, lineWidth: 1))
-                            TextField("Prompt", text: Binding(
-                                get: { prompt },
-                                set: { value in
-                                    model.updateSettings { settings in
-                                        // Resolve the row by value so a list
-                                        // that changed after this closure was
-                                        // built cannot edit the wrong prompt.
-                                        if settings.prompts.indices.contains(index),
-                                           settings.prompts[index] == prompt {
-                                            settings.prompts[index] = value
-                                        } else if let live = settings.prompts.firstIndex(of: prompt) {
-                                            settings.prompts[live] = value
-                                        }
-                                    }
-                                }
-                            ))
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 12))
-                            .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
-                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
-                            Button {
-                                model.updateSettings { settings in
-                                    if settings.prompts.indices.contains(index),
-                                       settings.prompts[index] == prompt {
-                                        settings.prompts.remove(at: index)
-                                    } else if let live = settings.prompts.firstIndex(of: prompt) {
-                                        settings.prompts.remove(at: live)
-                                    }
-                                }
-                            } label: {
-                                Image(systemName: "trash").font(.system(size: 9.5))
-                            }
-                            .buttonStyle(.plain)
-                            .foregroundStyle(DL.muted)
-                        }
-                    }
-                    HStack(spacing: 6) {
-                        TextField("New prompt", text: $ui.newPrompt)
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 12))
-                            .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
-                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
-                            .frame(width: 260)
-                        Button("Add") {
-                            let trimmed = ui.newPrompt.trimmingCharacters(in: .whitespaces)
-                            guard !trimmed.isEmpty else { return }
-                            model.updateSettings { $0.prompts.append(trimmed) }
-                            ui.newPrompt = ""
-                        }
-                        .buttonStyle(SecondaryButtonStyle())
-                        Spacer()
-                        Button("Restore defaults") {
-                            model.updateSettings { $0.prompts = AppSettings.defaultPrompts }
-                        }
-                        .buttonStyle(LinkButtonStyle())
-                    }
-                }
-            }
-
-            DlCard {
-                VStack(alignment: .leading, spacing: 0) {
-                    Eyebrow(text: "Capture").padding(.bottom, 4)
-                    SettingRow("Journal hotkey", subtitle: "Opens a new journal entry from any app.") {
-                        Chip(text: model.settings.hotkey.display, style: .plain)
-                    }
-                    SettingRow("Break hotkey", subtitle: "Starts a break from any app.") {
-                        Chip(text: model.settings.breakHotkey.display, style: .plain)
-                    }
-                    SettingRow("Export", subtitle: "One Markdown file per day plus a JSON dump.") {
-                        Button("Export…") { model.exportJournal() }
-                            .buttonStyle(SecondaryButtonStyle())
-                    }
-                    ToggleRow(title: "Sounds", subtitle: "A quiet cue when a break starts and ends.", isOn: bind(\.sounds))
-                }
-            }
-        }
-    }
 
     // MARK: - AI
 
@@ -1293,7 +1070,7 @@ struct SettingsView: View {
                             }
                             .buttonStyle(.plain)
                             .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(DL.accent)
+                            .foregroundStyle(DL.accentText)
                             .fixedSize()
                         }
                     }
@@ -1314,7 +1091,7 @@ struct SettingsView: View {
                         if let result = ui.aiTestResult {
                             Text(result)
                                 .font(.system(size: 10.5))
-                                .foregroundStyle(ui.aiTestFailed ? DL.crit : DL.accent)
+                                .foregroundStyle(ui.aiTestFailed ? DL.crit : DL.accentText)
                                 .lineLimit(2)
                         }
                         Spacer()
@@ -1349,127 +1126,15 @@ struct SettingsView: View {
 
     // MARK: - General
 
-    private var generalTab: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            DlCard {
-                VStack(alignment: .leading, spacing: 0) {
-                    Eyebrow(text: "Startup").padding(.bottom, 4)
-                    ToggleRow(title: "Launch at login",
-                              subtitle: "Dayline lives in the menu bar and a desktop window.",
-                              isOn: Binding(
-                                get: { model.settings.launchAtLogin },
-                                set: { model.setLaunchAtLogin($0) }
-                              ))
-                    SettingRow("Menu bar", subtitle: "The icon shows a countdown in the last hour and a small dot when a break is due or running.") {
-                        Text("Always running")
-                            .font(.system(size: 11)).foregroundStyle(DL.muted)
-                    }
-                }
-            }
-
-            DlCard {
-                VStack(alignment: .leading, spacing: 0) {
-                    Eyebrow(text: "Notifications").padding(.bottom, 4)
-                    SettingRow("System notifications",
-                               subtitle: "Breaks, standing calls, session endings and the wind-down. Only used when Dayline is not in front of you.") {
-                        NotificationPermissionControl(notifications: model.notifications) {
-                            model.requestNotificationPermission()
-                        }
-                    }
-                }
-            }
-
-            DlCard {
-                VStack(alignment: .leading, spacing: 0) {
-                    Eyebrow(text: "Appearance").padding(.bottom, 4)
-                    SettingRow("Theme", subtitle: "Dayline is light mode only.") {
-                        Text("Light")
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(DL.muted)
-                    }
-                    ToggleRow(title: "Breathing sound",
-                              subtitle: "A soft tone at each phase of box breathing.",
-                              isOn: bind(\.breathingSound))
-                }
-            }
-
-            DlCard {
-                VStack(alignment: .leading, spacing: 8) {
-                    Eyebrow(text: "Data safety")
-                    Text("state.json is human-readable. A compact backup is written once a day.")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(DL.muted)
-                    HStack(spacing: 8) {
-                        Button("Back up now") { model.backupNow() }
-                            .buttonStyle(SecondaryButtonStyle())
-                        Button("Restore backup…") { ui.confirmRestoreBackup = true }
-                            .buttonStyle(SecondaryButtonStyle())
-                        Button("Save diagnostics…") { model.exportDiagnostics() }
-                            .buttonStyle(SecondaryButtonStyle())
-                        Spacer()
-                    }
-                    Divider().overlay(DL.line)
-                    healthCheckRows
-                }
-            }
-
-            DlCard {
-                VStack(alignment: .leading, spacing: 8) {
-                    Eyebrow(text: "Data")
-                    Text("State lives in ~/Library/Application Support/Dayline. Exports are plain Markdown and JSON.")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(DL.muted)
-                    HStack(spacing: 8) {
-                        Button("Export journal…") { model.exportJournal() }
-                            .buttonStyle(SecondaryButtonStyle())
-                        Button("Reveal data folder") {
-                            NSWorkspace.shared.activateFileViewerSelecting([model.store.directory])
-                        }
-                        .buttonStyle(SecondaryButtonStyle())
-                        Spacer()
-                    }
-                    Divider().overlay(DL.line)
-                    HStack(spacing: 8) {
-                        Button("Load sample year") { ui.confirmSeedDemo = true }
-                            .buttonStyle(SecondaryButtonStyle())
-                        Button("Clear sample data") { ui.confirmClearDemo = true }
-                            .buttonStyle(SecondaryButtonStyle())
-                            .disabled(!model.settings.showDemoData)
-                        Spacer()
-                        Text("\(model.state.days.count) days · \(model.state.journal.count) entries · \(model.state.checkIns.count) check-ins")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(DL.muted)
-                    }
-                }
-            }
-
-            DlCard {
-                VStack(alignment: .leading, spacing: 6) {
-                    Eyebrow(text: "About")
-                    Text("Dayline")
-                        .font(.system(size: 16, weight: .semibold))
-                    Text("A workday coach that gets you out of the chair.\nLocal-first. No account. Calendar and Garmin stay read-only.")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(DL.muted)
-                    HStack(spacing: 8) {
-                        Chip(text: "Version \(appVersion)", style: .plain)
-                        Chip(text: "macOS 14+", style: .plain)
-                        Chip(text: "Menu bar + desktop", style: .plain)
-                    }
-                }
-            }
-        }
-    }
-
     // MARK: Health
 
-    private var appVersion: String {
+    var appVersion: String {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"
         return version == "dev" ? "dev" : "\(version) (\(build))"
     }
 
-    private var healthCheckRows: some View {
+    var healthCheckRows: some View {
         VStack(spacing: 0) {
             healthRow("State file",
                       value: byteLabel(for: model.store.stateURL),
@@ -1489,7 +1154,7 @@ struct SettingsView: View {
                         : "Optional, not connected",
                       ok: true)
             healthRow("Data",
-                      value: "\(model.state.days.count) days · \(model.state.breaks.count) sessions · \(model.state.journal.count) entries",
+                      value: "\(Fmt.count(model.state.days.count, "day")) · \(Fmt.count(model.state.breaks.count, "session")) · \(Fmt.count(model.state.journal.count, "entry", "entries"))",
                       ok: true)
         }
     }

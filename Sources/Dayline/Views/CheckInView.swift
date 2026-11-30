@@ -22,7 +22,7 @@ struct CheckInView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Kicker(text: titleEyebrow)
                     Text(title)
-                        .font(.system(size: 26, weight: .bold))
+                        .font(.system(size: 26, weight: .bold, design: .rounded))
                         .tracking(-0.4)
                         .foregroundStyle(DL.ink)
                     Text(subtitle)
@@ -38,15 +38,7 @@ struct CheckInView: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(DL.muted)
-            }
-
-            if let last = model.latestCheckIn(), !ui.saved {
-                HStack(spacing: 6) {
-                    QuadrantDot(quadrant: last.quadrant)
-                    Text("Last check-in \(Fmt.time.string(from: last.at)): \(last.word.lowercased()).")
-                        .font(.system(size: 11))
-                        .foregroundStyle(DL.muted)
-                }
+                .accessibilityLabel("Close")
             }
 
             if ui.saved {
@@ -94,6 +86,18 @@ struct CheckInView: View {
         }
         .frame(minWidth: 500, minHeight: 600)
         .background(DL.window)
+        // The window can stay open between prompts. A new check-in must not
+        // bring forward the previous "saved" screen.
+        .onChange(of: model.checkInSource) { _, _ in resetIfSaved() }
+        .onChange(of: DayKey.make(model.now)) { _, _ in resetIfSaved() }
+        .onAppear { resetIfSaved() }
+    }
+
+    private func resetIfSaved() {
+        guard ui.saved else { return }
+        ui.selection = nil
+        ui.note = ""
+        ui.saved = false
     }
 
     private var footer: some View {

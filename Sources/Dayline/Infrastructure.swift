@@ -3,7 +3,8 @@ import AVFoundation
 import Carbon.HIToolbox
 import CoreAudio
 import CoreMediaIO
-import EventKit
+@preconcurrency import ObjectiveC
+@preconcurrency import EventKit
 import DaylineCore
 import IOKit
 import ServiceManagement
@@ -12,7 +13,9 @@ import SwiftUI
 
 // MARK: - Idle time
 
-final class IdleMonitor {
+/// Created and read on the main actor. Notification callbacks are delivered on
+/// `queue: .main`, so the unchecked conformance is limited to that queue.
+final class IdleMonitor: @unchecked Sendable {
     private var lastActivityAt: Date?
     private var locked = false
     private var asleep = false
@@ -23,8 +26,14 @@ final class IdleMonitor {
             self?.locked = true
         }
         center.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.locked = false
-            self?.lastActivityAt = Date()
+            // The display waking does not mean the session is unlocked: the
+            // lock screen can stay up for a while. Ask the session dictionary
+            // rather than clearing the lock flag and crediting seated time.
+            guard let self else { return }
+            if !Self.sessionScreenIsLocked {
+                self.locked = false
+            }
+            self.lastActivityAt = Date()
         }
         center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
             self?.asleep = true
@@ -46,6 +55,13 @@ final class IdleMonitor {
 
     var isLockedOrAsleep: Bool { locked || asleep }
 
+    /// Whether the login session itself is still locked. The public
+    /// `screensDidWake` notification fires while the lock screen is up.
+    private static var sessionScreenIsLocked: Bool {
+        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+        return (session["CGSSessionScreenIsLocked"] as? Bool) ?? false
+    }
+
     /// Seconds since the last HID input (keyboard, mouse, trackpad).
     func idleSeconds() -> TimeInterval {
         var iterator: io_iterator_t = 0
@@ -66,7 +82,9 @@ final class IdleMonitor {
 
 // MARK: - Media activity (camera, microphone, screen sharing)
 
-final class MediaMonitor {
+/// Sampled from the main actor; the listener queues inside are read
+/// synchronously and nothing is shared across threads.
+final class MediaMonitor: @unchecked Sendable {
     private var micStartedAt: Date?
 
     func sample(now: Date, hasCalendarEvent: Bool) -> MediaState {
@@ -107,8 +125,12 @@ final class MediaMonitor {
     // MARK: Microphone
 
     private func microphoneInUse() -> (running: Bool, ignoredOnly: Bool, users: [String?]) {
-        guard let device = defaultInputDevice() else { return (false, false, []) }
-        guard deviceIsRunning(device) else { return (false, false, []) }
+        // Any input device, not only the default one. A USB headset or an
+        // aggregate device can take the microphone while the built-in default
+        // stays idle, and calls on the non-default microphone went undetected.
+        let devices = inputDevices()
+        let activeDevices = devices.filter { deviceIsRunning($0) }
+        guard !activeDevices.isEmpty else { return (false, false, []) }
 
         let ignoreList = SettingsRef.ignoreBundleIDs
         let users = audioInputUsers()
@@ -128,16 +150,29 @@ final class MediaMonitor {
         return (true, false, users)
     }
 
-    private func defaultInputDevice() -> AudioDeviceID? {
+    /// Every audio device that has at least one input stream.
+    private func inputDevices() -> [AudioDeviceID] {
         var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDefaultInputDevice,
+            mSelector: kAudioHardwarePropertyDevices,
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain)
-        var device = AudioDeviceID(0)
-        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
-        let status = AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address,
-                                                0, nil, &size, &device)
-        return status == noErr ? device : nil
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &address,
+                                             0, nil, &size) == noErr, size > 0 else { return [] }
+        let count = Int(size) / MemoryLayout<AudioDeviceID>.size
+        var devices = [AudioDeviceID](repeating: 0, count: count)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address,
+                                         0, nil, &size, &devices) == noErr else { return [] }
+
+        return devices.filter { device in
+            var streamsAddress = AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyStreams,
+                mScope: kAudioObjectPropertyScopeInput,
+                mElement: kAudioObjectPropertyElementMain)
+            var streamsSize: UInt32 = 0
+            let status = AudioObjectGetPropertyDataSize(device, &streamsAddress, 0, nil, &streamsSize)
+            return status == noErr && streamsSize > 0
+        }
     }
 
     private func deviceIsRunning(_ device: AudioDeviceID) -> Bool {
@@ -248,7 +283,10 @@ final class MediaMonitor {
         ]
         return NSWorkspace.shared.runningApplications.contains { app in
             guard let id = app.bundleIdentifier else { return false }
-            return sharingBundleIDs.contains(id) && app.isActive
+            // A sharing helper can be running in the background with the
+            // shared window in front. Requiring it to be frontmost missed the
+            // share the moment the user clicked into another app.
+            return sharingBundleIDs.contains(id)
         }
     }
 }
@@ -256,7 +294,9 @@ final class MediaMonitor {
 /// The media monitor reads the ignore list without reaching back into the model.
 enum SettingsRef {
     private static let lock = NSLock()
-    private static var stored: [String] = []
+    /// Guarded by `lock`; every read and write goes through the computed
+    /// property below.
+    nonisolated(unsafe) private static var stored: [String] = []
 
     /// Read from the media monitor's background queue while Settings writes it
     /// on the main thread, so the array is copied behind a lock.
@@ -291,7 +331,10 @@ final class CalendarService: ObservableObject {
     @Published private(set) var accessDenied = false
 
     private let store = EKEventStore()
-    private var observer: NSObjectProtocol?
+    /// Removed in `deinit`, which is nonisolated, so the token is kept
+    /// separately from the main-actor state it guards.
+    nonisolated(unsafe) private var observer: NSObjectProtocol?
+    private var lastCalendarLoad: Date?
     var onChange: (() -> Void)?
 
     init() {
@@ -299,7 +342,12 @@ final class CalendarService: ObservableObject {
         observer = NotificationCenter.default.addObserver(
             forName: .EKEventStoreChanged, object: store, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in self?.onChange?() }
+            Task { @MainActor in
+                // A calendar was added, renamed or removed. This is the one
+                // signal that the cached list is stale.
+                self?.loadCalendars()
+                self?.onChange?()
+            }
         }
     }
 
@@ -311,7 +359,13 @@ final class CalendarService: ObservableObject {
         let status = EKEventStore.authorizationStatus(for: .event)
         authorized = status == .fullAccess
         accessDenied = status == .denied || status == .restricted
-        if authorized { loadCalendars() }
+        guard authorized else { return }
+        // The refresh timer calls this every few minutes. Enumerating every
+        // calendar each time is wasted work; the store-change observer and the
+        // permission grant reload it, and this fallback covers a missed signal.
+        if lastCalendarLoad.map({ Date().timeIntervalSince($0) < 600 }) != true {
+            loadCalendars()
+        }
     }
 
     func requestAccess() async {
@@ -335,21 +389,31 @@ final class CalendarService: ObservableObject {
             CalendarInfo(id: cal.calendarIdentifier, title: cal.title,
                          source: cal.source.title, color: cal.color)
         }.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        lastCalendarLoad = Date()
     }
 
-    func fetch(from start: Date, to end: Date, selectedIDs: [String]) -> [CalendarEvent] {
-        guard authorized else { return [] }
-        return Self.collect(from: start, to: end, selectedIDs: selectedIDs, store: store)
-    }
+    /// One store for every background fetch. Building a new `EKEventStore`
+    /// each time re-opened the calendar database, and the first fetch after
+    /// launch could take a second. Access is serialised because the store is
+    /// not safe for two concurrent readers.
+    nonisolated(unsafe) private static let fetchStore = EKEventStore()
+    nonisolated private static let fetchLock = NSLock()
 
-    /// EventKit's synchronous fetch on a dedicated store, away from the main
+    /// EventKit's synchronous fetch on the shared store, away from the main
     /// thread. A year of history and a fortnight of events can take long enough
     /// to drop frames if it runs on the tick.
+    ///
+    /// Returns `nil` when the read itself failed (access revoked, store not
+    /// ready, no calendars). An empty array is a real answer: the user may have
+    /// deselected every calendar, and only then is it safe to clear snapshots.
     nonisolated static func fetchOffMain(from start: Date, to end: Date,
-                                         selectedIDs: [String]) async -> [CalendarEvent] {
+                                         selectedIDs: [String]) async -> [CalendarEvent]? {
         await Task.detached(priority: .utility) {
-            let store = EKEventStore()
-            return collect(from: start, to: end, selectedIDs: selectedIDs, store: store)
+            guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else { return nil }
+            return fetchLock.withLock {
+                guard !fetchStore.calendars(for: .event).isEmpty else { return nil }
+                return collect(from: start, to: end, selectedIDs: selectedIDs, store: fetchStore)
+            }
         }.value
     }
 
@@ -409,9 +473,11 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, Obs
     static let standingCategory = "DAYLINE_STANDING"
     static let sessionCategory = "DAYLINE_SESSION_END"
 
-    var onStartBreak: (() -> Void)?
-    var onSnooze: (() -> Void)?
-    var onSkip: (() -> Void)?
+    /// Break actions carry the due time they were posted for, so a banner
+    /// from an earlier break cannot start, snooze or skip the current one.
+    var onStartBreak: ((Date?) -> Void)?
+    var onSnooze: ((Date?) -> Void)?
+    var onSkip: ((Date?) -> Void)?
     var onOpenReflection: (() -> Void)?
     var onTakeStandingCall: ((String?) -> Void)?
     var onConfirmSession: ((String?) -> Void)?
@@ -575,102 +641,83 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, Obs
         }
     }
 
-    func postBreak(title: String, body: String, dueAt: Date) {
-        guard canNotify else { return }
+    /// One place that builds and posts a banner. The six callers differ only in
+    /// copy, category and identifier; repeating the guard and content setup in
+    /// each made it easy to forget one.
+    @discardableResult
+    private func post(identifier: String, title: String, body: String,
+                      sound: UNNotificationSound? = .default,
+                      category: String? = nil, thread: String? = nil,
+                      userInfo: [AnyHashable: Any] = [:]) -> String? {
+        guard canNotify else { return nil }
         requestAuthorizationIfNeeded()
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
-        content.sound = .default
-        content.categoryIdentifier = Self.breakCategory
-        content.threadIdentifier = "dayline-break"
-        let request = UNNotificationRequest(identifier: "break-\(Int(dueAt.timeIntervalSince1970))",
-                                            content: content, trigger: nil)
+        content.sound = sound
+        if let category { content.categoryIdentifier = category }
+        if let thread { content.threadIdentifier = thread }
+        content.userInfo = userInfo
+        let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request)
+        return identifier
+    }
+
+    func postBreak(title: String, body: String, dueAt: Date) {
+        post(identifier: "break-\(Int(dueAt.timeIntervalSince1970))",
+             title: title, body: body, category: Self.breakCategory,
+             thread: "dayline-break",
+             userInfo: ["dueAt": dueAt.timeIntervalSince1970])
     }
 
     func postWindDown(body: String) {
-        guard canNotify else { return }
-        requestAuthorizationIfNeeded()
-        let content = UNMutableNotificationContent()
-        content.title = "Time to wind down"
-        content.body = body
-        content.sound = .default
-        content.categoryIdentifier = Self.windDownCategory
-        let request = UNNotificationRequest(identifier: "winddown-\(DayKey.make(Date()))",
-                                            content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request)
+        post(identifier: "winddown-\(DayKey.make(Date()))",
+             title: "Time to wind down", body: body,
+             category: Self.windDownCategory)
     }
 
     func postLunchReminder(body: String) {
-        guard canNotify else { return }
-        requestAuthorizationIfNeeded()
-        let content = UNMutableNotificationContent()
-        content.title = "Lunch window opens soon"
-        content.body = body
-        content.sound = nil
-        content.categoryIdentifier = Self.lunchCategory
-        let request = UNNotificationRequest(identifier: "lunch-\(DayKey.make(Date()))",
-                                            content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request)
+        post(identifier: "lunch-\(DayKey.make(Date()))",
+             title: "Lunch window opens soon", body: body, sound: nil,
+             category: Self.lunchCategory)
     }
 
     func postStandingCall(title: String, body: String, eventID: String? = nil) {
-        guard canNotify else { return }
-        requestAuthorizationIfNeeded()
-        let content = UNMutableNotificationContent()
-        content.title = title
-        content.body = body
-        content.sound = nil
-        content.categoryIdentifier = Self.standingCategory
-        content.threadIdentifier = "dayline-standing"
-        let identifier = "standing-\(eventID ?? title)"
-        let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request)
+        post(identifier: "standing-\(eventID ?? title)",
+             title: title, body: body, sound: nil,
+             category: Self.standingCategory, thread: "dayline-standing")
     }
 
     func postMeetingLoadWarning(body: String) {
-        guard canNotify else { return }
-        requestAuthorizationIfNeeded()
-        let content = UNMutableNotificationContent()
-        content.title = "Next week is meeting-heavy"
-        content.body = body
-        content.sound = .default
-        content.threadIdentifier = "dayline-meetings"
-        let request = UNNotificationRequest(identifier: "meeting-load-\(DayKey.make(Date()))",
-                                            content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request)
+        post(identifier: "meeting-load-\(DayKey.make(Date()))",
+             title: "Next week is meeting-heavy", body: body,
+             thread: "dayline-meetings")
     }
 
     func postSessionConfirmation(title: String, body: String, eventID: String? = nil) {
-        guard canNotify else { return }
-        requestAuthorizationIfNeeded()
-        let content = UNMutableNotificationContent()
-        content.title = title
-        content.body = body
-        content.sound = nil
-        content.categoryIdentifier = Self.sessionCategory
-        content.threadIdentifier = "dayline-session"
         let identifier = "session-\(eventID ?? "\(Int(Date().timeIntervalSince1970))")"
-        sessionIdentifiers.insert(identifier)
-        let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
-        UNUserNotificationCenter.current().add(request)
+        let posted = post(identifier: identifier, title: title, body: body, sound: nil,
+                          category: Self.sessionCategory, thread: "dayline-session")
+        if let posted { sessionIdentifiers.insert(posted) }
     }
 
     func clearSessionNotifications() {
+        sessionIdentifiers.removeAll()
+        clearNotifications(prefix: "session-")
+    }
+
+    /// Withdraw a whole notification family, including banners posted by a
+    /// previous launch. Acting on the popover must not leave a stale banner
+    /// whose buttons still start or skip a break later.
+    func clearNotifications(prefix: String) {
         guard canNotify else { return }
         let center = UNUserNotificationCenter.current()
-        let ids = Array(sessionIdentifiers)
-        sessionIdentifiers.removeAll()
-        center.removeDeliveredNotifications(withIdentifiers: ids)
-        center.removePendingNotificationRequests(withIdentifiers: ids)
-        // Identifiers from a previous launch are not in the in-memory set.
         center.getDeliveredNotifications { notifications in
-            let stale = notifications.map(\.request.identifier).filter { $0.hasPrefix("session-") }
+            let stale = notifications.map(\.request.identifier).filter { $0.hasPrefix(prefix) }
             center.removeDeliveredNotifications(withIdentifiers: stale)
         }
         center.getPendingNotificationRequests { requests in
-            let stale = requests.map(\.identifier).filter { $0.hasPrefix("session-") }
+            let stale = requests.map(\.identifier).filter { $0.hasPrefix(prefix) }
             center.removePendingNotificationRequests(withIdentifiers: stale)
         }
     }
@@ -694,6 +741,8 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, Obs
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
         let action = response.actionIdentifier
         let identifier = response.notification.request.identifier
+        let dueAt = (response.notification.request.content.userInfo["dueAt"] as? Double)
+            .map(Date.init(timeIntervalSince1970:))
         let sessionID = identifier.hasPrefix("session-")
             ? String(identifier.dropFirst("session-".count))
             : nil
@@ -704,9 +753,9 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, Obs
             : nil
         Task { @MainActor in
             switch action {
-            case "START": self.onStartBreak?()
-            case "SNOOZE": self.onSnooze?()
-            case "SKIP": self.onSkip?()
+            case "START": self.onStartBreak?(dueAt)
+            case "SNOOZE": self.onSnooze?(dueAt)
+            case "SKIP": self.onSkip?(dueAt)
             case "REFLECT": self.onOpenReflection?()
             case "ENDDAY": self.onWindDownEndDay?()
             case "KEEPWORKING": self.onWindDownLater?()
@@ -719,14 +768,18 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, Obs
                     NSApp.activate(ignoringOtherApps: true)
                 }
             }
-            completionHandler()
         }
+        // The delegate method must acknowledge synchronously. The action itself
+        // is applied on the main actor above.
+        completionHandler()
     }
 }
 
 // MARK: - Global hotkey
 
-final class HotKeyManager {
+/// Registered and invoked on the main thread: Carbon delivers the hotkey to the
+/// application event target, and `onPress` hops to the main queue.
+final class HotKeyManager: @unchecked Sendable {
     private var hotKeyRef: EventHotKeyRef?
     private var handlerRef: EventHandlerRef?
     private let identifier: UInt32
@@ -741,8 +794,8 @@ final class HotKeyManager {
         unregister()
         var eventType = EventTypeSpec(eventClass: OSType(kEventClassKeyboard),
                                       eventKind: UInt32(kEventHotKeyPressed))
-        InstallEventHandler(GetApplicationEventTarget(), { _, event, userData in
-            guard let userData, let event else { return noErr }
+        InstallEventHandler(GetApplicationEventTarget(), { _, event, userData -> OSStatus in
+            guard let userData, let event else { return OSStatus(eventNotHandledErr) }
             let manager = Unmanaged<HotKeyManager>.fromOpaque(userData).takeUnretainedValue()
             var pressed = EventHotKeyID()
             let status = GetEventParameter(event,
@@ -752,7 +805,12 @@ final class HotKeyManager {
                                            MemoryLayout<EventHotKeyID>.size,
                                            nil,
                                            &pressed)
-            guard status == noErr, pressed.id == manager.identifier else { return noErr }
+            // Every manager installs its own application-level handler. Saying
+            // "handled" for another manager's ID stops Carbon from passing the
+            // event on, so the second hotkey would never fire.
+            guard status == noErr, pressed.id == manager.identifier else {
+                return OSStatus(eventNotHandledErr)
+            }
             if Date().timeIntervalSince(manager.lastPress) > 0.4 {
                 manager.lastPress = Date()
                 DispatchQueue.main.async { manager.onPress?() }
@@ -848,6 +906,15 @@ enum SoundPlayer {
 
     static func breakStart(enabled: Bool) { play("Glass", enabled: enabled) }
     static func breakEnd(enabled: Bool) { play("Pop", enabled: enabled) }
-    static func breakAlarm(enabled: Bool) { play("Submarine", enabled: enabled) }
+    // A soft chime, not the dive alarm. The alarm was startling enough that
+    // it read as an error rather than a nudge.
+    static func breakAlarm(enabled: Bool) { play("Ping", enabled: enabled) }
     static func tick(enabled: Bool) { play("Tink", enabled: enabled) }
+
+    /// A quiet cue on each corner of a breathing square.
+    static func breathCue(enabled: Bool) {
+        guard enabled, let sound = NSSound(named: "Tink") else { return }
+        sound.volume = 0.22
+        sound.play()
+    }
 }

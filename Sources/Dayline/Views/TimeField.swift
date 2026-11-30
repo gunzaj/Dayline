@@ -40,7 +40,7 @@ struct TimeField: View {
             } label: {
                 Image(systemName: "clock")
                     .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(ui.showsPicker ? DL.accent : DL.muted)
+                    .foregroundStyle(ui.showsPicker ? DL.accentText : DL.muted)
                     .frame(width: 16, height: 18)
                     .contentShape(Rectangle())
             }
@@ -192,7 +192,7 @@ struct TimeField: View {
                 }
                 .buttonStyle(.plain)
                 .font(.system(size: 11.5, weight: .semibold))
-                .foregroundStyle(DL.accent)
+                .foregroundStyle(DL.accentText)
             }
             filterField
             timeList
@@ -290,7 +290,7 @@ struct TimeField: View {
                 if selected {
                     Image(systemName: "checkmark")
                         .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(DL.accent)
+                        .foregroundStyle(DL.accentText)
                 }
             }
             .padding(.horizontal, 8)

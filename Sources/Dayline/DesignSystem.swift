@@ -19,6 +19,8 @@ enum DL {
     static let field = Color.bgInput
 
     static let accent = Color.accentPrimary
+    static let accentText = Color.accentText
+    static let accentAction = Color.accentAction
     static let accentHover = Color.accentPrimaryHover
     static let accentInk = Color.textOnAccent
     static let accentSoft = Color.accentPrimaryTint
@@ -75,7 +77,8 @@ struct Eyebrow: View {
     }
 }
 
-/// Page kicker: "EQUIPMENT". One per screen, in Sun Orange.
+/// Page kicker: "EQUIPMENT". One per screen, in dark ink so it clears AA at
+/// 11 pt; orange is reserved for actions and due breaks.
 struct Kicker: View {
     var text: String
 
@@ -83,7 +86,7 @@ struct Kicker: View {
         Text(text.uppercased())
             .font(.system(size: 11, weight: .bold))
             .tracking(0.8)
-            .foregroundStyle(Color.accentPrimary)
+            .foregroundStyle(Color.textPrimary)
     }
 }
 
@@ -102,7 +105,7 @@ enum ChipStyle {
 
     var foreground: Color {
         switch self {
-        case .accent: return Color.accentPrimary
+        case .accent: return Color.accentText
         case .warn: return Color.semanticWarmText
         case .calm: return Color.semanticCalmText
         case .plain: return Color.textSecondary
@@ -159,12 +162,11 @@ struct StatCard: View {
     var value: String
     var label: String
     var tint: Color = Color.textPrimary
-    var mono: Bool = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(value)
-                .font(.system(size: 20, weight: .semibold))
+                .font(.system(size: 20, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(tint)
                 .lineLimit(1)
@@ -184,7 +186,7 @@ struct LinkButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 12.5, weight: .semibold))
-            .foregroundStyle(configuration.isPressed ? Color.accentPrimaryHover : Color.textPrimary)
+            .foregroundStyle(configuration.isPressed ? Color.accentText : Color.textPrimary)
             .padding(.horizontal, 4)
             .padding(.vertical, 2)
             .contentShape(Rectangle())
@@ -195,8 +197,9 @@ struct Ring: View {
     var progress: Double
     var value: String
     var label: String
-    var tint: Color = Color.accentPrimary
+    var tint: Color = Color.semanticCalm
     var size: CGFloat = 46
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 4) {
@@ -207,11 +210,25 @@ struct Ring: View {
                     .trim(from: 0, to: max(0.001, min(1, progress)))
                     .stroke(tint, style: StrokeStyle(lineWidth: 4, lineCap: .round))
                     .rotationEffect(.degrees(-90))
+                    // The ring eases to a new value instead of snapping when
+                    // a break lands. Reduce Motion keeps the instant update.
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.45), value: progress)
                 Text(value)
                     .font(.system(size: 10.5, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(Color.textPrimary)
             }
+            .overlay(alignment: .bottomTrailing) {
+                if progress >= 1 {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(tint)
+                        .background(Circle().fill(Color.bgCard).padding(-1))
+                        .transition(.scale.combined(with: .opacity))
+                }
+            }
+            .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.68),
+                       value: progress >= 1)
             .frame(width: size, height: size)
             Text(label)
                 .font(.system(size: 10.5))
@@ -219,6 +236,9 @@ struct Ring: View {
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(value) \(label)")
+        .accessibilityValue("\(Int((min(1, max(0, progress)) * 100).rounded())) percent")
     }
 }
 
@@ -226,6 +246,7 @@ struct Meter: View {
     var progress: Double
     var tint: Color = Color.accentPrimary
     var height: CGFloat = 6
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { proxy in
@@ -233,9 +254,38 @@ struct Meter: View {
                 Capsule().fill(Color.borderHairline)
                 Capsule().fill(tint)
                     .frame(width: max(0, min(1, progress)) * proxy.size.width)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.35), value: progress)
             }
         }
         .frame(height: height)
+    }
+}
+
+/// A soft ring that expands once per cycle behind a live marker. It is the
+/// only continuously animating decoration in the app, so Reduce Motion turns it
+/// into a plain static dot.
+struct PulseRing: View {
+    var color: Color
+    var size: CGFloat = 16
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if reduceMotion {
+            // No continuous decoration when the system asks for less motion.
+            Color.clear.frame(width: size, height: size)
+        } else {
+            Circle()
+                .stroke(color.opacity(0.5), lineWidth: 2)
+                .frame(width: size, height: size)
+                .phaseAnimator([false, true]) { content, expanded in
+                    content
+                        .scaleEffect(expanded ? 1.8 : 0.7)
+                        .opacity(expanded ? 0 : 1)
+                } animation: { _ in
+                    .easeOut(duration: 1.6)
+                }
+                .allowsHitTesting(false)
+        }
     }
 }
 
@@ -258,6 +308,7 @@ struct ToggleRow: View {
                 .labelsHidden()
                 .controlSize(.small)
                 .tint(Color.semanticCalm)
+                .accessibilityLabel(title)
         }
         .padding(.vertical, 6)
         .overlay(alignment: .bottom) { Rectangle().fill(Color.borderHairline).frame(height: 1) }
@@ -294,6 +345,8 @@ struct SettingRow<Trailing: View>: View {
 struct SegmentedPicker<T: Hashable>: View {
     var options: [(T, String)]
     @Binding var selection: T
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var pill
 
     var body: some View {
         HStack(spacing: 0) {
@@ -307,12 +360,22 @@ struct SegmentedPicker<T: Hashable>: View {
                         .padding(.horizontal, 11)
                         .padding(.vertical, 5)
                         .frame(maxWidth: .infinity)
-                        .background(selection == option.0 ? Color.semanticCalm : Color.clear)
+                        .background {
+                            // One pill that slides between segments reads as a
+                            // single control; a per-button fill cross-fades in
+                            // two places at once.
+                            if selection == option.0 {
+                                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                                    .fill(Color.semanticCalmHover)
+                                    .matchedGeometryEffect(id: "segment", in: pill)
+                            }
+                        }
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: selection)
         .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(Color.bgCard))
         .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
             .strokeBorder(Color.borderHairline, lineWidth: 1))
@@ -383,6 +446,7 @@ struct MoodPoint: Equatable {
 struct MoodGridView: View {
     @Binding var selection: MoodSelection?
     var disabled = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @StateObject private var ui = MoodGridUI()
 
@@ -419,6 +483,10 @@ struct MoodGridView: View {
             }
         }
         .opacity(disabled ? 0.6 : 1)
+        // Makes the word picker's `.opacity` transition actually run when a
+        // new quadrant is chosen instead of popping in at full size.
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selection?.energy)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selection?.mood)
         .allowsHitTesting(!disabled)
         .focusable(!disabled)
         .onMoveCommand { direction in
@@ -490,15 +558,14 @@ struct MoodGridView: View {
         .accessibilityLabel("\(MoodQuadrant.quadrant(energy: energy, mood: mood).name), energy \(energy) of 4, pleasantness \(mood) of 4")
         .accessibilityValue(selected ? "Selected" : "")
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .animation(.easeOut(duration: 0.12), value: selected)
-        .animation(.easeOut(duration: 0.12), value: hovered)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: selected)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
         .onHover { inside in
             ui.hover = inside ? point : nil
-            if inside {
-                NSCursor.pointingHand.push()
-            } else {
-                NSCursor.pop()
-            }
+            // push/pop leaves an unbalanced stack when hover-out arrives
+            // without a matching hover-in (moving between tiles, or the grid
+            // appearing under the pointer), and the hand sticks afterwards.
+            (inside ? NSCursor.pointingHand : NSCursor.arrow).set()
         }
         .help("Energy \(energy) of 4, pleasantness \(mood) of 4, \(MoodQuadrant.quadrant(energy: energy, mood: mood).name)")
     }
@@ -511,7 +578,11 @@ struct MoodGridView: View {
     }
 
     private func selectFocused() {
-        guard let point = ui.keyboardFocus else { return }
+        // Tabbing to the grid and pressing Space must do something. Seed the
+        // focus the same way the first arrow key does when none is set.
+        let point = ui.keyboardFocus ?? MoodPoint(energy: 4, mood: 1)
+        ui.keyboardActive = true
+        ui.keyboardFocus = point
         select(point)
     }
 
@@ -576,45 +647,6 @@ struct QuadrantDot: View {
 
 // MARK: - Layout helpers
 
-struct FlowLayout: Layout {
-    var spacing: CGFloat = 6
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxWidth = proposal.width ?? 600
-        var rowWidth: CGFloat = 0
-        var rowHeight: CGFloat = 0
-        var totalHeight: CGFloat = 0
-        for s in subviews {
-            let size = s.sizeThatFits(.unspecified)
-            if rowWidth + size.width > maxWidth, rowWidth > 0 {
-                totalHeight += rowHeight + spacing
-                rowWidth = 0
-                rowHeight = 0
-            }
-            rowWidth += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
-        }
-        return CGSize(width: maxWidth, height: totalHeight + rowHeight)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX
-        var y = bounds.minY
-        var rowHeight: CGFloat = 0
-        for s in subviews {
-            let size = s.sizeThatFits(.unspecified)
-            if x + size.width > bounds.maxX, x > bounds.minX {
-                x = bounds.minX
-                y += rowHeight + spacing
-                rowHeight = 0
-            }
-            s.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
-        }
-    }
-}
-
 struct PageHeader: View {
     var eyebrow: String
     var title: String
@@ -624,7 +656,7 @@ struct PageHeader: View {
         VStack(alignment: .leading, spacing: 4) {
             Kicker(text: eyebrow)
             Text(title)
-                .font(.system(size: 26, weight: .bold))
+                .font(.system(size: 26, weight: .bold, design: .rounded))
                 .tracking(-0.4)
                 .foregroundStyle(Color.textPrimary)
             if let subtitle {

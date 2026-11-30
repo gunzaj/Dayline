@@ -20,7 +20,8 @@ enum DaylineLog {
 /// Prevents two copies from writing state.json at the same time. An advisory
 /// lock is released automatically when the process exits.
 enum SingleInstance {
-    private static var fd: Int32 = -1
+    /// Only touched from the main thread during launch and quit.
+    nonisolated(unsafe) private static var fd: Int32 = -1
 
     static func acquire(directory: URL) -> Bool {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

@@ -5,6 +5,8 @@ import SwiftUI
 /// few defaults worth checking before the first day starts. Everything here can
 /// be changed later in Settings.
 struct OnboardingView: View {
+    /// Fixed so the preview keeps its phase across redraws.
+    private let previewStart = Date(timeIntervalSince1970: 0)
     @EnvironmentObject private var model: AppModel
 
     private var step: Int { model.onboardingStep ?? 0 }
@@ -33,7 +35,7 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: 4) {
             Kicker(text: "Step \(step + 1) of 3")
             Text(title)
-                .font(.system(size: 26, weight: .bold))
+                .font(.system(size: 26, weight: .bold, design: .rounded))
                 .tracking(-0.4)
                 .foregroundStyle(DL.ink)
             Text(subtitle)
@@ -54,7 +56,7 @@ struct OnboardingView: View {
     private var subtitle: String {
         switch step {
         case 0: return "A menu bar coach that gets you out of the chair. Nothing is counted until you confirm it."
-        case 1: return "Two optional signals. Both are read-only, and both stay on this Mac."
+        case 1: return "Three optional signals. All are read-only, and all stay on this Mac."
         default: return "You can change all of this later in Settings."
         }
     }
@@ -84,9 +86,14 @@ struct OnboardingView: View {
                 detail: "Reads busy events to avoid interrupting calls and to suggest standing blocks. Titles never leave the Mac."
             ) {
                 if model.calendarService.authorized {
-                    Text("Connected")
-                        .font(.system(size: 12.5, weight: .semibold))
-                        .foregroundStyle(DL.faint)
+                    HStack(spacing: 4) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text("Connected")
+                            .font(.system(size: 12.5, weight: .semibold))
+                    }
+                    .foregroundStyle(DL.calmText)
+                    .accessibilityElement(children: .combine)
                 } else {
                     Button("Allow calendar") { model.requestCalendarAccess() }
                         .buttonStyle(SecondaryButtonStyle())
@@ -169,6 +176,23 @@ struct OnboardingView: View {
                         get: { model.settings.autoStartDay },
                         set: { next in model.updateSettings { $0.autoStartDay = next } }))
 
+            // A small, live preview so step three shows rather than describes
+            // what a break feels like.
+            HStack(alignment: .center, spacing: 14) {
+                BreathingSquare(startedAt: previewStart, pausedSeconds: 0,
+                                accent: DL.calm, size: 92)
+                    .frame(width: 120)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Box breathing")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("Four equal sides: in, hold, out, hold. A quiet tone marks each corner.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(DL.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+
             HStack(spacing: 6) {
                 Image(systemName: "command")
                     .font(.system(size: 11, weight: .semibold))
@@ -212,7 +236,7 @@ struct OnboardingView: View {
         HStack(alignment: .top, spacing: 11) {
             Image(systemName: symbol)
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(DL.accent)
+                .foregroundStyle(DL.accentText)
                 .frame(width: 22, height: 22)
                 .background(Circle().fill(DL.accentSoft))
             VStack(alignment: .leading, spacing: 2) {
@@ -232,7 +256,7 @@ struct OnboardingView: View {
         HStack(alignment: .top, spacing: 11) {
             Image(systemName: symbol)
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(DL.accent)
+                .foregroundStyle(DL.accentText)
                 .frame(width: 22, height: 22)
                 .background(Circle().fill(DL.accentSoft))
             VStack(alignment: .leading, spacing: 2) {

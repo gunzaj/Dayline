@@ -6,6 +6,10 @@ import SwiftUI
 /// is a shortcut rather than the only way in.
 struct MainWindowView: View {
     @EnvironmentObject private var model: AppModel
+    /// The clock publishes separately so this screen redraws every second
+    /// only when it shows live time, not on the model's 10-second tick.
+    @ObservedObject private var clock = AppModel.shared.clock
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(spacing: 0) {
@@ -21,9 +25,14 @@ struct MainWindowView: View {
                 case .meetings: MeetingsView()
                 }
             }
+            // A section change used to cut to a full new page. A short fade
+            // keeps the sidebar still while the content settles.
+            .id(model.mainSection)
+            .transition(reduceMotion ? .identity : .opacity)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(DL.window)
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: model.mainSection)
         .sheet(item: $model.activityDraft) { draft in
             ActivityStartSheet(draft: draft)
                 .environmentObject(model)
@@ -63,7 +72,7 @@ struct MainWindowView: View {
             HStack(spacing: 10) {
                 Image(systemName: symbol)
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(active ? DL.accent : DL.muted)
+                    .foregroundStyle(active ? DL.accentText : DL.muted)
                     .frame(width: 16)
                 Text(title)
                     .font(.system(size: 12.5, weight: active ? .semibold : .regular))
@@ -84,6 +93,7 @@ struct MainWindowView: View {
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 10)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: active)
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
@@ -106,7 +116,7 @@ struct OverviewView: View {
                            title: headline,
                            subtitle: model.decision.why.isEmpty ? nil : model.decision.why)
                 statusCard
-                HStack(spacing: 12) {
+                HStack(alignment: .top, spacing: 12) {
                     StatCard(value: Fmt.compactDuration(metrics.movedMinutes),
                              label: "standing / walking · target \(Fmt.compactDuration(targets.standingMinutes))",
                              tint: metrics.standingGoalHit ? DL.calm : Color.textPrimary)
@@ -137,7 +147,7 @@ struct OverviewView: View {
         case .notStarted, .beforeHours: return "Not started yet"
         case .ended, .afterHours: return "Day closed"
         case .inBreak: return model.decision.kind?.sessionLabel ?? "In a break"
-        case .active: return model.decision.nextBreakLabel
+        case .active: return model.nextBreakLabel
         }
     }
 
@@ -227,8 +237,12 @@ struct OverviewView: View {
                     .buttonStyle(LinkButtonStyle())
                 }
                 if items.isEmpty {
-                    Text("Nothing logged yet.")
-                        .font(.system(size: 11.5)).foregroundStyle(DL.muted)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Nothing logged yet.")
+                            .font(.system(size: 11.5)).foregroundStyle(DL.muted)
+                        Text("Start a movement block and today fills in.")
+                            .font(.system(size: 10.5)).foregroundStyle(DL.faint)
+                    }
                 } else {
                     ForEach(items.suffix(6)) { item in
                         HStack(spacing: 8) {

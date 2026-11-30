@@ -17,7 +17,7 @@ final class ReflectionUI: ObservableObject {
 
 struct ReflectionView: View {
     @EnvironmentObject private var model: AppModel
-    @StateObject private var ui = ReflectionUI.shared
+    @ObservedObject private var ui = ReflectionUI.shared
 
     private var dayKey: String { model.reflectionDayKey }
     private var date: Date { DayKey.date(from: dayKey) ?? model.now }
@@ -29,6 +29,8 @@ struct ReflectionView: View {
 
     private var canSave: Bool {
         guard let selection = ui.selection, !selection.word.isEmpty else { return false }
+        // With every prompt deleted, a mood is the whole reflection.
+        if ui.prompts.isEmpty { return true }
         return ui.answers.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 
@@ -78,7 +80,7 @@ struct ReflectionView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Kicker(text: dayKey == DayKey.make(model.now) ? "End of day" : "Wrap up")
                 Text("\(Fmt.weekdayLong.string(from: date)), \(Fmt.dayMonthYear.string(from: date))")
-                    .font(.system(size: 26, weight: .bold))
+                    .font(.system(size: 26, weight: .bold, design: .rounded))
                     .tracking(-0.4)
                 Text(dayKey == DayKey.make(model.now)
                      ? "Still at the desk. Two minutes to close the loop."
@@ -100,7 +102,7 @@ struct ReflectionView: View {
             StatCard(value: "\(metrics.lunchMinutes) min", label: metrics.lunchMinutes >= targets.lunchMinutes ? "lunch away · protected" : "lunch · under target")
             StatCard(value: Fmt.compactDuration(metrics.longestSeatedMinutes), label: "longest seated stretch")
             StatCard(value: String(format: "%.1f h", metrics.meetingHours), label: "meetings · longest run \(Fmt.compactDuration(metrics.longestBackToBackMinutes))")
-            StatCard(value: "\(metrics.goalsHit)/5", label: "daily goals hit")
+            StatCard(value: "\(metrics.goalsHit)/\(GoalKind.allCases.count)", label: "daily goals hit")
         }
     }
 
@@ -117,7 +119,7 @@ struct ReflectionView: View {
                         Chip(text: "battery \(end)", style: .calm)
                     }
                 }
-                DayCurveChart(samples: model.state.healthSamples.filter { DayKey.make($0.at) == dayKey },
+                DayCurveChart(samples: model.healthSamples(on: dayKey),
                               breaks: breaks,
                               start: day?.start ?? (DayKey.date(from: dayKey) ?? model.now).adding(minutes: 9 * 60),
                               end: day?.end ?? (DayKey.date(from: dayKey) ?? model.now).adding(minutes: 17 * 60 + 30))
@@ -149,7 +151,7 @@ struct ReflectionView: View {
                     ForEach(breaks.filter { $0.outcome != .planned }) { brk in
                         HStack(spacing: 7) {
                             Image(systemName: brk.outcome == .done ? "checkmark" : (brk.outcome == .skipped ? "arrow.right" : "zzz"))
-                                .font(.system(size: 8.5, weight: .semibold))
+                                .font(.system(size: 9.5, weight: .semibold))
                                 .foregroundStyle(brk.outcome == .done ? DL.calm : DL.muted)
                             Text(Fmt.time.string(from: brk.startedAt ?? brk.plannedAt))
                                 .font(.system(size: 10, design: .monospaced))
@@ -158,7 +160,7 @@ struct ReflectionView: View {
                                 .font(.system(size: 11))
                             Spacer()
                             if let reason = brk.skipReason {
-                                Chip(text: reason.rawValue, style: .warn)
+                                Chip(text: reason.label, style: .warn)
                             }
                             if brk.outcome == .snoozed {
                                 Chip(text: "Snoozed", style: .plain)
@@ -210,7 +212,7 @@ struct ReflectionView: View {
         guard !reasons.isEmpty else { return nil }
         return reasons.max { a, b in
             reasons.filter { $0 == a }.count < reasons.filter { $0 == b }.count
-        }?.rawValue
+        }?.label
     }
 
     private var moodCard: some View {
@@ -325,5 +327,6 @@ struct CloseButton: View {
                 .overlay(Circle().strokeBorder(DL.line, lineWidth: 1))
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Close")
     }
 }

@@ -4,6 +4,9 @@ import SwiftUI
 
 struct PlanView: View {
     @EnvironmentObject private var model: AppModel
+    /// The clock publishes separately so this screen redraws every second
+    /// only when it shows live time, not on the model's 10-second tick.
+    @ObservedObject private var clock = AppModel.shared.clock
 
     private var dayKey: String { DayKey.make(model.now) }
     private var plan: DayPlan? { model.todayPlan }
@@ -38,7 +41,7 @@ struct PlanView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Kicker(text: "Today's plan")
                 Text("\(Fmt.weekdayLong.string(from: model.now)), \(Fmt.dayMonth.string(from: model.now))")
-                    .font(.system(size: 26, weight: .bold))
+                    .font(.system(size: 26, weight: .bold, design: .rounded))
                     .tracking(-0.4)
                     .foregroundStyle(DL.ink)
                 Text(subtitle)
@@ -71,7 +74,7 @@ struct PlanView: View {
         return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
             StatCard(value: daily?.sleepMinutes.map { Fmt.compactDuration($0) } ?? "—",
                      label: "sleep" + (daily?.sleepScore.map { " · score \($0)" } ?? ""))
-            StatCard(value: daily?.hrvStatus ?? "—", label: "overnight HRV", mono: false)
+            StatCard(value: daily?.hrvStatus ?? "—", label: "overnight HRV")
             StatCard(value: model.health.bodyBatteryWake.map(String.init) ?? "—", label: "Body Battery at wake", tint: DL.calm)
             StatCard(value: String(format: "%.1f h", plan.meetingHours), label: "meetings today")
         }
@@ -137,6 +140,11 @@ struct PlanView: View {
                                 .fill(past ? DL.lineStrong : color(item.kind))
                                 .frame(width: current ? 10 : 7, height: current ? 10 : 7)
                                 .overlay(Circle().stroke(DL.panel, lineWidth: 2))
+                                .background {
+                                    if current {
+                                        PulseRing(color: color(item.kind))
+                                    }
+                                }
                             if index < plan.timeline.count - 1 {
                                 Rectangle().fill(DL.line).frame(width: 1.5)
                                     .frame(minHeight: 22)

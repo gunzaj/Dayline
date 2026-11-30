@@ -4,6 +4,10 @@ import SwiftUI
 
 struct PopoverView: View {
     @EnvironmentObject private var model: AppModel
+    /// The clock publishes separately so this screen redraws every second
+    /// only when it shows live time, not on the model's 10-second tick.
+    @ObservedObject private var clock = AppModel.shared.clock
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 0) {
@@ -19,6 +23,7 @@ struct PopoverView: View {
                     } else {
                         statusCard
                     }
+                    quickActions
                     if model.windDownPrompt {
                         windDownCard
                     }
@@ -32,6 +37,9 @@ struct PopoverView: View {
                         wrapUpCard(wrap)
                     }
                     rings
+                    if showWeekCard {
+                        weekCard
+                    }
                     garminRow
                     if let suggestion = model.standingSuggestionForDisplay {
                         standingCallCard(suggestion)
@@ -44,15 +52,19 @@ struct PopoverView: View {
                             Spacer()
                         }
                     }
-                    actions
-                    focusRow
                 }
                 .padding(14)
             }
+            if model.toast != nil { toastBar }
             Divider().overlay(DL.line)
             footer
         }
         .frame(width: 392, height: 640)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: model.toast)
+        // The status card swaps between idle, running and confirmation. Ease
+        // the swap instead of replacing a full-height card in one frame.
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.session?.id)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.pendingConfirmation?.prompt)
         .background(DL.window)
         .onAppear { model.evaluate(forceTick: true) }
     }
@@ -64,7 +76,7 @@ struct PopoverView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Kicker(text: dateLine)
                 Text(greeting)
-                    .font(.system(size: 21, weight: .bold))
+                    .font(.system(size: 21, weight: .bold, design: .rounded))
                     .tracking(-0.3)
                     .foregroundStyle(DL.ink)
                 Text(subtitle)
@@ -96,7 +108,7 @@ struct PopoverView: View {
 
     private var subtitle: String {
         if model.today?.isOff == true { return "Off today. Streaks paused, not broken." }
-        if model.today?.end != nil { return "Day closed. \(model.todayMetrics.breaksTaken) breaks, \(Fmt.compactDuration(model.todayMetrics.movedMinutes)) moving." }
+        if model.today?.end != nil { return "Day closed. \(Fmt.count(model.todayMetrics.breaksTaken, "break")), \(Fmt.compactDuration(model.todayMetrics.movedMinutes)) moving." }
         if model.today?.start == nil { return "Start the day when you sit down." }
         if let meeting = model.decision.waitingForMeeting {
             return "In \(meeting.title) until \(Fmt.time.string(from: meeting.end))."
@@ -134,7 +146,7 @@ struct PopoverView: View {
                 Text(model.todayMetrics.hasReflection ? "Reflection written" : "Close the day")
                     .font(.system(size: 16, weight: .semibold))
                 Text(model.todayMetrics.hasReflection
-                     ? "\(model.todayMetrics.movedMinutes) min moving · \(model.todayMetrics.breaksTaken) breaks · lunch \(model.todayMetrics.lunchMinutes) min"
+                     ? "\(model.todayMetrics.movedMinutes) min moving · \(Fmt.count(model.todayMetrics.breaksTaken, "break")) · lunch \(model.todayMetrics.lunchMinutes) min"
                      : "A two-minute reflection is the last goal of the day.")
                     .font(.system(size: 12))
                     .foregroundStyle(DL.muted)
@@ -173,8 +185,10 @@ struct PopoverView: View {
                         .buttonStyle(SecondaryButtonStyle())
                         .disabled(decision.snoozesLeft == 0)
                     Menu {
-                        ForEach(SkipReason.allCases) { reason in
-                            Button(reason.rawValue) { model.skipBreak(reason: reason) }
+                        ForEach(model.decision.kind == .lunch
+                                ? SkipReason.offered + [.ateAtDesk]
+                                : SkipReason.offered) { reason in
+                            Button(reason.label) { model.skipBreak(reason: reason) }
                         }
                     } label: {
                         Text("Skip")
@@ -195,7 +209,7 @@ struct PopoverView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(cardBackground(decision.step == .overlay ? DL.crit.opacity(0.12) : DL.warnSoft,
                                        decision.step == .overlay ? DL.crit : DL.warn))
-        } else if decision.isFocusActive {
+        } else if model.isFocusActive {
             VStack(alignment: .leading, spacing: 8) {
                 Chip(text: "Focus until \(decision.focusUntil.map { Fmt.time.string(from: $0) } ?? "")",
                      style: .calm, symbol: "moon.zzz")
@@ -219,8 +233,12 @@ struct PopoverView: View {
                 Chip(text: model.media.summary ?? "Paused", style: .calm, symbol: "pause.fill")
                 Text("Waiting quietly")
                     .font(.system(size: 16, weight: .semibold))
-                Text(decision.waitingForMeeting.map { "In a meeting until \(Fmt.time.string(from: $0.end)). No overlay lands in a call." }
-                     ?? "Media in use. Escalation is paused until it stops.")
+                Text(decision.waitingForMeeting.map { meeting in
+                    let end = Fmt.time.string(from: meeting.end)
+                    return Meetings.isMeetingCandidate(meeting)
+                        ? "In a meeting until \(end). No overlay lands in a call."
+                        : "Busy until \(end). No overlay lands during a calendar block."
+                } ?? "Media in use. Escalation is paused until it stops.")
                     .font(.system(size: 12))
                     .foregroundStyle(DL.muted)
             }
@@ -244,7 +262,7 @@ struct PopoverView: View {
                     .foregroundStyle(DL.muted)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 8) {
-                    if decision.secondsUntilDue != nil {
+                    if model.secondsUntilDue != nil {
                         Button("Start early") { model.startBreakNow() }
                             .buttonStyle(SecondaryButtonStyle())
                     }
@@ -361,7 +379,7 @@ struct PopoverView: View {
                     Spacer()
                     Button("Count") { model.confirmUnresolved(eventID: event.id, done: true) }
                         .buttonStyle(LinkButtonStyle())
-                    Button("Drop") { model.confirmUnresolved(eventID: event.id, done: false) }
+                    Button("Skip") { model.confirmUnresolved(eventID: event.id, done: false) }
                         .buttonStyle(LinkButtonStyle())
                 }
                 .padding(.vertical, 3)
@@ -378,7 +396,7 @@ struct PopoverView: View {
             Chip(text: "End of the day", style: .calm, symbol: "sunset")
             Text("Close the day?")
                 .font(.system(size: 16, weight: .semibold))
-            Text("\(model.todayMetrics.movedMinutes) min moving, \(model.todayMetrics.breaksTaken) breaks. Finish now, or keep working for a while.")
+            Text("\(model.todayMetrics.movedMinutes) min moving, \(Fmt.count(model.todayMetrics.breaksTaken, "break")). Finish now, or keep working for a while.")
                 .font(.system(size: 12))
                 .foregroundStyle(DL.muted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -402,11 +420,11 @@ struct PopoverView: View {
         HStack(alignment: .top, spacing: 9) {
             Image(systemName: "fork.knife")
                 .font(.system(size: 15))
-                .foregroundStyle(DL.accent)
+                .foregroundStyle(DL.accentText)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Lunch window opens at \(model.settings.lunchWindowStart.display)")
                     .font(.system(size: 12, weight: .semibold))
-                Text("Away from the desk counts. Eating at it does not.")
+                Text("Away from the desk counts. Lunch at the keyboard does not.")
                     .font(.system(size: 11))
                     .foregroundStyle(DL.muted)
             }
@@ -462,14 +480,93 @@ struct PopoverView: View {
                  value: "\(metrics.movedMinutes)", label: "of \(targets.standingMinutes) min",
                  tint: metrics.movedMinutes >= targets.standingMinutes ? DL.calm : DL.accent)
             Ring(progress: Double(metrics.breaksTaken) / Double(max(1, targets.breaks)),
-                 value: "\(metrics.breaksTaken)", label: "of \(targets.breaks) breaks",
+                 value: "\(metrics.breaksTaken)", label: "of \(targets.breaks)",
                  tint: metrics.breaksTaken >= targets.breaks ? DL.calm : DL.accent)
             Ring(progress: Double(metrics.breathingCount) / Double(max(1, targets.breathing)),
-                 value: "\(metrics.breathingCount)", label: "of \(targets.breathing) breathing", tint: DL.calm)
+                 value: "\(metrics.breathingCount)", label: "of \(targets.breathing) breathing",
+                 tint: metrics.breathingCount >= targets.breathing ? DL.calm : DL.accent)
             Ring(progress: Double(metrics.lunchMinutes) / Double(max(1, targets.lunchMinutes)),
                  value: metrics.lunchMinutes > 0 ? "\(metrics.lunchMinutes)m" : "—",
-                 label: "lunch", tint: metrics.lunchMinutes >= targets.lunchMinutes ? DL.calm : DL.warn)
+                 label: "lunch",
+                 tint: metrics.lunchMinutes >= targets.lunchMinutes ? DL.calm : DL.accent)
         }
+    }
+
+    // MARK: Week in review
+
+    private var showWeekCard: Bool {
+        let weekday = Calendar.current.component(.weekday, from: model.now)
+        guard weekday == 6 else { return false }   // Friday
+        return !Summarizer.week(containing: model.now, state: model.state).workedDays.isEmpty
+    }
+
+    private var weekCard: some View {
+        let targets = model.settings.targets
+        let week = Summarizer.week(containing: model.now, state: model.state)
+        let previous = Summarizer.week(containing: model.now.adding(days: -7), state: model.state)
+        let worked = week.workedDays
+        let total = worked.reduce(0) { $0 + $1.movedMinutes }
+        let previousTotal = previous.workedDays.reduce(0) { $0 + $1.movedMinutes }
+        let best = worked.max { $0.movedMinutes < $1.movedMinutes }
+        let moods = worked.compactMap(\.moodWord)
+        let mood = Dictionary(moods.map { ($0, 1) }, uniquingKeysWith: +)
+            .max { $0.value < $1.value }?.key
+        let standingStreak = week.streaks.first { $0.goal == .standing }
+        let delta: String = {
+            guard previousTotal > 0 else { return "First week with data" }
+            let percent = Int(((Double(total - previousTotal) / Double(previousTotal)) * 100).rounded())
+            return "\(percent >= 0 ? "+" : "")\(percent)% vs last week"
+        }()
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Eyebrow(text: "Your week")
+                Spacer()
+                Text(delta)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(total >= previousTotal ? DL.calmText : DL.muted)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(Fmt.compactDuration(total))
+                    .font(.system(size: 24, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(DL.ink)
+                Text("standing / walking")
+                    .font(.system(size: 11))
+                    .foregroundStyle(DL.muted)
+            }
+            if let best, best.movedMinutes > 0 {
+                Text("\(Fmt.weekdayLong.string(from: best.date)) was your best day.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(DL.muted)
+            }
+            WeekBars(days: week.days, target: targets.standingMinutes, height: 92)
+            HStack(spacing: 8) {
+                if let standingStreak {
+                    HStack(spacing: 3) {
+                        ForEach(Array(standingStreak.recent.enumerated()), id: \.offset) { _, hit in
+                            Circle()
+                                .fill(hit ? DL.calm : DL.line)
+                                .frame(width: 6, height: 6)
+                        }
+                    }
+                    Text(standingStreak.current == 0
+                         ? "A fresh start this week."
+                         : Fmt.count(standingStreak.current, "day") + " in a row")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(DL.muted)
+                }
+                Spacer()
+                if let mood {
+                    Text("Mostly \(mood.lowercased())")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(DL.muted)
+                }
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+        .accessibilityElement(children: .contain)
     }
 
     private var garminRow: some View {
@@ -488,7 +585,7 @@ struct PopoverView: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label).font(.system(size: 11)).foregroundStyle(DL.muted)
             Text(value)
-                .font(.system(size: 20, weight: .semibold))
+                .font(.system(size: 20, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(tint)
             Text(detail).font(.system(size: 10)).foregroundStyle(DL.muted).lineLimit(1)
@@ -528,7 +625,7 @@ struct PopoverView: View {
             if let plan = model.todayPlan {
                 let items = plan.timeline.filter { $0.start >= model.now.adding(minutes: -5) }.prefix(4)
                 if items.isEmpty {
-                    Text("Nothing left on the calendar.")
+                    Text("Nothing left on the calendar. A good moment for a walk.")
                         .font(.system(size: 11.5)).foregroundStyle(DL.muted)
                 } else {
                     VStack(spacing: 0) {
@@ -537,7 +634,8 @@ struct PopoverView: View {
                                 Text(Fmt.time.string(from: item.start))
                                     .font(.system(size: 11, weight: .medium, design: .monospaced))
                                     .foregroundStyle(DL.muted)
-                                    .frame(width: 38, alignment: .leading)
+                                    .frame(minWidth: 38, alignment: .leading)
+                                    .fixedSize()
                                 Text(item.title)
                                     .font(.system(size: 11.5))
                                     .foregroundStyle(DL.ink)
@@ -578,7 +676,7 @@ struct PopoverView: View {
         return HStack(spacing: 9) {
             Image(systemName: suggestion.target == .pad ? "figure.walk" : "figure.stand")
                 .font(.system(size: 15))
-                .foregroundStyle(DL.accent)
+                .foregroundStyle(DL.accentText)
             VStack(alignment: .leading, spacing: 1) {
                 Text(suggestion.event.title)
                     .font(.system(size: 12, weight: .semibold))
@@ -606,6 +704,7 @@ struct PopoverView: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .help("Choose where to take it, or hide this occurrence")
+            .accessibilityLabel("Standing call options")
             Button(active ? (suggestion.target == .pad ? "I'm walking" : "I'm standing") : "Start standing") {
                 model.takeStandingCall()
             }
@@ -618,23 +717,15 @@ struct PopoverView: View {
 
     // MARK: Actions
 
-    private var actions: some View {
+    /// The two things you can do at any moment. Starting, ending and
+    /// summaries already live on the state card and in the footer.
+    private var quickActions: some View {
         HStack(spacing: 8) {
-            Button("New entry") { model.openJournal() }
+            Button("Journal entry") { model.openJournal() }
                 .buttonStyle(SecondaryButtonStyle())
             Button("Check in") { model.openCheckIn() }
                 .buttonStyle(SecondaryButtonStyle())
             Spacer()
-            if model.today == nil || model.today?.start == nil {
-                Button("Start day") { model.startDay() }
-                    .buttonStyle(PrimaryButtonStyle())
-            } else if model.today?.end == nil {
-                Button("End day") { model.endDay() }
-                    .buttonStyle(SecondaryButtonStyle())
-            } else {
-                Button("Summaries") { model.openSummaries(tab: .day) }
-                    .buttonStyle(PrimaryButtonStyle())
-            }
         }
     }
 
@@ -647,7 +738,7 @@ struct PopoverView: View {
     }
 
     private var focusSelection: Int {
-        guard model.decision.isFocusActive else { return 0 }
+        guard model.isFocusActive else { return 0 }
         if let minutes = model.today?.focusMinutes,
            focusOptions.contains(where: { $0.0 == minutes }) {
             return minutes
@@ -660,63 +751,104 @@ struct PopoverView: View {
             .min { abs($0.0 - remaining) < abs($1.0 - remaining) }?.0 ?? 0
     }
 
-    private var focusRow: some View {
-        HStack {
-            Text("Focus mode").font(.system(size: 11.5)).foregroundStyle(DL.muted)
-            SegmentedPicker(options: focusOptions,
-                            selection: Binding(
-                                get: { focusSelection },
-                                set: { value in
-                                    if value == 0 { model.clearFocus() } else { model.setFocus(minutes: value) }
-                                }
-                            ))
-            .frame(width: 150)
-            Spacer()
-            Button(model.today?.isOff == true ? "Back on today" : "Off today") { model.toggleOffToday() }
-                .buttonStyle(LinkButtonStyle())
+
+    /// A transient message with its own row. In the footer it competed with
+    /// the navigation links for width and lost, so longer messages were cut
+    /// to a few characters whenever an undo was offered.
+    private var toastBar: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: model.undo != nil ? "arrow.uturn.backward.circle" : "info.circle")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(DL.accentText)
+            Text(model.toast ?? "")
+                .font(.system(size: 11))
+                .foregroundStyle(DL.ink)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if model.undo != nil {
+                Button("Undo") { model.undoLast() }
+                    .buttonStyle(LinkButtonStyle())
+            } else {
+                Button {
+                    model.dismissToast()
+                } label: {
+                    Image(systemName: "xmark").font(.system(size: 8, weight: .semibold))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(DL.faint)
+                .help("Dismiss")
+                .accessibilityLabel("Dismiss message")
+            }
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(DL.accentSoft)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
     private var footer: some View {
-        HStack(spacing: 12) {
-            Button("Journal") { model.openJournal() }.buttonStyle(LinkButtonStyle())
-            Button("Summaries") { model.openSummaries(tab: .week) }.buttonStyle(LinkButtonStyle())
-            Button("Settings") { model.openSettings() }.buttonStyle(LinkButtonStyle())
-            Spacer()
-            if let toast = model.toast {
-                HStack(spacing: 6) {
-                    Text(toast)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(DL.muted)
-                        .lineLimit(1)
-                    if model.undo != nil {
-                        Button("Undo") { model.undoLast() }
-                            .buttonStyle(LinkButtonStyle())
-                    } else {
-                        Button {
-                            model.dismissToast()
-                        } label: {
-                            Image(systemName: "xmark").font(.system(size: 8, weight: .semibold))
+        VStack(spacing: 8) {
+            // Focus and the day off switch are settings, not state, so they
+            // sit in the footer with the navigation instead of competing with
+            // the current-break card for the top of the popover.
+            HStack(spacing: 10) {
+                Menu {
+                    ForEach(focusOptions, id: \.0) { option in
+                        Button(option.1) {
+                            if option.0 == 0 { model.clearFocus() }
+                            else { model.setFocus(minutes: option.0) }
                         }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(DL.faint)
-                        .help("Dismiss")
                     }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "moon")
+                            .font(.system(size: 10.5))
+                        Text(focusLabel)
+                            .font(.system(size: 11.5))
+                    }
+                    .foregroundStyle(DL.muted)
                 }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Focus mode hides break prompts for a set time")
+                .accessibilityLabel("Focus mode, \(focusLabel)")
+
+                Button(model.today?.isOff == true ? "Back on today" : "Off today") {
+                    model.toggleOffToday()
+                }
+                .buttonStyle(LinkButtonStyle())
+                .fixedSize()
+                Spacer(minLength: 0)
             }
-            Button {
-                NSApp.terminate(nil)
-            } label: {
-                Image(systemName: "power").font(.system(size: 11))
+
+            HStack(spacing: 12) {
+                Button("Journal") { model.openJournal() }.buttonStyle(LinkButtonStyle())
+                Button("Summaries") { model.openSummaries(tab: .week) }.buttonStyle(LinkButtonStyle())
+                Button("Settings") { model.openSettings() }.buttonStyle(LinkButtonStyle())
+                Spacer()
+                Button {
+                    NSApp.terminate(nil)
+                } label: {
+                    Image(systemName: "power").font(.system(size: 11))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(DL.muted)
+                .help("Quit Dayline")
+                .accessibilityLabel("Quit Dayline")
             }
-            .buttonStyle(.plain)
-            .foregroundStyle(DL.muted)
-            .help("Quit Dayline")
-            .accessibilityLabel("Quit Dayline")
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.vertical, 10)
         .background(DL.titlebar)
+    }
+
+    private var focusLabel: String {
+        let selection = focusSelection
+        guard selection != 0 else { return "Focus off" }
+        return focusOptions.first { $0.0 == selection }?.1 ?? "Focus"
     }
 
     private func cardBackground(_ fill: Color, _ border: Color) -> some View {
@@ -726,100 +858,5 @@ struct PopoverView: View {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(border.opacity(0.35), lineWidth: 1)
             )
-    }
-}
-
-// MARK: - Break overlay
-
-struct BreakOverlayView: View {
-    @EnvironmentObject private var model: AppModel
-
-    var body: some View {
-        ZStack {
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .ignoresSafeArea()
-            Color.bgCanvas.opacity(0.94).ignoresSafeArea()
-            VStack(spacing: 16) {
-                ZStack {
-                    Circle().fill(DL.accentSoft).frame(width: 62, height: 62)
-                    Image(systemName: model.decision.kind?.symbol ?? "figure.walk")
-                        .font(.system(size: 26, weight: .medium))
-                        .foregroundStyle(DL.accent)
-                }
-                Kicker(text: "Dayline · break due")
-                Text(model.decision.exercise?.name ?? "Time to move")
-                    .font(.system(size: 26, weight: .bold))
-                    .tracking(-0.4)
-                    .foregroundStyle(DL.ink)
-                Text("\(breakLength) · \(model.decision.kind?.title ?? "Movement")")
-                    .font(.system(size: 13))
-                    .foregroundStyle(DL.muted)
-                Text(model.decision.why)
-                    .font(.system(size: 14))
-                    .foregroundStyle(DL.muted)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 400)
-                HStack(spacing: 10) {
-                    Button("Start \(breakLength)") { model.startBreakNow() }
-                        .buttonStyle(PrimaryButtonStyle())
-                    Button("Snooze \(model.settings.snoozeMinutes) min") { model.snoozeBreak() }
-                        .buttonStyle(SecondaryButtonStyle())
-                        .disabled(model.decision.snoozesLeft == 0)
-                    Menu {
-                        ForEach(SkipReason.allCases) { reason in
-                            Button(reason.rawValue) { model.skipBreak(reason: reason) }
-                        }
-                    } label: {
-                        Text("Skip")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(DL.crit)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                }
-                .padding(.top, 4)
-                if model.decision.snoozesLeft == 0 {
-                    Text("No snoozes left. Start or skip.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(DL.warn)
-                }
-                Text("Escalation stops while camera, microphone or screen sharing is on.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(DL.muted)
-                    .padding(.top, 2)
-            }
-            .padding(32)
-            .frame(maxWidth: 480)
-            .background(
-                RoundedRectangle(cornerRadius: Radius.overlayCard, style: .continuous)
-                    .fill(DL.panel)
-                    .shadow(color: Color.textPrimary.opacity(0.10), radius: 24, x: 0, y: 12)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: Radius.overlayCard, style: .continuous)
-                    .strokeBorder(DL.line, lineWidth: 1)
-            )
-            .overlay(alignment: .topTrailing) {
-                Button {
-                    model.dismissBreakPrompt()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 11, weight: .semibold))
-                        .padding(8)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(DL.muted)
-                .padding(8)
-                .help("Hide until the next escalation (it will not snooze)")
-            }
-        }
-        .onExitCommand { model.dismissBreakPrompt() }
-    }
-
-    private var breakLength: String {
-        guard let exercise = model.decision.exercise else { return "2 min" }
-        return "\(exercise.minutes(for: model.decision.gapMinutes ?? 60)) min"
     }
 }

@@ -10,6 +10,21 @@ struct DayCurveChart: View {
     var height: CGFloat = 130
     var showLegend: Bool = true
 
+    private var summary: String {
+        guard samples.count > 1 else { return "No Garmin curve for this day. Connect Garmin in Settings, or pick a synced day." }
+        let stress = samples.compactMap(\.stress)
+        let battery = samples.compactMap(\.bodyBattery)
+        var parts: [String] = []
+        if let low = stress.min(), let high = stress.max() {
+            parts.append("Stress \(low) to \(high)")
+        }
+        if let low = battery.min(), let high = battery.max() {
+            parts.append("Body Battery \(low) to \(high)")
+        }
+        parts.append("\(Fmt.count(breaks.count, "break")) marked")
+        return parts.joined(separator: ", ")
+    }
+
     private var window: (Date, Date) {
         let fallbackStart = start
         let fallbackEnd = end
@@ -45,10 +60,13 @@ struct DayCurveChart: View {
 
                     if samples.count > 1 {
                         line(value: { $0.stress }, color: DL.crit, s: s, span: span, w: w, h: h)
-                        line(value: { $0.bodyBattery }, color: DL.calm, s: s, span: span, w: w, h: h)
+                        line(value: { $0.bodyBattery }, color: DL.calm, dashed: true,
+                             s: s, span: span, w: w, h: h)
                     } else {
-                        Text("No Garmin curve for this day")
+                        Text("No Garmin curve for this day. Connect Garmin in Settings, or pick a synced day.")
                             .font(.system(size: 11))
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 16)
                             .foregroundStyle(DL.muted)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
@@ -68,7 +86,7 @@ struct DayCurveChart: View {
                         Spacer()
                         Text(Fmt.time.string(from: e))
                     }
-                    .font(.system(size: 9))
+                    .font(.system(size: 9.5))
                     .foregroundStyle(DL.muted)
                     .offset(y: h - 11)
                 }
@@ -87,10 +105,16 @@ struct DayCurveChart: View {
                 }
             }
         }
+        // The path itself is not readable; give screen readers the range and
+        // the markers instead of four unlabelled shapes.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Stress and Body Battery")
+        .accessibilityValue(summary)
     }
 
-    private func line(value: (HealthSample) -> Int?, color: Color, s: Date,
-                      span: TimeInterval, w: CGFloat, h: CGFloat) -> some View {
+    /// Body Battery is dashed so the two curves do not rely on hue alone.
+    private func line(value: (HealthSample) -> Int?, color: Color, dashed: Bool = false,
+                      s: Date, span: TimeInterval, w: CGFloat, h: CGFloat) -> some View {
         Path { path in
             var started = false
             for sample in samples {
@@ -106,7 +130,8 @@ struct DayCurveChart: View {
                 }
             }
         }
-        .stroke(color, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+        .stroke(color, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round,
+                                          dash: dashed ? [5, 3] : []))
     }
 
     private func legend(color: Color, label: String) -> some View {
@@ -122,6 +147,7 @@ struct WeekBars: View {
     var days: [DayMetrics]
     var target: Int
     var height: CGFloat = 110
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         GeometryReader { proxy in
@@ -145,12 +171,18 @@ struct WeekBars: View {
                                 .foregroundStyle(DL.muted)
                             RoundedRectangle(cornerRadius: 4)
                                 .fill(day.movedMinutes >= target ? DL.calm : DL.accent.opacity(0.55))
-                                .frame(width: barWidth * 0.62, height: max(2, CGFloat(day.movedMinutes) / CGFloat(maxValue) * barArea))
+                                .frame(width: barWidth * 0.62,
+                                       height: max(2, CGFloat(day.movedMinutes) / CGFloat(maxValue) * barArea))
                                 .frame(maxWidth: .infinity)
+                                .animation(reduceMotion ? nil : .easeOut(duration: 0.4),
+                                           value: day.movedMinutes)
                             Text(Fmt.weekdayShort.string(from: day.date))
                                 .font(.system(size: 9.5))
                                 .foregroundStyle(DL.muted)
                         }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(Fmt.weekdayLong.string(from: day.date))
+                        .accessibilityValue("\(day.movedMinutes) minutes, target \(target)")
                     }
                 }
             }
@@ -186,7 +218,7 @@ struct MeetingWeekBars: View {
                             if count <= 26 {
                                 Text(week.occupiedMinutes > 0
                                      ? String(format: "%.1f", week.occupiedHours) : "—")
-                                    .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
                                     .foregroundStyle(week.occupiedMinutes > limitMinutes ? DL.warn : DL.muted)
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.7)
@@ -199,19 +231,24 @@ struct MeetingWeekBars: View {
                                 .frame(maxWidth: .infinity)
                             if count <= 26 || index % 4 == 3 || index == count - 1 {
                                 Text(Fmt.dayMonth.string(from: week.weekStart))
-                                    .font(.system(size: 8))
+                                    .font(.system(size: 9.5))
                                     .foregroundStyle(DL.muted)
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.7)
                             } else {
                                 Text(" ")
-                                    .font(.system(size: 8))
+                                    .font(.system(size: 9.5))
                             }
                         }
                         .help("\(Fmt.dayMonthYear.string(from: week.weekStart)): "
                               + "\(String(format: "%.1f", week.occupiedHours)) h occupied, "
                               + "\(week.acceptedMeetings) accepted, "
                               + "\(week.conflictCount) conflict\(week.conflictCount == 1 ? "" : "s")")
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(Fmt.dayMonthYear.string(from: week.weekStart))
+                        .accessibilityValue("\(String(format: "%.1f", week.occupiedHours)) hours occupied, "
+                                            + "\(Fmt.count(week.acceptedMeetings, "meeting")), "
+                                            + "\(Fmt.count(week.conflictCount, "conflict"))")
                     }
                 }
             }
@@ -220,7 +257,7 @@ struct MeetingWeekBars: View {
     }
 }
 
-/// Four goals at a glance.
+/// Every goal at a glance.
 struct GoalDots: View {
     var metrics: DayMetrics
 
@@ -231,6 +268,8 @@ struct GoalDots: View {
                     .fill(goal.hit ? DL.calm : DL.line)
                     .frame(width: 7, height: 7)
                     .help("\(goal.goal.title): \(goal.hit ? "hit" : "missed")")
+                    .accessibilityLabel(goal.goal.title)
+                    .accessibilityValue(goal.hit ? "Hit" : "Missed")
             }
         }
     }

@@ -40,7 +40,7 @@ public struct SessionSnapshot: Equatable, Sendable {
 }
 
 public enum SessionAction: Equatable, Sendable {
-    case start
+    case start(minutes: Int, hardEnd: Date? = nil)
     case pause
     case resume
     case extend(minutes: Int)
@@ -73,12 +73,6 @@ public struct SessionTransition: Equatable, Sendable {
 
 public enum SessionReducer {
 
-    /// A new session may start while an older ending still waits for
-    /// confirmation: the user is never blocked from moving.
-    public static func canStart(_ snapshot: SessionSnapshot) -> Bool {
-        !snapshot.running
-    }
-
     public static func minuted(_ start: Date, _ end: Date, paused: TimeInterval = 0,
                                planned: Int? = nil) -> Int {
         SessionTiming.confirmedMinutes(startedAt: start, endedAt: end,
@@ -89,11 +83,14 @@ public enum SessionReducer {
                               now: Date) -> SessionTransition {
         var next = snapshot
         switch action {
-        case .start:
-            guard !snapshot.running else {
+        case .start(let minutes, let hardEnd):
+            guard !snapshot.running, minutes > 0 else {
                 return SessionTransition(snapshot: snapshot, outcome: .ignored)
             }
-            next = SessionSnapshot(running: true, startedAt: now, endsAt: now,
+            next = SessionSnapshot(running: true, startedAt: now,
+                                   endsAt: SessionTiming.end(start: now,
+                                                             requestedMinutes: minutes,
+                                                             hardEnd: hardEnd),
                                    pausedSeconds: 0, pausedAt: nil,
                                    pendingEventID: snapshot.pendingEventID)
             return SessionTransition(snapshot: next, outcome: .started)
@@ -146,7 +143,7 @@ public enum SessionReducer {
             next.pausedAt = nil
             let credited = minuted(startedAt, end, paused: paused)
             return SessionTransition(snapshot: next, outcome: .confirmed,
-                                     creditedMinutes: max(1, credited))
+                                     creditedMinutes: credited)
 
         case .confirm:
             next.pendingEventID = nil

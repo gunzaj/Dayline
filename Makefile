@@ -11,7 +11,9 @@ install:
 	./scripts/install.sh
 
 # Build dist/Dayline-<version>-<arch>.dmg for dragging into Applications.
-dmg:
+# Tests gate packaging: a DMG that has not passed the checks is not worth
+# shipping.
+dmg: test
 	./scripts/make-dmg.sh
 
 # Behavioural checks and a release build.

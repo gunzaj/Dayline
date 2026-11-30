@@ -14,6 +14,16 @@ public struct TimeOfDay: Codable, Hashable, Comparable, Sendable {
         self.init(hour * 60 + minute)
     }
 
+    private enum CodingKeys: String, CodingKey { case minutes }
+
+    /// A hand-edited or future file can carry out-of-range minutes. The
+    /// memberwise initialiser clamps, so decoding must go through it too;
+    /// otherwise `hour` returns 83 and `date(on:)` silently yields midnight.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(try c.decode(Int.self, forKey: .minutes))
+    }
+
     /// Parses "09:00" or "09:00:00".
     public init?(_ string: String) {
         let parts = string.split(separator: ":")
@@ -60,6 +70,18 @@ public struct TimeOfDay: Codable, Hashable, Comparable, Sendable {
         calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day) ?? day
     }
 
+    /// A daily window that may cross midnight, resolved on one calendar day.
+    /// An end at or before the start is treated as the next day.
+    public func window(to end: TimeOfDay, on day: Date,
+                       calendar: Calendar = .current) -> TimeRange {
+        let start = date(on: day, calendar: calendar)
+        var finish = end.date(on: day, calendar: calendar)
+        if finish <= start {
+            finish = DayKey.adding(days: 1, to: finish, calendar: calendar)
+        }
+        return TimeRange(start: start, end: finish)
+    }
+
     public static func < (lhs: TimeOfDay, rhs: TimeOfDay) -> Bool { lhs.minutes < rhs.minutes }
 
     public static func now(_ date: Date = Date(), calendar: Calendar = .current) -> TimeOfDay {
@@ -88,9 +110,12 @@ public enum SessionTiming {
                                         plannedMinutes: Int? = nil,
                                         pausedSeconds: TimeInterval = 0) -> Int {
         let seconds = max(0, endedAt.timeIntervalSince(startedAt) - max(0, pausedSeconds))
-        let elapsed = max(0, Int((seconds / 60).rounded()))
+        // Only whole elapsed minutes count. Rounding credited 90 seconds as
+        // two minutes, and the old `max(1, ...)` credited a full minute to a
+        // session that was started and ended in the same second.
+        let elapsed = max(0, Int(seconds / 60))
         let capped = plannedMinutes.map { min(elapsed, max(0, $0)) } ?? elapsed
-        return max(1, capped)
+        return max(0, capped)
     }
 }
 
@@ -122,17 +147,35 @@ public struct TimeRange: Codable, Hashable, Sendable {
 // MARK: - Day keys
 
 public enum DayKey {
+    /// Day keys are Gregorian regardless of the user's system calendar. A
+    /// Japanese or Buddhist system calendar would otherwise rewrite every key
+    /// and orphan the stored history. The calendar's time zone still decides
+    /// which local day a date belongs to.
+    private static func gregorian(_ calendar: Calendar) -> Calendar {
+        guard calendar.identifier != .gregorian else { return calendar }
+        var copy = Calendar(identifier: .gregorian)
+        copy.timeZone = calendar.timeZone
+        copy.locale = calendar.locale
+        return copy
+    }
+
     public static func make(_ date: Date, calendar: Calendar = .current) -> String {
-        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        let c = gregorian(calendar).dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", c.year ?? 1970, c.month ?? 1, c.day ?? 1)
     }
 
     public static func date(from key: String, calendar: Calendar = .current) -> Date? {
-        let parts = key.split(separator: "-").compactMap { Int($0) }
-        guard parts.count == 3 else { return nil }
+        let parts = key.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0].count == 4,
+              let year = Int(parts[0]), let month = Int(parts[1]), let day = Int(parts[2]),
+              (1...12).contains(month), (1...31).contains(day) else { return nil }
         var c = DateComponents()
-        c.year = parts[0]; c.month = parts[1]; c.day = parts[2]
-        return calendar.date(from: c)
+        c.year = year; c.month = month; c.day = day
+        let cal = gregorian(calendar)
+        // Calendar normalizes impossible dates (Feb 31). A key that does not
+        // round-trip was corrupt, not a different day.
+        guard let date = cal.date(from: c), make(date, calendar: cal) == key else { return nil }
+        return date
     }
 
     public static func startOfDay(_ date: Date, calendar: Calendar = .current) -> Date {
@@ -215,6 +258,12 @@ public enum Fmt {
         return f
     }()
 
+    /// "1 break", "2 breaks". A String Catalog would localise this properly;
+    /// until then, at least the count cannot say "1 breaks".
+    public static func count(_ n: Int, _ singular: String, _ plural: String? = nil) -> String {
+        "\(n) \(n == 1 ? singular : (plural ?? singular + "s"))"
+    }
+
     public static func duration(_ minutes: Int) -> String {
         let m = max(0, minutes)
         if m < 60 { return "\(m) min" }
@@ -240,10 +289,38 @@ extension Date {
     public var dayKey: String { DayKey.make(self) }
 }
 
+// MARK: - Timing and retention
+
+/// The durations that used to be scattered as literals. They are deliberately
+/// not user settings: changing one changes behaviour, not preference.
+public enum Tuning {
+    /// The app clock. A session uses its own one-second ticker.
+    public static let tickSeconds: TimeInterval = 10
+    /// A gap longer than this is sleep or a lock, not seated time.
+    public static let sleepGapSeconds: TimeInterval = 120
+    /// Time since the last HID input before the user counts as idle.
+    public static let idleResetSeconds: TimeInterval = 5 * 60
+    /// How long a calendar read is reused before another fetch.
+    public static let calendarStaleSeconds: TimeInterval = 120
+    /// Garmin retains a little over a year of history in the app.
+    public static let healthHistoryDays = 400
+    /// Weekly insights look back far enough for a year-over-year comparison.
+    public static let insightHistoryDays = 450
+    /// The helper refuses to ask Garmin for more than this many days.
+    public static let garminMaxDays = 400
+    /// Journal text sent to an AI provider, in characters.
+    public static let journalBudget = 6_000
+    public static let journalEntryBudget = 700
+    /// A gap of this size or less still counts as back-to-back meetings.
+    public static let backToBackGapMinutes = 5
+}
+
 // MARK: - Identifiers
 
 public enum IDGen {
+    /// 128 random bits, not 32. Eight hex characters collide about once in
+    /// six runs at the 38k health samples a year of Garmin data provides.
     public static func make(_ prefix: String) -> String {
-        prefix + "-" + UUID().uuidString.prefix(8).lowercased()
+        prefix + "-" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
     }
 }

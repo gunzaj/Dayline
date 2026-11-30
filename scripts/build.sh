@@ -47,11 +47,11 @@ cp "$ROOT/scripts/setup-garmin.sh" "$APP/Contents/Resources/garmin/setup-garmin.
 
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
-echo "==> codesign (ad-hoc)"
-codesign --force --sign - --deep "$APP" >/dev/null 2>&1 || {
-  echo "warning: ad-hoc codesign failed; retrying without --deep" >&2
-  codesign --force --sign - "$APP"
-}
+echo "==> codesign (hardened runtime, ad-hoc)"
+# `--deep` is deprecated and signs nested code with the wrong options. There
+# are no nested bundles here, so sign the app itself and let a failure stop the
+# build: a silently unsigned app loses the Keychain token on the next launch.
+codesign --force --options runtime --timestamp=none --sign - "$APP"
 
 echo "==> built $APP"
 codesign -dv "$APP" 2>&1 | sed -n '1,3p' || true

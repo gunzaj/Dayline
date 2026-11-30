@@ -1,21 +1,37 @@
 import AppKit
+import Darwin
 import DaylineCore
+import QuartzCore
 import SwiftUI
 
 @main
 struct DaylineApp {
     static func main() {
+        // A helper that exits before reading its stdin turns the write into
+        // EPIPE. Without this, that write kills the whole app with SIGPIPE.
+        signal(SIGPIPE, SIG_IGN)
         let app = NSApplication.shared
         // A regular app with a Dock icon and a main window; the menu bar item
         // stays as the quick way in.
         app.setActivationPolicy(.regular)
         guard SingleInstance.acquire(directory: Store().directory) else {
-            let alert = NSAlert()
-            alert.messageText = "Dayline is already running"
-            alert.informativeText = "Only one copy can write your day at a time. Use the menu bar icon in the running copy, or quit it first."
-            alert.addButton(withTitle: "OK")
-            app.activate(ignoringOtherApps: true)
-            alert.runModal()
+            // The other copy already owns the state file. Bring it forward
+            // instead of making the user find it in the Dock.
+            let bundleID = Bundle.main.bundleIdentifier
+            let existing = bundleID.flatMap {
+                NSRunningApplication.runningApplications(withBundleIdentifier: $0)
+                    .first { $0.processIdentifier != getpid() }
+            }
+            if let existing {
+                existing.activate(options: [.activateAllWindows])
+            } else {
+                let alert = NSAlert()
+                alert.messageText = "Dayline is already running"
+                alert.informativeText = "Only one copy can write your day at a time. Use the menu bar icon in the running copy, or quit it first."
+                alert.addButton(withTitle: "OK")
+                app.activate(ignoringOtherApps: true)
+                alert.runModal()
+            }
             return
         }
         let delegate = AppDelegate()
@@ -25,6 +41,14 @@ struct DaylineApp {
         app.run()
         SingleInstance.release()
     }
+}
+
+/// A borderless window that can still take keyboard focus and be reached by
+/// VoiceOver. The plain borderless style refuses key status, so Esc, Return and
+/// the accessibility cursor never got to the break card.
+final class OverlayWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
 }
 
 /// One entry from the app menu's "Start activity" submenus.
@@ -46,7 +70,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private var windows: [String: NSWindow] = [:]
     private var overlayWindows: [NSWindow] = []
     private var eventMonitor: Any?
-    private var statusDot: NSView?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildStatusItem()
@@ -89,7 +112,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
-    func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
+    /// No window restores itself; claiming otherwise makes AppKit write a
+    /// restoration file that nothing reads back.
+    func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { false }
 
     // MARK: - Menu bar
 
@@ -103,12 +128,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         button.action = #selector(statusItemClicked(_:))
         button.setAccessibilityLabel("Dayline")
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
-        let dot = NSView(frame: .zero)
-        dot.wantsLayer = true
-        dot.layer?.cornerRadius = 2.5
-        dot.isHidden = true
-        button.addSubview(dot)
-        statusDot = dot
         updateStatusItem()
     }
 
@@ -281,34 +300,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         guard let button = statusItem.button else { return }
         let decision = model.decision
         var title = ""
-        var dotColor: NSColor?
         if let session = model.session {
             let minutes = max(0, Int(ceil(Double(model.sessionSecondsRemaining) / 60)))
             title = session.isPaused ? "Paused" : "\(session.kind.shortTitle) \(minutes)m"
-            dotColor = session.isPaused ? NSColor.daylineWarm : NSColor.daylineCalm
         } else if model.pendingConfirmation != nil {
             title = "Confirm"
-            dotColor = NSColor.daylineWarm
         } else if decision.phase == .dayOff {
             title = ""
         } else if decision.isDue {
             title = decision.step == .overlay ? "Break" : (decision.kind?.shortTitle ?? "Break")
-            dotColor = NSColor.daylineAccent
-        } else if decision.isPausedByMedia && decision.waitingForMeeting != nil {
-            title = "In call"
-        } else if let seconds = decision.secondsUntilDue, seconds <= 60 * 60 {
+        } else if decision.isPausedByMedia, let meeting = decision.waitingForMeeting {
+            title = Meetings.isMeetingCandidate(meeting) ? "In call" : "Busy"
+        } else if let seconds = model.secondsUntilDue, seconds <= 60 * 60 {
             let minutes = max(1, Int(ceil(Double(seconds) / 60)))
             title = "\(minutes)m"
-        } else if decision.isFocusActive {
+        } else if model.isFocusActive {
             title = "Focus"
         }
-        if dotColor == nil, let warning = model.meetingWarning {
-            dotColor = NSColor.daylineAlert
-            if title.isEmpty { title = "\(Int(ceil(warning.occupiedHours)))h" }
-        }
-        if dotColor == nil, decision.phase != .dayOff, model.session == nil,
-           !model.settings.garmin.connected, !model.state.settings.showDemoData {
-            dotColor = NSColor.daylineWarm
+        if let warning = model.meetingWarning, title.isEmpty {
+            title = "\(Int(ceil(warning.occupiedHours)))h"
         }
         button.title = title.isEmpty ? "" : " " + title
         button.contentTintColor = .labelColor
@@ -325,18 +335,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             button.toolTip = baseTooltip
         }
 
-        if let dot = statusDot {
-            if let color = dotColor {
-                dot.isHidden = false
-                dot.layer?.backgroundColor = color.cgColor
-                dot.frame = NSRect(x: 12,
-                                   y: max(0, button.bounds.maxY - 8),
-                                   width: 5, height: 5)
-                dot.autoresizingMask = [.maxXMargin, .minYMargin]
-            } else {
-                dot.isHidden = true
-            }
+        button.image = menuBarIcon(decision: decision, warning: model.meetingWarning)
+        button.image?.isTemplate = true
+        button.imagePosition = .imageLeading
+    }
+
+    /// The dot said "something is wrong" from the moment the app launched.
+    /// A template icon can say what is actually happening: a session, a due
+    /// break, a warning, or how much of today's standing target is done.
+    private func menuBarIcon(decision: BreakDecision, warning: MeetingWarning?) -> NSImage? {
+        if let session = model.session {
+            let name = session.kind == .boxBreathing
+                ? "lungs.fill"
+                : (session.isPaused ? "pause.circle" : "timer")
+            return symbolIcon(name) ?? statusImage()
         }
+        if model.pendingConfirmation != nil { return symbolIcon("checkmark.circle") }
+        if decision.isDue { return symbolIcon("bell.fill") }
+        if warning != nil { return symbolIcon("exclamationmark.triangle.fill") }
+        if decision.phase == .dayOff { return statusImage() }
+        let targets = model.today?.targets ?? model.settings.targets
+        let moved = model.todayMetrics.movedMinutes
+        guard targets.standingMinutes > 0, moved > 0 else { return statusImage() }
+        return progressIcon(Double(moved) / Double(targets.standingMinutes))
+    }
+
+    private func symbolIcon(_ name: String) -> NSImage? {
+        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil) else {
+            return nil
+        }
+        image.isTemplate = true
+        image.size = NSSize(width: 16, height: 16)
+        return image
+    }
+
+    /// A 16 pt arc, drawn as a template so it follows the menu bar's
+    /// appearance. The track is faint; the completed part is solid.
+    private func progressIcon(_ fraction: Double) -> NSImage {
+        let side: CGFloat = 16
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { _ in
+            let center = NSPoint(x: side / 2, y: side / 2)
+            let radius: CGFloat = 5.6
+            let track = NSBezierPath()
+            track.appendArc(withCenter: center, radius: radius, startAngle: 0, endAngle: 360)
+            track.lineWidth = 1.4
+            NSColor.black.withAlphaComponent(0.28).setStroke()
+            track.stroke()
+            let done = min(1, max(0, fraction))
+            if done > 0.01 {
+                let arc = NSBezierPath()
+                arc.appendArc(withCenter: center, radius: radius,
+                              startAngle: 90, endAngle: 90 - 360 * done, clockwise: true)
+                arc.lineWidth = 2.2
+                arc.lineCapStyle = .round
+                NSColor.black.setStroke()
+                arc.stroke()
+            }
+            return true
+        }
+        image.isTemplate = true
+        return image
     }
 
     private func buildMenu() {
@@ -425,6 +483,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         NotificationCenter.default.addObserver(forName: .daylineHideOverlay, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.hideOverlay() }
         }
+        // A display added, removed or rearranged must not leave the overlay
+        // stretched over the old frame or missing a new screen.
+        NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
+                                               object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, !self.overlayWindows.isEmpty else { return }
+                self.hideOverlay()
+                self.showOverlay()
+            }
+        }
     }
 
     private func handleShow(_ value: String) {
@@ -512,12 +580,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             window.contentView = NSHostingView(rootView: MainWindowView().environmentObject(model).daylineTheme())
         case .reflection:
             window = makeWindow(title: "End of day", size: NSSize(width: 820, height: 760), route: route)
+            // The reflection content has a fixed two-column chart/card row.
+            window.minSize = NSSize(width: 780, height: 660)
             window.contentView = NSHostingView(rootView: ReflectionView().environmentObject(model).daylineTheme())
         case .settings:
             window = makeWindow(title: "Dayline Settings", size: NSSize(width: 900, height: 700), route: route)
+            // The widest settings controls need more than the generic minimum.
+            window.minSize = NSSize(width: 820, height: 640)
             window.contentView = NSHostingView(rootView: SettingsView().environmentObject(model).daylineTheme())
         case .checkIn:
             window = makeWindow(title: "How are you doing?", size: NSSize(width: 520, height: 680), route: route)
+            window.minSize = NSSize(width: 520, height: 620)
             window.contentView = NSHostingView(rootView: CheckInView().environmentObject(model).daylineTheme())
         case .journal, .plan, .summaries, .insight, .meetings, .session:
             return
@@ -555,8 +628,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             NSApp.activate(ignoringOtherApps: true)
             return
         }
-        let window = makeWindow(title: title, size: NSSize(width: 560, height: 660), route: .session)
-        window.styleMask = [.titled, .closable]
+        let window = makeWindow(title: title, size: NSSize(width: 560, height: 720), route: .session)
+        // Keep it resizable: a long exercise stacks the guidance card, the
+        // steps and the two button rows, and a fixed 660 pt window cut off the
+        // bottom row on smaller displays.
+        window.minSize = NSSize(width: 520, height: 520)
         window.identifier = NSUserInterfaceItemIdentifier("dayline.session")
         window.contentView = NSHostingView(rootView: SessionView().environmentObject(model).daylineTheme())
         window.delegate = self
@@ -575,6 +651,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         }
         let window = makeWindow(title: "Welcome to Dayline", size: NSSize(width: 620, height: 560),
                                 route: .journal)
+        // The onboarding layout is a fixed 620×560 composition; resizing it
+        // only clips the content or leaves dead space.
+        window.styleMask.remove(.resizable)
+        window.minSize = NSSize(width: 620, height: 560)
         window.identifier = NSUserInterfaceItemIdentifier("dayline.onboarding")
         window.contentView = NSHostingView(rootView: OnboardingView().environmentObject(model).daylineTheme())
         window.delegate = self
@@ -607,9 +687,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     private func showOverlay() {
         guard overlayWindows.isEmpty else { return }
-        for screen in NSScreen.screens {
-            let window = NSWindow(contentRect: screen.frame, styleMask: [.borderless],
-                                  backing: .buffered, defer: false)
+        for (index, screen) in NSScreen.screens.enumerated() {
+            let window = OverlayWindow(contentRect: screen.frame, styleMask: [.borderless],
+                                       backing: .buffered, defer: false)
             window.isOpaque = false
             window.isReleasedWhenClosed = false
             window.appearance = NSAppearance(named: .aqua)
@@ -619,8 +699,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             window.ignoresMouseEvents = false
             window.contentView = NSHostingView(rootView: BreakOverlayView().environmentObject(model).daylineTheme())
             window.setFrame(screen.frame, display: true)
-            window.orderFrontRegardless()
+            window.alphaValue = 0
+            if index == 0 {
+                // A borderless window is not key by default, so Esc, Return and
+                // VoiceOver never reached the card.
+                window.makeKeyAndOrderFront(nil)
+            } else {
+                window.orderFrontRegardless()
+            }
             overlayWindows.append(window)
+        }
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            for window in overlayWindows { window.alphaValue = 1 }
+        } else {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.25
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                for window in overlayWindows { window.animator().alphaValue = 1 }
+            }
         }
         NSApp.activate(ignoringOtherApps: true)
     }

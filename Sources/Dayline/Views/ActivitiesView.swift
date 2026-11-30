@@ -16,7 +16,10 @@ private final class ActivitiesUI: ObservableObject {
 /// length or the outcome, remove one, or add one that was never logged.
 struct ActivitiesView: View {
     @EnvironmentObject private var model: AppModel
-    @StateObject private var ui = ActivitiesUI.shared
+    /// The clock publishes separately so this screen redraws every second
+    /// only when it shows live time, not on the model's 10-second tick.
+    @ObservedObject private var clock = AppModel.shared.clock
+    @ObservedObject private var ui = ActivitiesUI.shared
 
     private var dayKey: String { model.activitiesDayKey }
     private var date: Date { DayKey.date(from: dayKey) ?? model.now }
@@ -58,9 +61,13 @@ struct ActivitiesView: View {
                             draftEditor(draft)
                         }
                         if items.isEmpty {
-                            Text("Nothing logged on this day.")
-                                .font(.system(size: 12)).foregroundStyle(DL.muted)
-                                .padding(.vertical, 8)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("Nothing logged on this day.")
+                                    .font(.system(size: 12)).foregroundStyle(DL.muted)
+                                Text("Add an activity above and it will appear here.")
+                                    .font(.system(size: 11)).foregroundStyle(DL.faint)
+                            }
+                            .padding(.vertical, 8)
                         } else {
                             columnTitles
                             ForEach(items) { item in
@@ -181,6 +188,7 @@ struct ActivitiesView: View {
     private func minutesField(_ value: Binding<Int>) -> some View {
         TextField("", value: value, format: .number)
             .textFieldStyle(.plain)
+            .accessibilityLabel("Minutes")
             .multilineTextAlignment(.center)
             .font(.system(size: 12.5, design: .monospaced))
             .frame(width: 62)

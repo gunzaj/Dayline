@@ -88,20 +88,6 @@ public enum BreakKind: String, Codable, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    public var isMovement: Bool {
-        switch self {
-        case .boxBreathing, .lunch: return false
-        default: return true
-        }
-    }
-
-    public var isStanding: Bool {
-        switch self {
-        case .standingBlock, .walkingPad, .lunch: return true
-        default: return false
-        }
-    }
-
     public var countsAsBreak: Bool {
         switch self {
         case .lunch, .standingBlock: return false
@@ -218,6 +204,22 @@ public struct CustomEquipment: Codable, Identifiable, Hashable, Sendable {
         self.countsAsStanding = countsAsStanding
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case id, name, enabled, minutes, countsAsStanding
+    }
+
+    /// Property defaults do not apply to missing keys, and a zero from a
+    /// hand-edited file would otherwise produce a zero-length activity.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let fallback = CustomEquipment(name: "Activity")
+        self.init(id: (try? c.decode(String.self, forKey: .id)) ?? fallback.id,
+                  name: (try? c.decode(String.self, forKey: .name)) ?? fallback.name,
+                  enabled: (try? c.decode(Bool.self, forKey: .enabled)) ?? fallback.enabled,
+                  minutes: (try? c.decode(Int.self, forKey: .minutes)) ?? fallback.minutes,
+                  countsAsStanding: (try? c.decode(Bool.self, forKey: .countsAsStanding)) ?? fallback.countsAsStanding)
+    }
+
     /// The id of the activity this equipment contributes to the exercise list.
     public var exerciseID: String { "custom-" + id }
 
@@ -254,6 +256,19 @@ public struct BreathPattern: Codable, Hashable, Sendable {
         self.hold = max(1, hold)
         self.exhale = max(1, exhale)
         self.holdAfterExhale = max(1, holdAfterExhale)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case inhale, hold, exhale, holdAfterExhale
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let fallback = BreathPattern.box
+        self.init(inhale: (try? c.decode(Int.self, forKey: .inhale)) ?? fallback.inhale,
+                  hold: (try? c.decode(Int.self, forKey: .hold)) ?? fallback.hold,
+                  exhale: (try? c.decode(Int.self, forKey: .exhale)) ?? fallback.exhale,
+                  holdAfterExhale: (try? c.decode(Int.self, forKey: .holdAfterExhale)) ?? fallback.holdAfterExhale)
     }
 
     public static let box = BreathPattern()
@@ -311,6 +326,16 @@ public struct IntervalPattern: Codable, Hashable, Sendable {
         self.work = max(1, work)
         self.rest = max(1, rest)
         self.rounds = max(1, rounds)
+    }
+
+    private enum CodingKeys: String, CodingKey { case work, rest, rounds }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let fallback = IntervalPattern.balance
+        self.init(work: (try? c.decode(Int.self, forKey: .work)) ?? fallback.work,
+                  rest: (try? c.decode(Int.self, forKey: .rest)) ?? fallback.rest,
+                  rounds: (try? c.decode(Int.self, forKey: .rounds)) ?? fallback.rounds)
     }
 
     public static let balance = IntervalPattern()
@@ -576,8 +601,28 @@ public struct CalendarEvent: Codable, Identifiable, Hashable, Sendable {
         self.calendarTitle = calendarTitle
     }
 
-    /// Events that actually block a break.
-    public var blocksTime: Bool { !isAllDay && isBusy && !isDeclined }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = (try? c.decode(String.self, forKey: .title)) ?? ""
+        start = try c.decode(Date.self, forKey: .start)
+        end = try c.decode(Date.self, forKey: .end)
+        isAllDay = (try? c.decode(Bool.self, forKey: .isAllDay)) ?? false
+        isBusy = (try? c.decode(Bool.self, forKey: .isBusy)) ?? true
+        isDeclined = (try? c.decode(Bool.self, forKey: .isDeclined)) ?? false
+        attendeeCount = try? c.decode(Int.self, forKey: .attendeeCount)
+        otherAttendeeCount = try? c.decode(Int.self, forKey: .otherAttendeeCount)
+        myResponse = try? c.decode(MeetingResponse.self, forKey: .myResponse)
+        isCancelled = try? c.decode(Bool.self, forKey: .isCancelled)
+        isRecurring = (try? c.decode(Bool.self, forKey: .isRecurring)) ?? false
+        calendarID = (try? c.decode(String.self, forKey: .calendarID)) ?? ""
+        calendarTitle = (try? c.decode(String.self, forKey: .calendarTitle)) ?? ""
+    }
+
+    /// Events that actually block a break. A cancelled event is not busy, even
+    /// if the calendar still reports it as such; `Meetings` already excludes it
+    /// and the two views must agree.
+    public var blocksTime: Bool { !isAllDay && isBusy && !isDeclined && !(isCancelled ?? false) }
 
     public var minutes: Int { TimeRange.minutesBetween(start, end) }
     public var range: TimeRange { TimeRange(start: start, end: end) }
@@ -605,6 +650,16 @@ public struct DayTargets: Codable, Hashable, Sendable {
         self.breathing = breathing
         self.lunchMinutes = lunchMinutes
         self.reflection = reflection
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = DayTargets()
+        standingMinutes = (try? c.decode(Int.self, forKey: .standingMinutes)) ?? d.standingMinutes
+        breaks = (try? c.decode(Int.self, forKey: .breaks)) ?? d.breaks
+        breathing = (try? c.decode(Int.self, forKey: .breathing)) ?? d.breathing
+        lunchMinutes = (try? c.decode(Int.self, forKey: .lunchMinutes)) ?? d.lunchMinutes
+        reflection = (try? c.decode(Int.self, forKey: .reflection)) ?? d.reflection
     }
 }
 
@@ -688,8 +743,52 @@ public struct WorkDay: Codable, Identifiable, Hashable, Sendable {
         _ = date
     }
 
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        dayKey = try c.decode(String.self, forKey: .dayKey)
+        id = (try? c.decode(String.self, forKey: .id)) ?? "day-" + dayKey
+        start = try? c.decode(Date.self, forKey: .start)
+        end = try? c.decode(Date.self, forKey: .end)
+        startSource = try? c.decode(DayEdgeSource.self, forKey: .startSource)
+        endSource = try? c.decode(DayEdgeSource.self, forKey: .endSource)
+        isOff = (try? c.decode(Bool.self, forKey: .isOff)) ?? false
+        targets = (try? c.decode(DayTargets.self, forKey: .targets)) ?? DayTargets()
+        seatedMinutes = (try? c.decode(Int.self, forKey: .seatedMinutes)) ?? 0
+        seatedSince = try? c.decode(Date.self, forKey: .seatedSince)
+        longestSeatedMinutes = (try? c.decode(Int.self, forKey: .longestSeatedMinutes)) ?? 0
+        standingMinutes = (try? c.decode(Int.self, forKey: .standingMinutes)) ?? 0
+        walkingMinutes = (try? c.decode(Int.self, forKey: .walkingMinutes)) ?? 0
+        idleStandingMinutes = try? c.decode(Int.self, forKey: .idleStandingMinutes)
+        lunchMinutes = (try? c.decode(Int.self, forKey: .lunchMinutes)) ?? 0
+        meetingMinutes = (try? c.decode(Int.self, forKey: .meetingMinutes)) ?? 0
+        longestBackToBackMinutes = (try? c.decode(Int.self, forKey: .longestBackToBackMinutes)) ?? 0
+        lunchSkipped = (try? c.decode(Bool.self, forKey: .lunchSkipped)) ?? false
+        nextBreakDue = try? c.decode(Date.self, forKey: .nextBreakDue)
+        escalationStep = (try? c.decode(Int.self, forKey: .escalationStep)) ?? 0
+        snoozeCount = (try? c.decode(Int.self, forKey: .snoozeCount)) ?? 0
+        snoozedUntil = try? c.decode(Date.self, forKey: .snoozedUntil)
+        suggestedExerciseID = try? c.decode(String.self, forKey: .suggestedExerciseID)
+        lastBreakKind = try? c.decode(BreakKind.self, forKey: .lastBreakKind)
+        lastBreakEnd = try? c.decode(Date.self, forKey: .lastBreakEnd)
+        longBlockHandledAt = try? c.decode(Date.self, forKey: .longBlockHandledAt)
+        windDownPromptedAt = try? c.decode(Date.self, forKey: .windDownPromptedAt)
+        wrapUpPromptedAt = try? c.decode(Date.self, forKey: .wrapUpPromptedAt)
+        focusUntil = try? c.decode(Date.self, forKey: .focusUntil)
+        focusMinutes = try? c.decode(Int.self, forKey: .focusMinutes)
+        extendedUntil = try? c.decode(Date.self, forKey: .extendedUntil)
+        lastExerciseID = try? c.decode(String.self, forKey: .lastExerciseID)
+    }
+
     public var isRunning: Bool { start != nil && end == nil }
     public var isFinished: Bool { end != nil }
+
+    /// Forget snoozes after a break is handled, a day restarts, or a skip is
+    /// recorded. One place, so "I still have a snooze" cannot survive a reset
+    /// through a path that forgot to clear the second field.
+    public mutating func clearSnooze() {
+        snoozeCount = 0
+        snoozedUntil = nil
+    }
 
     /// True when the day carries anything beyond an untouched record with its
     /// targets. Deleting the last activity can leave such a record behind, and
@@ -706,15 +805,49 @@ public enum BreakOutcome: String, Codable, Sendable {
 }
 
 public enum SkipReason: String, Codable, CaseIterable, Identifiable, Sendable {
-    case busy = "Busy"
-    case notFeelingIt = "Not feeling it"
-    case alreadyMoved = "Already moved"
-    case ateAtDesk = "Ate at desk"
-    case unconfirmed = "Not confirmed"
+    // Stable storage keys. The old raw values were the menu labels, so editing
+    // the copy broke decoding of every stored skip. The label moved to
+    // `label`, and `init(from:)` still reads the old label for existing files.
+    case busy
+    case notFeelingIt
+    case alreadyMoved
+    case ateAtDesk
+    case unconfirmed
 
     public var id: String { rawValue }
 
-    /// Reasons offered in the skip menu. Lunch and expiry have their own paths.
+    public var label: String {
+        switch self {
+        case .busy: return "Busy"
+        case .notFeelingIt: return "Not feeling it"
+        case .alreadyMoved: return "Already moved"
+        case .ateAtDesk: return "Ate at desk"
+        case .unconfirmed: return "Not confirmed"
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer().decode(String.self)
+        if let reason = Self(rawValue: value) {
+            self = reason
+            return
+        }
+        // 1.2 and earlier stored the display label.
+        if let legacy = Self.allCases.first(where: { $0.label == value }) {
+            self = legacy
+            return
+        }
+        throw DecodingError.dataCorruptedError(in: try decoder.singleValueContainer(),
+                                               debugDescription: "Unknown skip reason \(value)")
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    /// Reasons offered in the skip menu. Lunch has its own menu, and an
+    /// expired confirmation must never be offered as a manual choice.
     public static var offered: [SkipReason] {
         [.busy, .notFeelingIt, .alreadyMoved]
     }
@@ -785,20 +918,28 @@ public struct BreakEvent: Codable, Identifiable, Hashable, Sendable {
         plannedAt = try c.decode(Date.self, forKey: .plannedAt)
         // Fields added after the first release must not make an older activity
         // undecodable: losing the whole record would also lose its minutes.
-        kind = (try? c.decode(BreakKind.self, forKey: .kind)) ?? .standUpStretch
+        let storedKind = try? c.decode(BreakKind.self, forKey: .kind)
+        // A kind this version does not know must still credit its full window.
+        // `.custom` is the neutral label and can be told to count in full.
+        kind = storedKind ?? .custom
         escalationStep = (try? c.decode(Int.self, forKey: .escalationStep)) ?? 0
         startedAt = try? c.decode(Date.self, forKey: .startedAt)
         endedAt = try? c.decode(Date.self, forKey: .endedAt)
-        outcome = (try? c.decode(BreakOutcome.self, forKey: .outcome)) ?? .planned
-        skipReason = try? c.decode(SkipReason.self, forKey: .skipReason)
-        verifiedBy = try? c.decode(VerifiedBy.self, forKey: .verifiedBy)
         minutes = (try? c.decode(Int.self, forKey: .minutes)) ?? 0
         needsConfirmation = (try? c.decode(Bool.self, forKey: .needsConfirmation)) ?? false
+        // An unknown outcome must not make confirmed minutes disappear. If the
+        // record carries an end and minutes, treat it as done — unless it was
+        // still waiting for the user's confirmation, which is never credited.
+        outcome = (try? c.decode(BreakOutcome.self, forKey: .outcome))
+            ?? ((endedAt != nil && minutes > 0 && !needsConfirmation) ? .done : .planned)
+        skipReason = try? c.decode(SkipReason.self, forKey: .skipReason)
+        verifiedBy = try? c.decode(VerifiedBy.self, forKey: .verifiedBy)
         sourceEventID = try? c.decode(String.self, forKey: .sourceEventID)
         pausedSeconds = try? c.decode(TimeInterval.self, forKey: .pausedSeconds)
         isManual = (try? c.decode(Bool.self, forKey: .isManual)) ?? false
         title = try? c.decode(String.self, forKey: .title)
-        countsAsStanding = try? c.decode(Bool.self, forKey: .countsAsStanding)
+        countsAsStanding = (try? c.decode(Bool.self, forKey: .countsAsStanding))
+            ?? (storedKind == nil ? true : nil)
     }
 
     public var isDone: Bool { outcome == .done }
@@ -815,9 +956,12 @@ public struct BreakEvent: Codable, Identifiable, Hashable, Sendable {
     }
 
     public var confirmationMinutes: Int {
-        guard let startedAt, let endedAt else { return minutes }
-        return SessionTiming.confirmedMinutes(startedAt: startedAt, endedAt: endedAt,
-                                              pausedSeconds: pausedSeconds ?? 0)
+        guard let startedAt, let endedAt else { return max(0, minutes) }
+        // The stored window wins: a record whose timestamps and minutes
+        // disagree must not show more time than it will credit.
+        let computed = SessionTiming.confirmedMinutes(startedAt: startedAt, endedAt: endedAt,
+                                                      pausedSeconds: pausedSeconds ?? 0)
+        return max(0, min(minutes, computed))
     }
 
     public func confirmationPrompt() -> String {
@@ -841,43 +985,6 @@ extension BreakKind {
 
 /// Single place where confirmed minutes reach a day's counters.
 public enum BreakAccount {
-    /// Add the confirmed window to the day. Standing and walking share one
-    /// moving bucket; walking is never added on top of it.
-    public static func credit(minutes: Int, kind: BreakKind,
-                              countsAsStanding: Bool? = nil,
-                              to day: inout WorkDay) {
-        guard minutes > 0 else { return }
-        switch kind {
-        case .standingBlock, .walkingPad, .balanceBoard:
-            day.standingMinutes += minutes
-        case .lunch:
-            day.lunchMinutes += minutes
-        case .custom:
-            day.standingMinutes += countsAsStanding == true ? minutes : max(1, minutes / 2)
-        case .boxBreathing, .squats, .standUpStretch, .matMobility, .gripSets:
-            day.standingMinutes += max(1, minutes / 2)
-        }
-    }
-
-    /// Remove a previously credited entry, e.g. when the user deletes a
-    /// mistaken manual session. Counters never go below zero.
-    public static func revert(minutes: Int, kind: BreakKind,
-                              countsAsStanding: Bool? = nil,
-                              from day: inout WorkDay) {
-        guard minutes > 0 else { return }
-        switch kind {
-        case .standingBlock, .walkingPad, .balanceBoard:
-            day.standingMinutes = max(0, day.standingMinutes - minutes)
-        case .lunch:
-            day.lunchMinutes = max(0, day.lunchMinutes - minutes)
-        case .custom:
-            let credited = countsAsStanding == true ? minutes : max(1, minutes / 2)
-            day.standingMinutes = max(0, day.standingMinutes - credited)
-        case .boxBreathing, .squats, .standUpStretch, .matMobility, .gripSets:
-            day.standingMinutes = max(0, day.standingMinutes - max(1, minutes / 2))
-        }
-    }
-
     /// Re-derive a day's totals from its finished activities. Used after an
     /// activity is added, edited or removed so the counters always agree with
     /// the list, and so nothing can be credited twice.
@@ -906,256 +1013,6 @@ public enum BreakAccount {
         day.lunchSkipped = breaks.contains {
             $0.kind == .lunch && $0.outcome == .skipped && $0.skipReason == .ateAtDesk
         }
-    }
-}
-
-// MARK: - Health
-
-public struct HealthSample: Codable, Identifiable, Hashable, Sendable {
-    public var id: String
-    public var at: Date
-    public var stress: Int?
-    public var bodyBattery: Int?
-    public var steps: Int?
-    public var heartRate: Int?
-
-    public init(id: String = IDGen.make("hs"), at: Date, stress: Int? = nil,
-                bodyBattery: Int? = nil, steps: Int? = nil, heartRate: Int? = nil) {
-        self.id = id
-        self.at = at
-        self.stress = stress
-        self.bodyBattery = bodyBattery
-        self.steps = steps
-        self.heartRate = heartRate
-    }
-}
-
-public struct DailyHealth: Codable, Identifiable, Hashable, Sendable {
-    public var id: String
-    public var dayKey: String
-    public var sleepScore: Int?
-    public var sleepMinutes: Int?
-    public var hrvStatus: String?
-    public var bodyBatteryWake: Int?
-    public var restingHeartRate: Int?
-    public var stressAverage: Int?
-    public var bodyBatteryEnd: Int?
-    /// The day's total, not one interval's count.
-    public var steps: Int?
-
-    public init(id: String = IDGen.make("dh"), dayKey: String, sleepScore: Int? = nil,
-                sleepMinutes: Int? = nil, hrvStatus: String? = nil,
-                bodyBatteryWake: Int? = nil, restingHeartRate: Int? = nil,
-                stressAverage: Int? = nil, bodyBatteryEnd: Int? = nil,
-                steps: Int? = nil) {
-        self.id = id
-        self.dayKey = dayKey
-        self.sleepScore = sleepScore
-        self.sleepMinutes = sleepMinutes
-        self.hrvStatus = hrvStatus
-        self.bodyBatteryWake = bodyBatteryWake
-        self.restingHeartRate = restingHeartRate
-        self.stressAverage = stressAverage
-        self.bodyBatteryEnd = bodyBatteryEnd
-        self.steps = steps
-    }
-}
-
-public struct HealthSnapshot: Codable, Equatable, Sendable {
-    public var stress: Int?
-    public var bodyBattery: Int?
-    public var steps: Int?
-    public var heartRate: Int?
-    public var sleepScore: Int?
-    public var sleepMinutes: Int?
-    public var hrvStatus: String?
-    public var bodyBatteryWake: Int?
-    public var lastSyncedAt: Date?
-    public var lastDeviceSync: String?
-    public var warnings: [String]
-    public var isOffline: Bool
-
-    public init(stress: Int? = nil, bodyBattery: Int? = nil, steps: Int? = nil,
-                heartRate: Int? = nil, sleepScore: Int? = nil, sleepMinutes: Int? = nil,
-                hrvStatus: String? = nil, bodyBatteryWake: Int? = nil,
-                lastSyncedAt: Date? = nil, lastDeviceSync: String? = nil,
-                warnings: [String] = [], isOffline: Bool = true) {
-        self.stress = stress
-        self.bodyBattery = bodyBattery
-        self.steps = steps
-        self.heartRate = heartRate
-        self.sleepScore = sleepScore
-        self.sleepMinutes = sleepMinutes
-        self.hrvStatus = hrvStatus
-        self.bodyBatteryWake = bodyBatteryWake
-        self.lastSyncedAt = lastSyncedAt
-        self.lastDeviceSync = lastDeviceSync
-        self.warnings = warnings
-        self.isOffline = isOffline
-    }
-}
-
-// MARK: - Mood
-
-public enum MoodQuadrant: String, Codable, CaseIterable, Identifiable, Sendable {
-    case tenseWired = "tense"
-    case energizedFocused = "energized"
-    case drainedFlat = "drained"
-    case calmContent = "calm"
-
-    public var id: String { rawValue }
-
-    public var name: String {
-        switch self {
-        case .tenseWired: return "Tense · wired"
-        case .energizedFocused: return "Energized · focused"
-        case .drainedFlat: return "Drained · flat"
-        case .calmContent: return "Calm · content"
-        }
-    }
-
-    public var shortName: String {
-        switch self {
-        case .tenseWired: return "Tense"
-        case .energizedFocused: return "Energized"
-        case .drainedFlat: return "Drained"
-        case .calmContent: return "Calm"
-        }
-    }
-
-    public var words: [String] {
-        switch self {
-        case .tenseWired: return ["Tense", "Wired", "Anxious", "Irritated", "Frustrated", "Overwhelmed"]
-        case .energizedFocused: return ["Focused", "Upbeat", "Sharp", "Motivated", "Driven", "Engaged"]
-        case .drainedFlat: return ["Drained", "Flat", "Foggy", "Weary", "Sluggish", "Detached"]
-        case .calmContent: return ["Calm", "Content", "Steady", "Settled", "Relaxed", "At ease"]
-        }
-    }
-
-    public static func quadrant(energy: Int, mood: Int) -> MoodQuadrant {
-        switch (energy >= 3, mood >= 3) {
-        case (true, true): return .energizedFocused
-        case (true, false): return .tenseWired
-        case (false, true): return .calmContent
-        case (false, false): return .drainedFlat
-        }
-    }
-
-    /// Closeness to a corner of the grid, 1...2.5. Used to fade heat-map cells.
-    public static func intensity(energy: Int, mood: Int) -> Double {
-        abs(Double(energy) - 2.5) + abs(Double(mood) - 2.5)
-    }
-}
-
-public enum CheckInSource: String, Codable, Sendable {
-    case morning, afterLunch, reflection, manual
-}
-
-public struct CheckIn: Codable, Identifiable, Hashable, Sendable {
-    public var id: String
-    public var at: Date
-    public var energy: Int
-    public var mood: Int
-    public var quadrant: MoodQuadrant
-    public var word: String
-    public var note: String
-    public var source: CheckInSource
-
-    public init(id: String = IDGen.make("checkin"), at: Date, energy: Int, mood: Int,
-                word: String, note: String = "", source: CheckInSource) {
-        self.id = id
-        self.at = at
-        self.energy = max(1, min(4, energy))
-        self.mood = max(1, min(4, mood))
-        self.quadrant = MoodQuadrant.quadrant(energy: self.energy, mood: self.mood)
-        self.word = word
-        self.note = note
-        self.source = source
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(String.self, forKey: .id)
-        at = try c.decode(Date.self, forKey: .at)
-        energy = max(1, min(4, try c.decode(Int.self, forKey: .energy)))
-        mood = max(1, min(4, try c.decode(Int.self, forKey: .mood)))
-        quadrant = MoodQuadrant.quadrant(energy: energy, mood: mood)
-        word = (try? c.decode(String.self, forKey: .word)) ?? ""
-        note = (try? c.decode(String.self, forKey: .note)) ?? ""
-        source = (try? c.decode(CheckInSource.self, forKey: .source)) ?? .morning
-    }
-}
-
-// MARK: - Journal
-
-public enum JournalKind: String, Codable, Sendable {
-    case free, reflection
-}
-
-public struct PromptAnswer: Codable, Identifiable, Hashable, Sendable {
-    public var id: String
-    public var prompt: String
-    public var answer: String
-
-    public init(id: String = IDGen.make("answer"), prompt: String, answer: String) {
-        self.id = id
-        self.prompt = prompt
-        self.answer = answer
-    }
-}
-
-/// A snapshot of the day around a journal entry, captured at write time.
-public struct EntryContext: Codable, Hashable, Sendable {
-    public var stress: Int?
-    public var bodyBattery: Int?
-    public var breaksToday: Int
-    public var standingMinutes: Int
-    public var meetingHours: Double
-    public var lastMeetingTitle: String?
-    public var lastMeetingMinutes: Int?
-    public var nextMeetingTitle: String?
-    public var nextMeetingMinutes: Int?
-    public var note: String?
-
-    public init(stress: Int? = nil, bodyBattery: Int? = nil, breaksToday: Int = 0,
-                standingMinutes: Int = 0, meetingHours: Double = 0,
-                lastMeetingTitle: String? = nil, lastMeetingMinutes: Int? = nil,
-                nextMeetingTitle: String? = nil, nextMeetingMinutes: Int? = nil,
-                note: String? = nil) {
-        self.stress = stress
-        self.bodyBattery = bodyBattery
-        self.breaksToday = breaksToday
-        self.standingMinutes = standingMinutes
-        self.meetingHours = meetingHours
-        self.lastMeetingTitle = lastMeetingTitle
-        self.lastMeetingMinutes = lastMeetingMinutes
-        self.nextMeetingTitle = nextMeetingTitle
-        self.nextMeetingMinutes = nextMeetingMinutes
-        self.note = note
-    }
-}
-
-public struct JournalEntry: Codable, Identifiable, Hashable, Sendable {
-    public var id: String
-    public var at: Date
-    public var kind: JournalKind
-    public var text: String
-    public var promptAnswers: [PromptAnswer]
-    public var checkInID: String?
-    public var context: EntryContext
-    public var tags: [String]
-
-    public init(id: String = IDGen.make("entry"), at: Date, kind: JournalKind, text: String,
-                promptAnswers: [PromptAnswer] = [], checkInID: String? = nil,
-                context: EntryContext = EntryContext(), tags: [String] = []) {
-        self.id = id
-        self.at = at
-        self.kind = kind
-        self.text = text
-        self.promptAnswers = promptAnswers
-        self.checkInID = checkInID
-        self.context = context
-        self.tags = tags
     }
 }
 
@@ -1329,7 +1186,7 @@ public struct StandingSuggestion: Identifiable, Hashable, Sendable {
         self.leadMinutes = leadMinutes
     }
 
-    public var minutesBefore: Int { min(2, leadMinutes) }
+    public var minutesBefore: Int { max(0, leadMinutes) }
     public var suggestAt: Date { event.start.adding(minutes: -minutesBefore) }
 
     public func isActive(at date: Date) -> Bool {
@@ -1414,11 +1271,24 @@ public struct LiveSession: Codable, Equatable, Sendable {
 /// Decodes one element, returning `nil` instead of failing the whole array.
 /// Used so a single unknown enum value or malformed date cannot erase a year
 /// of records.
-private struct LossyDecoded<T: Decodable>: Decodable {
+struct LossyDecoded<T: Decodable>: Decodable {
     let value: T?
     init(from decoder: Decoder) throws {
         value = try? T(from: decoder)
     }
+}
+
+/// Keeps the last record for each identity. A partially restored or
+/// hand-edited file can hold two records with the same key; `first`-based
+/// lookups then edit one while summaries count both.
+private func deduplicated<T>(_ items: [T], by key: (T) -> String) -> [T] {
+    var seen = Set<String>()
+    var kept: [T] = []
+    kept.reserveCapacity(items.count)
+    for item in items.reversed() where seen.insert(key(item)).inserted {
+        kept.append(item)
+    }
+    return kept.reversed()
 }
 
 public struct AppState: Codable, Sendable {
@@ -1451,6 +1321,9 @@ public struct AppState: Codable, Sendable {
     public var lastWeeklyInsightAt: Date?
     public var lastWeeklyInsightWeek: String?
     public var lastBackupAt: Date?
+    /// Records that could not be decoded from the file this state came from.
+    /// Not persisted. Store uses it to keep a copy before the next save.
+    public private(set) var loadDropCount: Int
 
     public init(settings: AppSettings = AppSettings()) {
         // 4: meeting analysis, detected calls and frozen weekly history.
@@ -1478,6 +1351,7 @@ public struct AppState: Codable, Sendable {
         self.lastWeeklyInsightAt = nil
         self.lastWeeklyInsightWeek = nil
         self.lastBackupAt = nil
+        self.loadDropCount = 0
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -1493,37 +1367,46 @@ public struct AppState: Codable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = AppState()
         version = (try? c.decode(Int.self, forKey: .version)) ?? d.version
-        settings = (try? c.decode(AppSettings.self, forKey: .settings)) ?? d.settings
+        // Numeric settings are free-form in the UI and hand-editable on disk.
+        // Repair them once on load so no code path sees an impossible range.
+        settings = ((try? c.decode(AppSettings.self, forKey: .settings)) ?? d.settings).clamped()
 
-        func lossyArray<T: Decodable>(_ type: T.Type, _ key: CodingKeys) throws -> [T] {
-            guard c.contains(key) else { return [] }
-            return try c.decode([LossyDecoded<T>].self, forKey: key).compactMap(\.value)
+        // A wrong-shaped collection costs that collection, not the file. One
+        // bad top-level array must never send the whole state to the backup.
+        var drops = 0
+        func lossyArray<T: Decodable>(_ type: T.Type, _ key: CodingKeys) -> [T] {
+            guard c.contains(key),
+                  let decoded = try? c.decode([LossyDecoded<T>].self, forKey: key) else { return [] }
+            let values = decoded.compactMap(\.value)
+            drops += decoded.count - values.count
+            return values
         }
 
-        days = try lossyArray(WorkDay.self, .days)
-        breaks = try lossyArray(BreakEvent.self, .breaks)
-        checkIns = try lossyArray(CheckIn.self, .checkIns)
-        journal = try lossyArray(JournalEntry.self, .journal)
-        insights = try lossyArray(Insight.self, .insights)
-        healthDaily = try lossyArray(DailyHealth.self, .healthDaily)
-        healthSamples = try lossyArray(HealthSample.self, .healthSamples)
-        offDays = try lossyArray(String.self, .offDays)
-        dismissedStandingEventIDs = try lossyArray(String.self, .dismissedStandingEventIDs)
-        talkSessions = try lossyArray(TalkSession.self, .talkSessions)
-        lastGarminWarnings = try lossyArray(String.self, .lastGarminWarnings)
+        days = lossyArray(WorkDay.self, .days)
+        breaks = lossyArray(BreakEvent.self, .breaks)
+        checkIns = lossyArray(CheckIn.self, .checkIns)
+        journal = lossyArray(JournalEntry.self, .journal)
+        insights = lossyArray(Insight.self, .insights)
+        healthDaily = lossyArray(DailyHealth.self, .healthDaily)
+        healthSamples = lossyArray(HealthSample.self, .healthSamples)
+        offDays = lossyArray(String.self, .offDays)
+        dismissedStandingEventIDs = lossyArray(String.self, .dismissedStandingEventIDs)
+        talkSessions = lossyArray(TalkSession.self, .talkSessions)
+        lastGarminWarnings = lossyArray(String.self, .lastGarminWarnings)
 
-        if c.contains(.calendarSnapshots) {
-            let raw = try c.decode([String: [LossyDecoded<CalendarEvent>]].self, forKey: .calendarSnapshots)
-            calendarSnapshots = raw.mapValues { $0.compactMap(\.value) }
-        } else {
-            calendarSnapshots = [:]
+        let snapshotMap = try? c.decode([String: [LossyDecoded<CalendarEvent>]].self,
+                                        forKey: .calendarSnapshots)
+        calendarSnapshots = snapshotMap?.mapValues { $0.compactMap(\.value) } ?? [:]
+        if let snapshotMap {
+            drops += snapshotMap.values.reduce(0) { $0 + ($1.count - $1.compactMap(\.value).count) }
         }
-        if c.contains(.meetingWeeks) {
-            let raw = try c.decode([String: LossyDecoded<MeetingWeekStats>].self, forKey: .meetingWeeks)
-            meetingWeeks = raw.compactMapValues(\.value)
-        } else {
-            meetingWeeks = [:]
+        let weekMap = try? c.decode([String: LossyDecoded<MeetingWeekStats>].self,
+                                    forKey: .meetingWeeks)
+        meetingWeeks = weekMap?.compactMapValues(\.value) ?? [:]
+        if let weekMap {
+            drops += weekMap.values.filter { $0.value == nil }.count
         }
+        loadDropCount = drops
 
         activeTalkSession = try? c.decode(TalkSession.self, forKey: .activeTalkSession)
         liveSession = try? c.decode(LiveSession.self, forKey: .liveSession)
@@ -1543,6 +1426,19 @@ public struct AppState: Codable, Sendable {
         if version < 2 { version = 2 }
         if version < 3 { version = 3 }
         if version < 4 { version = 4 }
+
+        // One record per identity. Without this a duplicated day key makes
+        // `day(_:)` edit one copy while `rebuild` credits both.
+        days = deduplicated(days, by: \.dayKey)
+        breaks = deduplicated(breaks.filter { !$0.id.isEmpty }, by: \.id)
+        checkIns = deduplicated(checkIns, by: \.id)
+        journal = deduplicated(journal, by: \.id)
+        insights = deduplicated(insights, by: \.id)
+        healthDaily = deduplicated(healthDaily, by: \.dayKey)
+        healthSamples = deduplicated(healthSamples, by: \.id)
+        talkSessions = deduplicated(talkSessions, by: \.id)
+        offDays = Array(Set(offDays))
+        dismissedStandingEventIDs = Array(Set(dismissedStandingEventIDs))
     }
 
     // MARK: Lookups
@@ -1599,14 +1495,26 @@ public struct AppState: Codable, Sendable {
     public mutating func setPlanEvents(_ events: [CalendarEvent], for dayKey: String) {
         if calendarSnapshots[dayKey] == events { return }
         calendarSnapshots[dayKey] = events
-        // Keep roughly 15 months of calendar snapshots.
+        // Keep roughly 15 months of calendar snapshots, bounded by the stored
+        // keys rather than today: a backfill or a clock jump must not leave a
+        // map that can only grow.
         if calendarSnapshots.count > 460 {
-            let cutoff = DayKey.make(Date().adding(days: -450))
-            calendarSnapshots = calendarSnapshots.filter { $0.key >= cutoff }
+            let keep = Set(calendarSnapshots.keys.sorted(by: >).prefix(460))
+            calendarSnapshots = calendarSnapshots.filter { keep.contains($0.key) }
         }
     }
 
     public func isOffDay(_ dayKey: String) -> Bool {
         offDays.contains(dayKey) || (day(dayKey)?.isOff ?? false)
+    }
+
+    /// Whether a day was actually worked, when the record can say so. `nil`
+    /// means there is no record and the configured weekly schedule is the only
+    /// guide. Historical days must not flip when the workweek is edited.
+    public func recordedWorkday(_ dayKey: String) -> Bool? {
+        guard let day = day(dayKey) else { return nil }
+        if day.isOff { return false }
+        if day.start != nil { return true }
+        return nil
     }
 }

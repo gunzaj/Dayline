@@ -55,6 +55,12 @@ def num(value):
         return None
 
 
+def non_negative(value):
+    """Garmin uses negative sentinels for "no reading" and "activity"."""
+    n = num(value)
+    return n if n is not None and n >= 0 else None
+
+
 def series(raw, wanted_index=1):
     """Garmin returns arrays like [[timestamp, value, ...], ...]."""
     out = []
@@ -161,10 +167,10 @@ def fetch(tokens, days_back=0):
             "hrvStatus": hrv_summary.get("status"),
             # The first reading of the day is the value on waking.
             "bodyBatteryWake": battery_points[0][1] if battery_points else None,
-            "restingHeartRate": num(stats.get("restingHeartRate")),
-            "stressAverage": num(stats.get("averageStressLevel")),
-            "bodyBatteryEnd": num(stats.get("bodyBatteryMostRecentValue")),
-            "steps": num(stats.get("totalSteps")),
+            "restingHeartRate": non_negative(stats.get("restingHeartRate")),
+            "stressAverage": non_negative(stats.get("averageStressLevel")),
+            "bodyBatteryEnd": non_negative(stats.get("bodyBatteryMostRecentValue")),
+            "steps": non_negative(stats.get("totalSteps")),
         })
 
     # Return the in-memory session: the library refreshes tokens during the

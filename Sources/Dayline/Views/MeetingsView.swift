@@ -13,7 +13,7 @@ final class MeetingsUI: ObservableObject {
 /// exceptions that were left out.
 struct MeetingsView: View {
     @EnvironmentObject private var model: AppModel
-    @StateObject private var ui = MeetingsUI.shared
+    @ObservedObject private var ui = MeetingsUI.shared
 
     var body: some View {
         let analysis = model.meetingAnalysis ?? Meetings.analyze(state: model.state, now: model.now)
@@ -109,7 +109,7 @@ struct MeetingsView: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(comparison.completedWeekdays > 0
                      ? String(format: "%.1f h", Double(comparison.currentMinutes) / 60) : "—")
-                    .font(.system(size: 24, weight: .semibold))
+                    .font(.system(size: 24, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                 if comparison.hasComparison {
                     Chip(text: comparison.isFlat ? "Flat" : String(format: "%@%.0f%%",
@@ -151,7 +151,7 @@ struct MeetingsView: View {
             }
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(String(format: "%.1f h", next.occupiedHours))
-                    .font(.system(size: 24, weight: .semibold))
+                    .font(.system(size: 24, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(warning == nil ? DL.ink : DL.warn)
                 Text("\(next.acceptedMeetings) accepted · \(next.tentativeMeetings) tentative")
@@ -203,7 +203,7 @@ struct MeetingsView: View {
                                 .font(.system(size: 11, weight: .semibold))
                             Spacer()
                             Text(Fmt.dayMonth.string(from: day.date))
-                                .font(.system(size: 9))
+                                .font(.system(size: 9.5))
                                 .foregroundStyle(DL.muted)
                         }
                         Text(day.occupiedMinutes > 0
@@ -225,8 +225,13 @@ struct MeetingsView: View {
                                 .foregroundStyle(DL.muted)
                         }
                         if day.conflictCount > 0 {
-                            Chip(text: "\(day.conflictCount) conflict\(day.conflictCount == 1 ? "" : "s")",
-                                 style: .warn)
+                            // A chip is wider than a day column at the minimum
+                            // window width, so this stays plain scalable text.
+                            Text("\(day.conflictCount) conflict\(day.conflictCount == 1 ? "" : "s")")
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(DL.warn)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.7)
                         }
                     }
                     .padding(9)
@@ -367,7 +372,7 @@ struct MeetingsView: View {
                     HStack(spacing: 7) {
                         Image(systemName: call.usedCamera ? "video.fill" : "mic.fill")
                             .font(.system(size: 10))
-                            .foregroundStyle(DL.accent)
+                            .foregroundStyle(DL.accentText)
                             .frame(width: 14)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(call.appName)

@@ -17,13 +17,10 @@ final class JournalUI: ObservableObject {
 
 struct JournalView: View {
     @EnvironmentObject private var model: AppModel
-    @StateObject private var ui = JournalUI.shared
-
-    private var allDays: [String] {
-        let journalDays = model.state.journal.map { DayKey.make($0.at) }
-        let checkInDays = model.state.checkIns.map { DayKey.make($0.at) }
-        return Array(Set(journalDays + checkInDays)).sorted(by: >)
-    }
+    /// The clock publishes separately so this screen redraws every second
+    /// only when it shows live time, not on the model's 10-second tick.
+    @ObservedObject private var clock = AppModel.shared.clock
+    @ObservedObject private var ui = JournalUI.shared
 
     private var dayEntries: [JournalEntry] {
         model.state.journal(on: ui.selectedDay).reversed()
@@ -64,6 +61,13 @@ struct JournalView: View {
             ui.hasLoadedSelection = true
             ui.selectedDay = DayKey.make(model.now)
         }
+        .onChange(of: DayKey.make(model.now)) { _, newDay in
+            // The composer belongs to today. A draft typed before midnight
+            // must not silently reappear under the new day's date.
+            ui.draft = ""
+            ui.tags = ""
+            if ui.selectedDay < newDay { ui.selectedDay = newDay }
+        }
     }
 
     private var header: some View {
@@ -71,7 +75,7 @@ struct JournalView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Kicker(text: "Journal")
                 Text("How the work felt")
-                    .font(.system(size: 26, weight: .bold))
+                    .font(.system(size: 26, weight: .bold, design: .rounded))
                     .tracking(-0.4)
                     .foregroundStyle(DL.ink)
                 Text("Entries keep the day's context: meetings, stress, Body Battery, breaks.")
@@ -105,13 +109,13 @@ struct JournalView: View {
 
     private var sidebar: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 3) {
+            LazyVStack(alignment: .leading, spacing: 3) {
                 Button("New entry") {
                     ui.selectedDay = DayKey.make(model.now)
                 }
                 .buttonStyle(LinkButtonStyle())
                 .padding(.bottom, 4)
-                ForEach(allDays, id: \.self) { dayKey in
+                ForEach(model.journalDayKeys(), id: \.self) { dayKey in
                     let date = DayKey.date(from: dayKey) ?? model.now
                     let entries = model.state.journal(on: dayKey)
                     let metrics = model.metrics(for: dayKey)
@@ -142,7 +146,7 @@ struct JournalView: View {
                     }
                     .buttonStyle(.plain)
                 }
-                if allDays.isEmpty {
+                if model.journalDayKeys().isEmpty {
                     Text("No entries yet. The hotkey ⌥⌘J opens this window from anywhere.")
                         .font(.system(size: 11))
                         .foregroundStyle(DL.muted)
@@ -196,7 +200,7 @@ struct JournalView: View {
                 }
             }
             HStack(spacing: 6) {
-                Chip(text: "\(metrics.breaksTaken) breaks", style: .plain)
+                Chip(text: Fmt.count(metrics.breaksTaken, "break"), style: .plain)
                 Chip(text: "\(Fmt.compactDuration(metrics.movedMinutes)) moving", style: .plain)
                 Chip(text: "\(String(format: "%.1f", metrics.meetingHours)) h calls", style: .plain)
                 if let stress = metrics.stressAverage { Chip(text: "stress \(stress)", style: .plain) }
@@ -278,6 +282,7 @@ struct JournalView: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(DL.muted)
                 .help("Delete entry")
+                .accessibilityLabel("Delete this journal entry")
             }
             if entry.promptAnswers.isEmpty {
                 Text(entry.text)
@@ -339,12 +344,12 @@ struct JournalView: View {
         var parts: [String] = []
         if let stress = context.stress { parts.append("stress \(stress)") }
         if let battery = context.bodyBattery { parts.append("battery \(battery)") }
-        parts.append("\(context.breaksToday) breaks")
+        parts.append(Fmt.count(context.breaksToday, "break"))
         parts.append("\(context.standingMinutes) min moving")
         if context.meetingHours > 0 { parts.append(String(format: "%.1f h calls", context.meetingHours)) }
         if let last = context.lastMeetingTitle { parts.append("after \(last)") }
         return HStack(spacing: 5) {
-            Image(systemName: "waveform.path.ecg").font(.system(size: 8.5))
+            Image(systemName: "waveform.path.ecg").font(.system(size: 9.5))
             Text(parts.joined(separator: " · "))
                 .font(.system(size: 10))
                 .lineLimit(2)
@@ -354,7 +359,7 @@ struct JournalView: View {
 
     private var searchList: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
+            LazyVStack(alignment: .leading, spacing: 10) {
                 Text("\(searchResults.count) result\(searchResults.count == 1 ? "" : "s") for “\(ui.search)”")
                     .font(.system(size: 12, weight: .semibold))
                 ForEach(searchResults) { entry in

@@ -3,177 +3,15 @@ import DaylineCore
 import Foundation
 import SwiftUI
 
-enum WindowRoute: String, Identifiable {
-    case main, journal, reflection, summaries, settings, plan, checkIn, session, insight, meetings
-
-    var id: String { rawValue }
-}
-
-/// The sections of the desktop window's sidebar.
-enum MainSection: String, CaseIterable, Identifiable {
-    case overview = "Overview"
-    case plan = "Today's plan"
-    case activities = "Activities"
-    case journal = "Journal"
-    case summaries = "Summaries"
-    case meetings = "Meetings"
-
-    var id: String { rawValue }
-
-    var symbol: String {
-        switch self {
-        case .overview: return "square.grid.2x2"
-        case .plan: return "calendar.day.timeline.left"
-        case .activities: return "figure.walk"
-        case .journal: return "book.closed"
-        case .summaries: return "chart.bar"
-        case .meetings: return "person.2"
-        }
-    }
-}
-
-enum SummaryTab: String, CaseIterable, Identifiable {
-    case day = "Day"
-    case week = "Week"
-    case year = "Year"
-    var id: String { rawValue }
-}
-
-enum SettingsTab: String, CaseIterable, Identifiable {
-    case schedule = "Schedule"
-    case breaks = "Breaks"
-    case equipment = "Equipment"
-    case calendar = "Calendar"
-    case garmin = "Garmin"
-    case journal = "Journal"
-    case ai = "AI"
-    case general = "General"
-
-    var id: String { rawValue }
-
-    var symbol: String {
-        switch self {
-        case .schedule: return "calendar.day.timeline.left"
-        case .breaks: return "figure.walk"
-        case .equipment: return "dumbbell"
-        case .calendar: return "calendar"
-        case .garmin: return "waveform.path.ecg"
-        case .journal: return "book.closed"
-        case .ai: return "sparkles"
-        case .general: return "gearshape"
-        }
-    }
-}
-
-struct BreakSession: Identifiable {
-    var id: String
-    var eventID: String
-    var exercise: ExerciseDef
-    var kind: BreakKind
-    var startedAt: Date
-    var endsAt: Date
-    var plannedAt: Date
-    var meetingTitle: String?
-    var isLunch: Bool
-    var pausedAt: Date?
-    var pausedSeconds: TimeInterval = 0
-
-    var effectiveEnd: Date { endsAt.addingTimeInterval(pausedSeconds) }
-    var isPaused: Bool { pausedAt != nil }
-
-    /// All paused time, including a pause still running at `now`.
-    func totalPausedSeconds(at now: Date) -> TimeInterval {
-        pausedSeconds + (pausedAt.map { max(0, now.timeIntervalSince($0)) } ?? 0)
-    }
-
-    /// The wall-clock end, including a pause that is still running.
-    func endTime(at now: Date) -> Date {
-        endsAt.addingTimeInterval(totalPausedSeconds(at: now))
-    }
-
-    func secondsRemaining(at now: Date) -> Int {
-        let extra = pausedAt.map { now.timeIntervalSince($0) } ?? 0
-        return max(0, Int(effectiveEnd.addingTimeInterval(extra).timeIntervalSince(now).rounded()))
-    }
-
-    var secondsRemaining: Int { secondsRemaining(at: Date()) }
-    /// The planned length of the block. Pauses move the wall-clock end but do
-    /// not make the activity longer; extending the timer does.
-    var minutes: Int { max(1, Int((endsAt.timeIntervalSince(startedAt) / 60).rounded())) }
-
-    var snapshot: SessionSnapshot {
-        SessionSnapshot(running: true, startedAt: startedAt, endsAt: endsAt,
-                        pausedSeconds: pausedSeconds, pausedAt: pausedAt)
-    }
-
-    func progress(at now: Date) -> Double {
-        let total = endTime(at: now).timeIntervalSince(startedAt)
-        guard total > 0 else { return 0 }
-        let elapsed = now.timeIntervalSince(startedAt) - totalPausedSeconds(at: now)
-        return min(1, max(0, elapsed / total))
-    }
-
-    var progress: Double { progress(at: Date()) }
-
-    var live: LiveSession {
-        LiveSession(eventID: eventID, exerciseID: exercise.id, kind: kind,
-                    startedAt: startedAt, endsAt: endsAt, plannedAt: plannedAt,
-                    meetingTitle: meetingTitle, isLunch: isLunch,
-                    pausedAt: pausedAt, pausedSeconds: pausedSeconds)
-    }
-}
-
-struct GarminMFARequest: Identifiable {
-    var id = UUID()
-    var clientState: String
-}
-
-/// The small "custom minutes" sheet behind an activity the picker offers.
-struct ActivityStartDraft: Identifiable {
-    var id = UUID()
-    var exerciseID: String
-    var minutes: Int
-}
-
-struct PendingConfirmation: Identifiable {
-    var id: String { eventID }
-    var eventID: String
-    var kind: BreakKind
-    /// The activity's own name (custom equipment), or the kind's.
-    var title: String
-    var startedAt: Date
-    var endedAt: Date
-    var minutes: Int
-    var prompt: String
-}
-
-enum UndoKind {
-    case skipped(BreakEvent)
-    case discarded(BreakEvent)
-    case deleted(BreakEvent)
-
-    var label: String {
-        switch self {
-        case .skipped: return "Break skipped"
-        case .discarded: return "Session not counted"
-        case .deleted: return "Session deleted"
-        }
-    }
-}
-
-struct UndoState {
-    var kind: UndoKind
-    var event: BreakEvent
-
-    var label: String { kind.label }
-}
-
 @MainActor
 final class AppModel: ObservableObject {
     static let shared = AppModel()
 
     @Published private(set) var state: AppState
-    @Published private(set) var now = Date()
+    /// Replaced by `AppClock`. Kept as a computed property so the model's many
+    /// internal reads stay unchanged, without publishing a change every tick.
+    var now: Date { clock.now }
+    let clock = AppClock()
     @Published private(set) var decision: BreakDecision
     @Published private(set) var health = HealthSnapshot()
     @Published private(set) var media = MediaState.clear
@@ -182,7 +20,25 @@ final class AppModel: ObservableObject {
     @Published private(set) var session: BreakSession?
     @Published private(set) var sessionSecondsRemaining = 0
     @Published var pendingConfirmation: PendingConfirmation?
-    @Published var toast: String?
+    @Published var toast: String? {
+        didSet {
+            // An Undo offer belongs to the message that announced it. Advancing
+            // the generation drops a stale offer as soon as any other toast
+            // (pause, resume, save) replaces that message.
+            toastGeneration += 1
+            if toastGeneration != undoGeneration { undo = nil }
+            guard toast != nil else { return }
+            // Messages used to stay until manually dismissed, which left a
+            // stale "Undo" around long after the action was safe to forget.
+            toastDismissTask?.cancel()
+            let delay: UInt64 = undo == nil ? 5_000_000_000 : 8_000_000_000
+            toastDismissTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: delay)
+                guard !Task.isCancelled else { return }
+                self?.toast = nil
+            }
+        }
+    }
     @Published var saveError: String?
     @Published var undo: UndoState?
     @Published var garminBusy = false
@@ -224,11 +80,17 @@ final class AppModel: ObservableObject {
     private let idleMonitor = IdleMonitor()
     private let mediaMonitor = MediaMonitor()
     private var timer: Timer?
-    private var lastTick = Date()
+    private var sessionTicker: Timer?
+    /// Keeps App Nap from stretching the one-second session timer while a
+    /// break is running. Released the moment the session ends.
+    private var sessionActivity: NSObjectProtocol?
     private var lastCalendarRefresh: Date = .distantPast
     private var calendarBusy = false
     private var calendarRefreshPending = false
     private var lastGarminSync: Date = .distantPast
+    /// Bumped whenever the Garmin account changes. A sync that started under
+    /// the previous account must not write its tokens or results back.
+    private var garminEpoch = 0
     private var lastPromptedDue: Date?
     private var lastOverlayDue: Date?
     private var lastStandingNoticeEventID: String?
@@ -241,10 +103,16 @@ final class AppModel: ObservableObject {
     private var lastWeeklyInsightAttemptAt: Date?
     private var settingsRecomputeTask: Task<Void, Never>?
     private var settingsSaveTask: Task<Void, Never>?
+    private var toastDismissTask: Task<Void, Never>?
+    /// Bumped on every toast change so an old Undo offer cannot attach itself
+    /// to an unrelated message.
+    private var toastGeneration = 0
+    private var undoGeneration = 0
     private var seatedRemainder: TimeInterval = 0
     private var lastLunchReminderDay: String?
     private var confirmationsDeferredUntil: Date?
     private var isEvaluating = false
+    private var overlayShowing = false
     private var lastWeeklyInsightCheck = Date.distantPast
     private var cachedTodayMetrics: DayMetrics?
     private var cachedMetricsKey: String?
@@ -256,6 +124,10 @@ final class AppModel: ObservableObject {
     private var cachedWeek: WeekSummary?
     private var summaryCacheKey: String?
     private var metricsByDay: [String: DayMetrics] = [:]
+    private var healthSamplesByDay: [String: [HealthSample]] = [:]
+    private var healthSampleSignature: Int = -1
+    private var journalDayKeysCache: [String] = []
+    private var journalDaySignature = -1
 
     init(store: Store = Store()) {
         self.store = store
@@ -271,10 +143,17 @@ final class AppModel: ObservableObject {
                                           plan: plan, health: HealthSnapshot(), media: .clear,
                                           activeBreak: false)
         SettingsRef.ignoreBundleIDs = loaded.settings.micIgnoreBundleIDs
-        notifications.onStartBreak = { [weak self] in self?.startBreakNow() }
-        notifications.onSnooze = { [weak self] in self?.snoozeBreak() }
-        notifications.onSkip = { [weak self] in
-            self?.skipBreak(reason: .busy)
+        notifications.onStartBreak = { [weak self] due in
+            guard let self, self.breakActionStillApplies(due) else { return }
+            self.startBreakNow()
+        }
+        notifications.onSnooze = { [weak self] due in
+            guard let self, self.breakActionStillApplies(due) else { return }
+            self.snoozeBreak()
+        }
+        notifications.onSkip = { [weak self] due in
+            guard let self, self.breakActionStillApplies(due) else { return }
+            self.skipBreak(reason: .busy)
         }
         notifications.onOpenReflection = { [weak self] in
             self?.openReflection()
@@ -369,16 +248,17 @@ final class AppModel: ObservableObject {
             dirty = true
         }
         if let active = state.activeTalkSession,
-           now.timeIntervalSince(active.end) > 120 {
+           now.timeIntervalSince(active.end) > Tuning.sleepGapSeconds {
             finishTalkSession(active)
         }
         refreshCalendar(force: true)
         if Meetings.freezeCompletedWeeks(in: &state, now: now) { dirty = true }
+        pruneDerivedHistory()
         rebuildMeetingAnalysis()
         restoreLiveSession()
         evaluate(forceTick: true)
         timer?.invalidate()
-        let t = Timer(timeInterval: 10, repeats: true) { [weak self] _ in
+        let t = Timer(timeInterval: Tuning.tickSeconds, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.evaluate() }
         }
         RunLoop.main.add(t, forMode: .common)
@@ -398,6 +278,27 @@ final class AppModel: ObservableObject {
     var today: WorkDay? { state.day(todayKey()) }
 
     var settings: AppSettings { state.settings }
+
+    var isFocusActive: Bool {
+        if let focusUntil = decision.focusUntil { return focusUntil > now }
+        return false
+    }
+
+    var secondsUntilDue: Int? {
+        guard let dueAt = decision.dueAt, dueAt > now else { return nil }
+        return Int(dueAt.timeIntervalSince(now))
+    }
+
+    var nextBreakLabel: String {
+        if decision.isDue {
+            return decision.exercise?.displayTitle ?? "Break"
+        }
+        if let seconds = secondsUntilDue {
+            let minutes = max(1, Int(ceil(Double(seconds) / 60.0)))
+            return "Break in \(minutes) min"
+        }
+        return "No break planned"
+    }
 
     var todayPlan: DayPlan? {
         let key = todayKey()
@@ -454,7 +355,15 @@ final class AppModel: ObservableObject {
     /// The standing card is hidden while a session or its confirmation is open.
     var standingSuggestionForDisplay: StandingSuggestion? {
         guard session == nil, pendingConfirmation == nil else { return nil }
-        return decision.suggestedStandingCall ?? todayStandingSuggestion
+        // The engine has no view of dismissed or already-taken calls, so a
+        // suggestion it repopulates must be filtered here as well. Otherwise
+        // "Not this one" comes straight back and a call can be taken twice.
+        if let fromEngine = decision.suggestedStandingCall,
+           !state.isStandingEventDismissed(fromEngine.event.id),
+           !state.breaks(on: todayKey()).contains(where: { $0.sourceEventID == fromEngine.event.id }) {
+            return fromEngine
+        }
+        return todayStandingSuggestion
     }
 
     // MARK: - Tick
@@ -465,16 +374,18 @@ final class AppModel: ObservableObject {
         defer { isEvaluating = false }
 
         let previous = now
-        now = Date()
+        clock.tick()
         // A Mac that slept (or a debugger pause) must never turn the gap into
         // seated minutes. Anything over two minutes is treated as a reset.
         let rawDelta = max(0, now.timeIntervalSince(previous))
         rolloverDayIfNeeded(previous: previous)
         autoStartIfNeeded()
-        if idleMonitor.isLockedOrAsleep || rawDelta > 120 {
+        if idleMonitor.isLockedOrAsleep || rawDelta > Tuning.sleepGapSeconds {
             resetSeatedClock()
         } else {
-            accumulateSeated(delta: min(rawDelta, 60))
+            // Credit the whole gap up to the two-minute sleep cutoff. Clamping
+            // at 60 s silently dropped half of every 90 s tick.
+            accumulateSeated(delta: rawDelta)
         }
         refreshMedia()
         updateSession()
@@ -503,9 +414,27 @@ final class AppModel: ObservableObject {
         onDecisionChanged?()
     }
 
+    /// Weekly insights and frozen meeting weeks are derived records. Without a
+    /// limit they grow forever at one or two entries a week. Journals, breaks
+    /// and check-ins are the user's own writing and are never pruned.
+    private func pruneDerivedHistory() {
+        let cutoff = now.adding(days: -3 * 365)
+        let cutoffKey = DayKey.make(cutoff)
+        state.insights.removeAll { DayKey.make($0.periodStart) < cutoffKey }
+        if let weekStart = DayKey.date(from: cutoffKey) {
+            let cutoffWeek = Meetings.weekKey(for: DayKey.monday(of: weekStart))
+            let kept = state.meetingWeeks.filter { $0.key >= cutoffWeek }
+            if kept.count != state.meetingWeeks.count {
+                state.meetingWeeks = kept
+                dirty = true
+            }
+        }
+    }
+
     private func rolloverDayIfNeeded(previous: Date) {
         let previousKey = DayKey.make(previous)
         guard previousKey != todayKey() else { return }
+        pruneDerivedHistory()
         lastPromptedDue = nil
         lastOverlayDue = nil
         lastStandingNoticeEventID = nil
@@ -532,11 +461,13 @@ final class AppModel: ObservableObject {
     }
 
     private func resetSeatedClock() {
-        lastTick = now
         seatedRemainder = 0
         guard var day = today, day.start != nil, day.end == nil else { return }
         day.seatedSince = now
-        updateDayIfChanged(day)
+        // While the screen is locked this runs every tick. Marking it dirty
+        // rewrote the whole state every 20 seconds all night, for a value that
+        // cannot be observed until the user is back.
+        updateDay(day, markDirty: false)
     }
 
     private func autoStartIfNeeded() {
@@ -564,7 +495,7 @@ final class AppModel: ObservableObject {
             return
         }
         let idle = idleMonitor.idleSeconds()
-        if idle < 5 * 60 {
+        if idle < Tuning.idleResetSeconds {
             lastAwayCreditAt = nil
             seatedRemainder += delta
             let minutes = Int(seatedRemainder / 60)
@@ -598,7 +529,8 @@ final class AppModel: ObservableObject {
         guard now.timeIntervalSince(lastMediaSample) >= 10 else { return }
         lastMediaSample = now
         let inEvent = todayPlan?.currentMeeting(at: now) != nil
-        media = mediaMonitor.sample(now: now, hasCalendarEvent: inEvent)
+        let nextMedia = mediaMonitor.sample(now: now, hasCalendarEvent: inEvent)
+        if nextMedia != media { media = nextMedia }
         trackTalkSession()
     }
 
@@ -618,7 +550,7 @@ final class AppModel: ObservableObject {
             // A stale session can survive a crash. Never merge a call from a
             // previous launch into today's one.
             if var active = state.activeTalkSession,
-               now.timeIntervalSince(active.end) <= 120 {
+               now.timeIntervalSince(active.end) <= Tuning.sleepGapSeconds {
                 if active.bundleID == bundle || active.bundleID == nil || bundle == nil {
                     active.end = now
                     active.usedCamera = active.usedCamera || media.cameraInUse
@@ -653,7 +585,7 @@ final class AppModel: ObservableObject {
         guard let active = state.activeTalkSession else { return }
         // The media signal drops between samples and while the user switches
         // apps. Only end the call after a real absence.
-        if now.timeIntervalSince(active.end) > 120 {
+        if now.timeIntervalSince(active.end) > Tuning.sleepGapSeconds {
             finishTalkSession(active)
         }
     }
@@ -663,7 +595,7 @@ final class AppModel: ObservableObject {
         let minimum = max(1, state.settings.meetingMinimumCallMinutes) * 60
         if session.seconds >= Double(minimum) {
             state.talkSessions.append(session)
-            let cutoff = now.adding(days: -450)
+            let cutoff = now.adding(days: -Tuning.insightHistoryDays)
             state.talkSessions.removeAll { $0.end < cutoff }
             DaylineLog.app.info("Detected \(session.signal.lowercased()) call in \(session.appName, privacy: .public), \(session.minutes) min")
         }
@@ -672,22 +604,55 @@ final class AppModel: ObservableObject {
     }
 
     private func updateSession() {
-        guard let active = session else {
+        if let active = session {
+            // The session countdown is the one place that needs a one-second
+            // clock; publish it here rather than redrawing every screen.
+            clock.tick()
+            let transition = SessionReducer.reduce(active.snapshot, .tick, now: now)
+            let remaining = active.secondsRemaining(at: now)
+            if remaining != sessionSecondsRemaining { sessionSecondsRemaining = remaining }
+            if transition.outcome == .timeUp {
+                finishSessionTimeUp()
+            }
+        } else if sessionSecondsRemaining != 0 {
             sessionSecondsRemaining = 0
-            return
         }
-        let transition = SessionReducer.reduce(active.snapshot, .tick, now: now)
-        sessionSecondsRemaining = active.secondsRemaining(at: now)
-        if transition.outcome == .timeUp {
-            finishSessionTimeUp()
+        updateSessionTicker()
+    }
+
+    /// A one-second clock while a session runs. The ten-second tick left the
+    /// session window sitting at 0:00, sometimes for most of a tick, and App
+    /// Nap could stretch that further on a background window.
+    private func updateSessionTicker() {
+        let running = session != nil && session?.pausedAt == nil
+        if running {
+            guard sessionTicker == nil else { return }
+            let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+                Task { @MainActor in self?.updateSession() }
+            }
+            RunLoop.main.add(t, forMode: .common)
+            sessionTicker = t
+            // App Nap throttles timers of an app whose windows are not visible.
+            // Keep this one honest without preventing the Mac from sleeping.
+            sessionActivity = ProcessInfo.processInfo.beginActivity(
+                options: .userInitiatedAllowingIdleSystemSleep,
+                reason: "Break session countdown")
+        } else if sessionTicker != nil {
+            sessionTicker?.invalidate()
+            sessionTicker = nil
+            if let activity = sessionActivity {
+                ProcessInfo.processInfo.endActivity(activity)
+                sessionActivity = nil
+            }
         }
     }
 
     private func recomputeDecision() {
         let key = todayKey()
         let day = state.day(key)
-        let events = state.calendarSnapshots[key] ?? []
-        let plan = Planner.plan(events: events, date: now, settings: state.settings)
+        // `todayPlan` caches by day, events and settings. Planning again here
+        // repeated the same work on every 10-second tick.
+        let plan = todayPlan
         var next = BreakEngine.decide(now: now, day: day, settings: state.settings, plan: plan,
                                       health: health, media: media,
                                       activeBreak: session != nil || pendingConfirmation != nil,
@@ -699,7 +664,14 @@ final class AppModel: ObservableObject {
                 next.suggestedStandingCall = nil
             }
         }
-        decision = next
+        // Only publish a new decision when it differs. Every screen that
+        // observes the model otherwise redraws on each 10-second tick.
+        if next != decision { decision = next }
+        // Ending the day, starting Focus, going Off, midnight or the user
+        // closing the prompt all stop the overlay being the right surface.
+        if !(next.isDue && next.step == .overlay) {
+            dismissOverlay()
+        }
     }
 
     private func escalateIfNeeded() {
@@ -741,16 +713,21 @@ final class AppModel: ObservableObject {
         windDownPrompt = true
         let summary = Summarizer.metrics(dayKey: todayKey(), state: state)
         notifications.postWindDown(
-            body: "\(summary.movedMinutes) min moving, \(summary.breaksTaken) breaks, lunch \(summary.lunchMinutes) min. Finish the day or keep working?")
+            body: "\(summary.movedMinutes) min moving, \(Fmt.count(summary.breaksTaken, "break")), lunch \(summary.lunchMinutes) min. Finish the day or keep working?")
     }
 
     private func checkLunchReminder() {
         guard let day = today, day.start != nil, day.end == nil, !day.isOff else { return }
-        guard !day.lunchSkipped, day.lunchMinutes < max(20, state.settings.lunchTargetMinutes - 10) else { return }
+        guard !day.lunchSkipped, day.lunchMinutes < state.settings.lunchTargetMinutes else { return }
         guard lastLunchReminderDay != day.dayKey else { return }
         let windowStart = state.settings.lunchWindowStart.date(on: now)
+        var windowEnd = state.settings.lunchWindowEnd.date(on: now)
+        if windowEnd <= windowStart { windowEnd = windowEnd.adding(days: 1) }
         let remindAt = windowStart.adding(minutes: -max(0, state.settings.lunchReminderMinutes))
-        guard now >= remindAt, now < windowStart else { return }
+        // With a lead of 0 the reminder is due at the window start, not never.
+        // Allowing the whole window also catches the case where the Mac was
+        // asleep during the pre-window slice.
+        guard now >= remindAt, now < windowEnd else { return }
         guard todayPlan?.lunchGap != nil else { return }
         lastLunchReminderDay = day.dayKey
         lunchReminder = true
@@ -831,8 +808,11 @@ extension AppModel {
             day.extendedUntil = nil
             updateDay(day)
             windDownPrompt = false
+            notifications.clearNotifications(prefix: "break-")
+            notifications.clearNotifications(prefix: "lunch-")
+            notifications.clearNotifications(prefix: "winddown-")
             save()
-            toast = "Day ended. \(todayMetrics.breaksTaken) breaks, \(Fmt.compactDuration(todayMetrics.movedMinutes)) moving."
+            toast = "Day ended. \(Fmt.count(todayMetrics.breaksTaken, "break")), \(Fmt.compactDuration(todayMetrics.movedMinutes)) moving."
             if state.settings.checkInEndOfDay {
                 openReflection(dayKey: todayKey())
             }
@@ -854,6 +834,7 @@ extension AppModel {
         day.nextBreakDue = now.adding(minutes: BreakEngine.interval(state.settings, health: health))
         updateDay(day)
         windDownPrompt = false
+        notifications.clearNotifications(prefix: "winddown-")
         save()
         toast = "Working for another \(length) min."
     }
@@ -886,8 +867,7 @@ extension AppModel {
             day.seatedMinutes = 0
             day.seatedSince = now
             seatedRemainder = 0
-            day.snoozeCount = 0
-            day.snoozedUntil = nil
+            day.clearSnooze()
             day.nextBreakDue = now.adding(minutes: BreakEngine.interval(state.settings, health: health))
             state.offDays.removeAll { $0 == key }
             toast = "Day back on."
@@ -896,14 +876,27 @@ extension AppModel {
         save()
     }
 
-    func windDownTime() -> Date {
-        state.settings.windDown.date(on: now)
-    }
 }
 
 // MARK: - Breaks
 
 extension AppModel {
+    /// A notification action is only valid for the break it was posted for.
+    /// Without this, a banner left in Notification Center hours ago could
+    /// record a skip for an unrelated break or burn a snooze.
+    private func breakActionStillApplies(_ due: Date?) -> Bool {
+        guard decision.isDue else {
+            notifications.clearNotifications(prefix: "break-")
+            return false
+        }
+        if let due, let current = decision.dueAt,
+           abs(current.timeIntervalSince(due)) >= 2 {
+            notifications.clearNotifications(prefix: "break-")
+            return false
+        }
+        return true
+    }
+
     func startBreakNow() {
         guard let exercise = decision.exercise ?? ExerciseLibrary.available(settings: state.settings).first else {
             toast = "No break available right now."
@@ -962,6 +955,9 @@ extension AppModel {
         }
         closePopover?()
         dismissOverlay()
+        // The banner that offered this break has done its job.
+        notifications.clearNotifications(prefix: "break-")
+        notifications.clearNotifications(prefix: "lunch-")
         let requested = max(1, minutes ?? exercise.minutes(for: decision.gapMinutes ?? 60))
         let endsAt = SessionTiming.end(start: now, requestedMinutes: requested, hardEnd: endAt)
         guard endsAt.timeIntervalSince(now) >= 60 else {
@@ -1061,6 +1057,10 @@ extension AppModel {
     }
 
     func snoozeBreak() {
+        guard decision.isDue else {
+            notifications.clearNotifications(prefix: "break-")
+            return
+        }
         guard var day = today else { return }
         let left = max(0, state.settings.snoozeLimit - day.snoozeCount)
         guard left > 0 else {
@@ -1080,6 +1080,7 @@ extension AppModel {
                                        minutes: 0))
         dismissOverlay()
         closePopover?()
+        notifications.clearNotifications(prefix: "break-")
         save()
         lastPromptedDue = nil
         lastOverlayDue = nil
@@ -1088,6 +1089,12 @@ extension AppModel {
     }
 
     func skipBreak(reason: SkipReason, plannedAt: Date? = nil, kind: BreakKind? = nil) {
+        // A skip of "whatever is current" only makes sense while a break is
+        // due. Lunch at the desk is an explicit choice that stands on its own.
+        if plannedAt == nil, kind != .lunch, !decision.isDue {
+            notifications.clearNotifications(prefix: "break-")
+            return
+        }
         guard var day = today else { return }
         let event = BreakEvent(dayKey: todayKey(),
                                exerciseID: (kind ?? decision.kind).map { $0.rawValue } ?? "skip",
@@ -1100,18 +1107,21 @@ extension AppModel {
                                minutes: 0)
         state.breaks.append(event)
         if reason == .ateAtDesk { day.lunchSkipped = true }
-        day.snoozeCount = 0
-        day.snoozedUntil = nil
+        day.clearSnooze()
         day.longBlockHandledAt = now
         day.nextBreakDue = now.adding(minutes: reason == .busy ? 20 : 15)
         updateDay(day)
         dismissOverlay()
         closePopover?()
-        undo = UndoState(kind: .skipped(event), event: event)
+        notifications.clearNotifications(prefix: "break-")
+        if kind == .lunch || reason == .ateAtDesk {
+            notifications.clearNotifications(prefix: "lunch-")
+        }
+        armUndo(UndoState(kind: .skipped(event), event: event))
         save()
         lastPromptedDue = nil
         lastOverlayDue = nil
-        toast = "Skipped. \(reason.rawValue.lowercased()) noted."
+        toast = "Skipped. \(reason.label.lowercased()) noted."
         recomputeDecision()
     }
 
@@ -1198,7 +1208,7 @@ extension AppModel {
         // Snapshot the resolved event, not the `.planned` one, so undo restores
         // an activity that can actually be confirmed.
         if let resolved = state.breaks.first(where: { $0.id == active.eventID }) {
-            undo = UndoState(kind: .discarded(resolved), event: resolved)
+            armUndo(UndoState(kind: .discarded(resolved), event: resolved))
         }
         toast = "Session stopped. Nothing counted."
         notifications.clearSessionNotifications()
@@ -1218,11 +1228,13 @@ extension AppModel {
     }
 
     func resumeSession() {
-        guard var active = session, let pausedAt = active.pausedAt else { return }
-        active.pausedSeconds += max(0, now.timeIntervalSince(pausedAt))
-        active.pausedAt = nil
+        guard var active = session, active.pausedAt != nil else { return }
+        // Route through the same state machine the checks exercise, so the
+        // pause is credited once and the transition is not a no-op.
         let transition = SessionReducer.reduce(active.snapshot, .resume, now: now)
-        _ = transition
+        guard transition.outcome == .resumed else { return }
+        active.pausedSeconds = transition.snapshot.pausedSeconds
+        active.pausedAt = nil
         session = active
         syncLiveSession()
         sessionSecondsRemaining = active.secondsRemaining(at: now)
@@ -1231,11 +1243,14 @@ extension AppModel {
 
     /// "+5 min" moves the end and keeps the same session.
     func extendSession(minutes: Int = 5) {
-        guard var active = session else { return }
-        active.endsAt = active.endsAt.addingTimeInterval(TimeInterval(max(1, minutes) * 60))
-        session = active
+        guard let active = session else { return }
+        let transition = SessionReducer.reduce(active.snapshot, .extend(minutes: minutes), now: now)
+        guard transition.outcome == .extended, let endsAt = transition.snapshot.endsAt else { return }
+        var extended = active
+        extended.endsAt = endsAt
+        session = extended
         syncLiveSession()
-        sessionSecondsRemaining = active.secondsRemaining(at: now)
+        sessionSecondsRemaining = extended.secondsRemaining(at: now)
         if let idx = state.breaks.firstIndex(where: { $0.id == active.eventID }) {
             state.breaks[idx].minutes += max(1, minutes)
         }
@@ -1257,7 +1272,7 @@ extension AppModel {
             toast = "\(pending.title) · \(pending.minutes) min counted."
         } else {
             if let event = state.breaks.first(where: { $0.id == pending.eventID }) {
-                undo = UndoState(kind: .discarded(event), event: event)
+                armUndo(UndoState(kind: .discarded(event), event: event))
             }
             resolveBreak(eventID: pending.eventID, outcome: .skipped,
                          verifiedBy: nil, minutes: 0, kind: pending.kind,
@@ -1299,6 +1314,12 @@ extension AppModel {
         kind.confirmationPrompt(at: date)
     }
 
+    /// Pair an Undo offer with the toast that is set immediately after it.
+    private func armUndo(_ state: UndoState) {
+        undo = state
+        undoGeneration = toastGeneration + 1
+    }
+
     /// Undo the last skip or discard. The event's counters are restored, and a
     /// discarded session becomes a confirmation again instead of disappearing.
     func undoLast() {
@@ -1310,6 +1331,18 @@ extension AppModel {
             state.breaks.removeAll { $0.id == event.id }
             if var day = state.day(event.dayKey) {
                 BreakAccount.rebuild(day: &day, breaks: state.breaks(on: event.dayKey))
+                if event.dayKey == todayKey() {
+                    // Skipping also suppressed the next prompt for 15–20 min
+                    // and handled the long block. Undo has to put that back.
+                    day.nextBreakDue = now
+                    day.longBlockHandledAt = nil
+                }
+                // "Ate at desk" is derived from the remaining skipped events,
+                // not a flag that stays set after its event is undone.
+                let remaining = state.breaks(on: event.dayKey)
+                day.lunchSkipped = remaining.contains {
+                    $0.outcome == .skipped && $0.skipReason == .ateAtDesk
+                }
                 updateDay(day, markDirty: true)
             }
             toast = "Skip undone."
@@ -1375,8 +1408,7 @@ extension AppModel {
                 day.lastBreakEnd = resolvedAt
                 day.lastBreakKind = eventKind
                 day.longBlockHandledAt = now
-                day.snoozeCount = 0
-                day.snoozedUntil = nil
+                day.clearSnooze()
                 day.nextBreakDue = now.adding(minutes: BreakEngine.interval(state.settings, health: health))
             }
             updateDay(day, markDirty: true)
@@ -1390,8 +1422,7 @@ extension AppModel {
             if eventKey == todayKey() {
                 day.longBlockHandledAt = now
                 day.nextBreakDue = now.adding(minutes: 15)
-                day.snoozeCount = 0
-                day.snoozedUntil = nil
+                day.clearSnooze()
             }
             updateDay(day, markDirty: true)
         } else {
@@ -1502,7 +1533,7 @@ extension AppModel {
               let item = state.breaks.first(where: { $0.id == id }) else { return }
         state.breaks.removeAll { $0.id == id }
         if pendingConfirmation?.eventID == id { pendingConfirmation = nil }
-        undo = UndoState(kind: .deleted(item), event: item)
+        armUndo(UndoState(kind: .deleted(item), event: item))
         activitiesChanged(on: item.dayKey)
         toast = "Session deleted."
     }
@@ -1591,19 +1622,22 @@ extension AppModel {
 // MARK: - Session window plumbing
 
 extension AppModel {
-    var sessionWindowOpen: Bool { session != nil || pendingConfirmation != nil }
-
     func closeSessionWindow() {
         NSApp.windows.first { $0.identifier?.rawValue == "dayline.session" }?.close()
     }
 
     func showOverlay() {
-        // One alarm, no matter how many screens the overlay covers.
+        // One alarm, no matter how many screens the overlay covers, and no
+        // repeated sound when the tick reasserts the same overlay.
+        guard !overlayShowing else { return }
+        overlayShowing = true
         SoundPlayer.breakAlarm(enabled: state.settings.sounds)
         NotificationCenter.default.post(name: .daylineShowOverlay, object: nil)
     }
 
     func dismissOverlay() {
+        guard overlayShowing else { return }
+        overlayShowing = false
         NotificationCenter.default.post(name: .daylineHideOverlay, object: nil)
     }
 }
@@ -1793,7 +1827,7 @@ extension AppModel {
         // Sample data is a complete year of its own; merging the real calendar
         // would mix real event titles into the samples.
         guard !state.settings.showDemoData else { return }
-        if !force && now.timeIntervalSince(lastCalendarRefresh) < 120 { return }
+        if !force && now.timeIntervalSince(lastCalendarRefresh) < Tuning.calendarStaleSeconds { return }
         // A fetch may already be reading the old selection. Finish it, then
         // run once more so the new selection is not delayed until the timer.
         guard !calendarBusy else {
@@ -1823,7 +1857,15 @@ extension AppModel {
                 : nil
             await MainActor.run {
                 self.calendarBusy = false
-                self.mergeCalendarEvents(events, clearingFrom: start, to: end)
+                // Sample data may have been loaded while this fetch was in
+                // flight. Its year must not gain real event titles.
+                guard !self.state.settings.showDemoData else { return }
+                // A failed read is not "the calendars are empty". Merging it
+                // would erase the stored snapshots that the plan, the meeting
+                // metrics and the history all depend on.
+                if let events {
+                    self.mergeCalendarEvents(events, clearingFrom: start, to: end)
+                }
                 if let history {
                     // Add new history without rewriting days: an empty or
                     // failed EventKit result must not erase a year of meetings.
@@ -1906,7 +1948,12 @@ extension AppModel {
         guard !known.isEmpty else { return }
         let selected = state.settings.selectedCalendarIDs
         let allowed: Set<String>
-        if selected.isEmpty {
+        if state.settings.hasNoCalendars {
+            // An explicit "none" (as opposed to an empty list, which means
+            // "all") must also drop history, or old events keep skewing the
+            // meeting load while the settings say no calendar is included.
+            allowed = []
+        } else if selected.isEmpty {
             allowed = Set(known)
         } else {
             let chosen = Set(known).intersection(selected)
@@ -1964,6 +2011,10 @@ extension AppModel {
         // Sample data is already a complete year; never overwrite it with a sync.
         guard !state.settings.showDemoData else { return }
         guard !garminBusy else { return }
+        // Stamp the attempt before the cheap failure paths. Otherwise a missing
+        // helper or token makes `locate` and the Keychain read run on every tick.
+        if !force && now.timeIntervalSince(lastGarminSync) < TimeInterval(max(5, state.settings.garmin.syncMinutes) * 60) { return }
+        lastGarminSync = now
         guard let client = garminClient else {
             let message = "The Garmin helper is missing. Reinstall Dayline or run scripts/setup-garmin.sh."
             if state.settings.garmin.lastError != message {
@@ -1972,23 +2023,60 @@ extension AppModel {
             }
             return
         }
-        guard let tokens = Keychain.get("garmin.tokens") else {
+        let tokens: String
+        switch Keychain.read(Keychain.garminTokensAccount) {
+        case .value(let stored):
+            tokens = stored
+        case .missing:
+            // Only a genuinely absent item means the user has to sign in.
             state.settings.garmin.connected = false
             state.settings.garmin.lastError = "Not signed in. Sign in again in Settings → Garmin."
             dirty = true
             return
+        case .failed(let status):
+            // Keep the connection. A denied read is a permissions problem that
+            // a rebuild or a Keychain unlock can fix, and signing the user out
+            // loses the only copy of the token's owner.
+            let message = "macOS would not let Dayline read the Garmin token (Keychain \(status)). "
+                + "Unlock the login keychain or sign in again in Settings → Garmin."
+            if state.settings.garmin.lastError != message {
+                state.settings.garmin.lastError = message
+                toast = message
+                dirty = true
+            }
+            return
         }
-        if !force && now.timeIntervalSince(lastGarminSync) < TimeInterval(max(5, state.settings.garmin.syncMinutes) * 60) { return }
-        lastGarminSync = now
+        // Backfill from the last synced day, minus one. The old 0 meant every
+        // sync after the first asked only for today, so days the Mac was off
+        // and late data from yesterday were never fetched.
+        let daysBack: Int = {
+            guard let last = state.lastGarminSync else {
+                return state.healthSamples.isEmpty ? 7 : 1
+            }
+            let elapsed = max(0, now.timeIntervalSince(last))
+            return min(Tuning.garminMaxDays, max(1, Int(elapsed / 86_400) + 1))
+        }()
         garminBusy = true
+        let epoch = garminEpoch
         Task {
             do {
-                let result = try await client.sync(tokens: tokens,
-                                                   daysBack: state.healthSamples.isEmpty ? 7 : 0)
-                await MainActor.run { apply(result) }
+                let result = try await client.sync(tokens: tokens, daysBack: daysBack)
+                await MainActor.run {
+                    guard self.garminEpoch == epoch else {
+                        self.garminBusy = false
+                        return
+                    }
+                    self.apply(result)
+                }
             } catch {
                 await MainActor.run {
-                    DaylineLog.garmin.error("Sync failed: \(error.localizedDescription, privacy: .public)")
+                    guard self.garminEpoch == epoch else {
+                        self.garminBusy = false
+                        return
+                    }
+                    // Login errors can carry the account email. Keep them out
+                    // of the public system log.
+                    DaylineLog.garmin.error("Sync failed: \(error.localizedDescription, privacy: .private)")
                     if let garmin = error as? GarminError, case .notSignedIn = garmin {
                         // Retrying every interval cannot fix a rejected token;
                         // stop claiming a connection the helper does not have.
@@ -2006,10 +2094,17 @@ extension AppModel {
     }
 
     func apply(_ sync: GarminSync) {
+        // A sync that started before the sample year was loaded must not merge
+        // real health into it. Keep the refreshed token and stop there.
+        if state.settings.showDemoData {
+            garminBusy = false
+            if let tokens = sync.tokens { _ = Keychain.set(tokens, account: Keychain.garminTokensAccount) }
+            return
+        }
         DaylineLog.garmin.info("Sync applied: \(sync.samples.count) samples, \(sync.daily.count) daily, \(sync.warnings.count) warnings")
         garminBusy = false
         state.settings.garmin.lastError = nil
-        if let tokens = sync.tokens, !Keychain.set(tokens, account: "garmin.tokens") {
+        if let tokens = sync.tokens, !Keychain.set(tokens, account: Keychain.garminTokensAccount) {
             state.settings.garmin.lastError = "Synced, but the refreshed Garmin token could not be saved to the Keychain."
         }
         for var sample in sync.samples {
@@ -2028,7 +2123,7 @@ extension AppModel {
                 state.healthDaily.append(daily)
             }
         }
-        let cutoff = DayKey.make(now.adding(days: -400))
+        let cutoff = DayKey.make(now.adding(days: -Tuning.healthHistoryDays))
         state.healthSamples.removeAll { DayKey.make($0.at) < cutoff }
         state.healthDaily.removeAll { $0.dayKey < cutoff }
         state.healthSamples.sort { $0.at < $1.at }
@@ -2055,13 +2150,16 @@ extension AppModel {
         }
         garminBusy = true
         garminError = nil
+        garminEpoch += 1
+        let epoch = garminEpoch
         Task {
             do {
                 let result = try await client.login(email: email, password: password,
                                                    mfa: mfa, clientState: clientState)
                 await MainActor.run {
                     garminBusy = false
-                    guard Keychain.set(result.tokens, account: "garmin.tokens") else {
+                    guard self.garminEpoch == epoch else { return }
+                    guard Keychain.set(result.tokens, account: Keychain.garminTokensAccount) else {
                         // Never claim to be connected when the token did not
                         // reach the Keychain: the next sync would fail anyway.
                         state.settings.garmin.connected = false
@@ -2081,11 +2179,13 @@ extension AppModel {
             } catch GarminError.needsMFA(let stateToken) {
                 await MainActor.run {
                     garminBusy = false
+                    guard self.garminEpoch == epoch else { return }
                     garminMFA = GarminMFARequest(clientState: stateToken)
                 }
             } catch {
                 await MainActor.run {
                     garminBusy = false
+                    guard self.garminEpoch == epoch else { return }
                     garminError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
                     state.settings.garmin.lastError = garminError
                     dirty = true
@@ -2100,17 +2200,32 @@ extension AppModel {
     }
 
     func disconnectGarmin() {
-        let removed = Keychain.delete("garmin.tokens") || Keychain.get("garmin.tokens") == nil
+        // Retire any sync/login that is already in flight, so its refreshed
+        // token cannot recreate the Keychain item the user just deleted.
+        garminEpoch += 1
+        garminBusy = false
+        garminMFA = nil
+        // A failed read is not proof that the token is gone. Only delete
+        // success, or a confirmed absence, counts as signed out.
+        let account = Keychain.garminTokensAccount
+        let removed = Keychain.delete(account)
+            || Keychain.read(account) == .missing
         state.settings.garmin.connected = false
         state.settings.garmin.lastLoginAt = nil
         state.settings.garmin.lastError = removed
             ? nil
             : "Signed out, but macOS refused to remove the saved token from the Keychain."
+        if !removed {
+            // Keep the stored token from being silently re-attached to a
+            // different account; tell the user what remains.
+            toast = state.settings.garmin.lastError
+        }
         save()
     }
 
     func updateHealthSnapshot() {
-        health = snapshotHealth()
+        let next = snapshotHealth()
+        if next != health { health = next }
     }
 
     private func snapshotHealth() -> HealthSnapshot {
@@ -2148,6 +2263,8 @@ extension AppModel {
 
 extension AppModel {
     func runInsights(period: InsightPeriod, question: String? = nil, automatic: Bool = false) {
+        // One paid request at a time: a double click used to start two.
+        guard !aiBusy else { return }
         let client = AIClient()
         let key = client.apiKey(for: state.settings.ai.provider) ?? ""
         if state.settings.ai.provider != .custom || !state.settings.ai.baseURL.isEmpty {
@@ -2262,6 +2379,10 @@ extension AppModel {
     func updateSettings(_ mutate: (inout AppSettings) -> Void) {
         let previous = state.settings
         mutate(&state.settings)
+        // A number field can hold a negative or inverted value while the user
+        // is still typing. Clamp the stored copy so a stray keypress cannot
+        // schedule a break in the past.
+        state.settings = state.settings.clamped()
         // Bound text fields call this on every keystroke; a no-op must not
         // write the file or re-run the planner.
         guard previous != state.settings else { return }
@@ -2362,9 +2483,27 @@ extension AppModel {
         panel.prompt = "Export here"
         panel.message = "One Markdown file per day plus a JSON dump."
         if panel.runModal() == .OK, let url = panel.url {
-            let count = store.exportJournal(state, to: url)
+            guard let count = store.exportJournal(state, to: url) else {
+                toast = store.lastSaveError ?? "The journal could not be exported."
+                return
+            }
             updateSettings { $0.lastExportFolder = url.path }
             toast = "Exported \(count) day\(count == 1 ? "" : "s") to \(url.lastPathComponent)."
+        }
+    }
+
+    /// Drop the runtime objects that pointed at the old state's activities.
+    /// Called whenever `state` is replaced wholesale (samples, clear, restore).
+    private func resetRuntimeAfterStateReplacement(restoreLive: Bool) {
+        session = nil
+        pendingConfirmation = nil
+        undo = nil
+        sessionSecondsRemaining = 0
+        closeSessionWindow()
+        if restoreLive {
+            restoreLiveSession()
+        } else {
+            state.liveSession = nil
         }
     }
 
@@ -2382,12 +2521,7 @@ extension AppModel {
         DemoData.seed(into: &demo)
         demo.settings.showDemoData = true
         state = demo
-        session = nil
-        pendingConfirmation = nil
-        undo = nil
-        sessionSecondsRemaining = 0
-        closeSessionWindow()
-        state.liveSession = nil
+        resetRuntimeAfterStateReplacement(restoreLive: false)
         _ = Meetings.freezeCompletedWeeks(in: &state, now: now)
         invalidateMetricsCache()
         health = snapshotHealth()
@@ -2412,18 +2546,14 @@ extension AppModel {
         }
         state = restored
         state.settings.showDemoData = false
-        session = nil
-        pendingConfirmation = nil
-        undo = nil
-        sessionSecondsRemaining = 0
-        closeSessionWindow()
-        restoreLiveSession()
+        resetRuntimeAfterStateReplacement(restoreLive: true)
         invalidateMetricsCache()
         health = snapshotHealth()
         lastSyncedText = relativeSyncText()
-        save()
-        // Keep the parked copy until the restored state is safely on disk.
-        if saveError == nil {
+        // Keep the parked copy until the restored state is safely on disk, so
+        // this one save must complete before deciding.
+        let written = saveNow()
+        if written {
             store.removeDemoBackup()
             toast = "Sample data cleared. Your own data is back."
         } else {
@@ -2439,21 +2569,38 @@ extension AppModel {
         lastSaved = now
         settingsSaveTask?.cancel()
         settingsSaveTask = nil
+        // Rotate the backup first, so the timestamp is part of the same save.
+        // Never rotate the real backup onto sample data. This runs at most once
+        // a day and keeps its own synchronous write.
+        if !state.settings.showDemoData, store.backupIfNeeded(state, now: now) {
+            state.lastBackupAt = now
+        }
+        dirty = false
+        saveSoon()
+    }
+
+    /// A blocking save for the few paths that must know the file landed:
+    /// quitting, restoring and clearing sample data.
+    @discardableResult
+    func saveNow() -> Bool {
+        lastSaved = now
+        settingsSaveTask?.cancel()
+        settingsSaveTask = nil
+        if !state.settings.showDemoData, store.backupIfNeeded(state, now: now) {
+            state.lastBackupAt = now
+        }
         let ok = store.save(state)
-        if !ok {
+        if ok {
+            dirty = false
+            saveError = nil
+            saveErrorShown = false
+        } else {
             dirty = true
             saveError = store.lastSaveError
             let message = store.lastSaveError ?? "unknown"
             DaylineLog.store.error("Save failed: \(message, privacy: .public)")
-        } else {
-            dirty = false
-            saveError = nil
-            saveErrorShown = false
         }
-        // Never rotate the real backup onto sample data.
-        if !state.settings.showDemoData, store.backupIfNeeded(state, now: now) {
-            state.lastBackupAt = now
-        }
+        return ok
     }
 
     /// Periodic saves only touch the disk when something actually changed.
@@ -2462,20 +2609,22 @@ extension AppModel {
         saveSoon()
     }
 
-    /// Encode on the main thread, write off it. Failures surface on the next
+    /// Encode and write off the main thread. Failures surface on the next
     /// tick instead of blocking the menu bar behind disk I/O.
     func saveSoon() {
         dirty = false
         lastSaved = now
+        // A successful write clears the error in Store; clearing it here too
+        // stops the next tick reporting a failure that has already healed.
+        saveError = nil
+        saveErrorShown = false
         store.saveSoon(state) { [weak self] in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                // Keep the state dirty so the next tick or quit retries.
-                self.dirty = true
-                self.saveError = self.store.lastSaveError
-                let message = self.store.lastSaveError ?? "unknown"
-                DaylineLog.store.error("Background save failed: \(message, privacy: .public)")
-            }
+            guard let self else { return }
+            // Keep the state dirty so the next tick or quit retries.
+            self.dirty = true
+            self.saveError = self.store.lastSaveError
+            let message = self.store.lastSaveError ?? "unknown"
+            DaylineLog.store.error("Background save failed: \(message, privacy: .public)")
         }
     }
 
@@ -2483,13 +2632,13 @@ extension AppModel {
         if let active = state.activeTalkSession {
             finishTalkSession(active, refresh: false)
         }
-        finishLiveSessionOnQuit()
+        syncLiveSession()
         settingsSaveTask?.cancel()
         settingsSaveTask = nil
         store.flush()
         // A background save may have failed while the periodic saver had
         // already cleared `dirty`; retrying here is the last chance before quit.
-        if dirty || store.lastSaveError != nil { save() }
+        if dirty || store.lastSaveError != nil { _ = saveNow() }
         store.flush()
     }
 
@@ -2498,11 +2647,7 @@ extension AppModel {
     private func syncLiveSession() {
         state.liveSession = session?.live
         dirty = true
-    }
-
-    private func finishLiveSessionOnQuit() {
-        state.liveSession = session?.live
-        dirty = true
+        updateSessionTicker()
     }
 
     /// Rebuilds the running session after launch. The event is also checked so
@@ -2523,6 +2668,7 @@ extension AppModel {
                                isLunch: live.isLunch, pausedAt: live.pausedAt,
                                pausedSeconds: live.pausedSeconds)
         sessionSecondsRemaining = session?.secondsRemaining(at: now) ?? 0
+        updateSessionTicker()
     }
 
     func updateDay(_ day: WorkDay) {
@@ -2558,6 +2704,42 @@ extension AppModel {
         summaryCacheKey = nil
         cachedPlan = nil
         metricsByDay.removeAll(keepingCapacity: true)
+        healthSamplesByDay.removeAll(keepingCapacity: true)
+        healthSampleSignature = -1
+        journalDayKeysCache.removeAll(keepingCapacity: true)
+        journalDaySignature = -1
+    }
+
+    /// The intraday health points for one day. Reflection and Summaries both
+    /// chart this; filtering the 400-day history inside a view body rescanned
+    /// it on every keystroke.
+    func healthSamples(on dayKey: String) -> [HealthSample] {
+        let signature = state.healthSamples.count ^ (state.healthSamples.last.map {
+            Int($0.at.timeIntervalSince1970)
+        } ?? 0)
+        if signature != healthSampleSignature {
+            healthSampleSignature = signature
+            healthSamplesByDay.removeAll(keepingCapacity: true)
+        }
+        if let cached = healthSamplesByDay[dayKey] { return cached }
+        let samples = state.healthSamples.filter { DayKey.make($0.at) == dayKey }
+        healthSamplesByDay[dayKey] = samples
+        return samples
+    }
+
+    /// Days that have a journal entry or a check-in, newest first. The sidebar
+    /// used to rebuild this set inside `body`, on every keystroke.
+    func journalDayKeys() -> [String] {
+        let signature = state.journal.count &* 31
+            &+ state.checkIns.count &* 17
+            &+ Int(state.journal.last?.at.timeIntervalSince1970 ?? 0)
+        if signature != journalDaySignature {
+            journalDaySignature = signature
+            let journalDays = state.journal.map { DayKey.make($0.at) }
+            let checkInDays = state.checkIns.map { DayKey.make($0.at) }
+            journalDayKeysCache = Array(Set(journalDays + checkInDays)).sorted(by: >)
+        }
+        return journalDayKeysCache
     }
 
     /// Day metrics are read by several view bodies per render; compute each
@@ -2565,7 +2747,9 @@ extension AppModel {
     func metrics(for dayKey: String) -> DayMetrics {
         if let cached = metricsByDay[dayKey] { return cached }
         let value = Summarizer.metrics(dayKey: dayKey, state: state)
-        if metricsByDay.count > 400 { metricsByDay.removeAll(keepingCapacity: true) }
+        if metricsByDay.count > Tuning.healthHistoryDays {
+            metricsByDay.removeAll(keepingCapacity: true)
+        }
         metricsByDay[dayKey] = value
         return value
     }
@@ -2591,6 +2775,10 @@ extension AppModel {
 
     func refreshTodayMetricsCache() {
         let key = todayKey()
+        // `invalidateMetricsCache` clears this whenever the state changes.
+        // Recomputing on every tick defeated the cache and redrew the overview
+        // even when the day had not moved.
+        guard cachedTodayMetrics == nil || cachedMetricsKey != key else { return }
         cachedTodayMetrics = Summarizer.metrics(dayKey: key, state: state)
         cachedMetricsKey = key
     }
@@ -2633,12 +2821,7 @@ extension AppModel {
         state = restored
         // Runtime objects must not keep pointing at activities the restored
         // state does not contain.
-        session = nil
-        pendingConfirmation = nil
-        undo = nil
-        sessionSecondsRemaining = 0
-        closeSessionWindow()
-        restoreLiveSession()
+        resetRuntimeAfterStateReplacement(restoreLive: true)
         invalidateMetricsCache()
         SettingsRef.ignoreBundleIDs = state.settings.micIgnoreBundleIDs
         health = snapshotHealth()

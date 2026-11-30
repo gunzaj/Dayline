@@ -297,8 +297,13 @@ public enum Meetings {
     public static let fixedWeekMinutes = 40 * 60
 
     public static func weekKey(for weekStart: Date, calendar: Calendar = .current) -> String {
-        let c = calendar.dateComponents([.yearForWeekOfYear, .weekOfYear], from: weekStart)
-        let year = c.yearForWeekOfYear ?? calendar.component(.year, from: weekStart)
+        // ISO-8601 week numbering, independent of the Mac's region settings.
+        // Region-based numbering changes the first weekday and the week number,
+        // which would orphan every frozen week and re-fire the load warning.
+        var iso = Calendar(identifier: .iso8601)
+        iso.timeZone = calendar.timeZone
+        let c = iso.dateComponents([.yearForWeekOfYear, .weekOfYear], from: weekStart)
+        let year = c.yearForWeekOfYear ?? iso.component(.year, from: weekStart)
         let week = c.weekOfYear ?? 1
         return String(format: "%04d-W%02d", year, week)
     }
@@ -333,6 +338,34 @@ public enum Meetings {
 
     /// An event that is structurally a meeting: busy, timed, not declined or
     /// cancelled, and with at least one other person on it.
+    /// Busy blocks that are actually meetings, not focus time or a school run.
+    /// The Meetings tab and the day metrics must use the same set.
+    public static func meetingEvents(_ events: [CalendarEvent]) -> [CalendarEvent] {
+        events.filter { countsInHours($0) }
+    }
+
+    /// Merged meeting minutes inside a window. `nil` counts the whole day.
+    /// Overlap is merged exactly: the one-minute tolerance `Planner.busyRanges`
+    /// uses to join neighbouring blocks would otherwise inflate meeting totals
+    /// and disagree with the weekly analysis.
+    public static func minutes(_ events: [CalendarEvent], in window: TimeRange? = nil) -> Int {
+        // `window == nil` means "no configured work hours", not "no time at
+        // all". Optional.map would have dropped every meeting in that case.
+        let ranges = meetingEvents(events).compactMap { event -> TimeRange? in
+            guard let window else { return event.range }
+            return event.range.intersection(window)
+        }
+        return merge(ranges).reduce(0) { $0 + $1.minutes }
+    }
+
+    public static func longestMeeting(_ events: [CalendarEvent]) -> Int {
+        meetingEvents(events).map(\.minutes).max() ?? 0
+    }
+
+    public static func longestBackToBack(_ events: [CalendarEvent]) -> Int {
+        Planner.longestBackToBack(meetingEvents(events))
+    }
+
     public static func isMeetingCandidate(_ event: CalendarEvent) -> Bool {
         guard !event.isAllDay, event.isBusy, !event.isDeclined,
               !(event.isCancelled ?? false) else { return false }
@@ -372,7 +405,6 @@ public enum Meetings {
                                  events: [CalendarEvent],
                                  talkSessions: [TalkSession] = [],
                                  settings: AppSettings,
-                                 now: Date,
                                  through: Date? = nil,
                                  calendar: Calendar = .current,
                                  frozen: Bool = false,
@@ -387,7 +419,9 @@ public enum Meetings {
         }
 
         let window = TimeRange(start: weekStart, end: cutoff)
-        let relevant = events.filter { $0.start < cutoff && $0.end > weekStart }
+        // An event belongs to the week it starts in. Overlap-based membership
+        // would count an overnight call in both weeks and inflate both.
+        let relevant = events.filter { $0.start >= weekStart && $0.start < cutoff }
         let sessions: [TimeRange] = settings.meetingCountDetectedCalls
             ? talkSessions
                 .filter { $0.end > weekStart && $0.start < cutoff }
@@ -411,13 +445,13 @@ public enum Meetings {
             guard let eventWindow = event.range.intersection(window) else { continue }
             scheduledMinutes += eventWindow.minutes
 
-            // Actual camera/mic time replaces the scheduled block when it is
-            // available. If the call was never detected, the calendar stays the
-            // best estimate for historical weeks.
-            let talk = sessions.compactMap { $0.intersection(event.range) }
-            let effective = talk.isEmpty ? [eventWindow] : merge(talk)
-            calendarIntervals.append(contentsOf: effective)
-            volumeMinutes += effective.reduce(0) { $0 + $1.minutes }
+            // A detected call does not replace the whole scheduled block. The
+            // old code swapped in only the call overlap, so a call running two
+            // minutes into the next meeting turned a 60-minute block into two
+            // minutes (62 instead of 120 for the pair). The block occupies its
+            // slot; only the part of a call outside every block is ad-hoc.
+            calendarIntervals.append(eventWindow)
+            volumeMinutes += eventWindow.minutes
         }
 
         // A call can outlast the calendar block it matched. Only the part that
@@ -490,7 +524,9 @@ public enum Meetings {
             exceptions: exceptions,
             frozen: frozen,
             frozenAt: frozenAt,
-            hasData: !relevant.isEmpty || !sessions.isEmpty
+            // A week holding only declined, all-day or solo events has no
+            // meeting record; freezing it would turn "no data" into a zero bar.
+            hasData: !hoursEvents.isEmpty || !sessions.isEmpty
         )
     }
 
@@ -507,12 +543,12 @@ public enum Meetings {
         let talk = state.talkSessions + (state.activeTalkSession.map { [$0] } ?? [])
 
         let currentFull = weekStats(weekStart: thisMonday, events: events, talkSessions: talk,
-                                    settings: settings, now: now, calendar: calendar)
+                                    settings: settings, calendar: calendar)
         let current = state.meetingWeeks[weekKey(for: thisMonday, calendar: calendar)] ?? currentFull
         let last = frozenWeek(lastMonday, state: state, events: events, talk: talk,
-                              settings: settings, now: now, calendar: calendar)
+                              settings: settings, calendar: calendar)
         let next = weekStats(weekStart: nextMonday, events: events, talkSessions: talk,
-                             settings: settings, now: now, calendar: calendar)
+                             settings: settings, calendar: calendar)
 
         // Compare only days that have ended. Today is still running, so it
         // would make this week look lighter than the same day last week.
@@ -521,7 +557,11 @@ public enum Meetings {
         let currentCompleted = completedMinutes(current, before: todayStart)
         let comparableLastDays = last.days.filter { $0.date < lastWeekCutoff }
         let lastCompleted = comparableLastDays.reduce(0) { $0 + $1.occupiedMinutes }
-        let completedWeekdays = current.days.filter { $0.date < todayStart }.count
+        // A weekend call is a meeting, but it is not one of the workdays this
+        // week's like-for-like comparison is counting.
+        let completedWeekdays = current.days.filter {
+            $0.date < todayStart && settings.schedule(for: $0.date, calendar: calendar) != nil
+        }.count
         let comparison = MeetingComparison(
             currentMinutes: currentCompleted,
             previousMinutes: lastCompleted,
@@ -540,10 +580,12 @@ public enum Meetings {
             var cursor = earliest
             while cursor <= historyEnd {
                 if let frozen = state.meetingWeeks[weekKey(for: cursor, calendar: calendar)] {
-                    history.append(frozen)
+                    if frozen.hasData { history.append(frozen) }
                 } else {
-                    history.append(weekStats(weekStart: cursor, events: events, talkSessions: talk,
-                                             settings: settings, now: now, calendar: calendar))
+                    let stats = weekStats(weekStart: cursor, events: events, talkSessions: talk,
+                                          settings: settings, calendar: calendar)
+                    // A week the calendar has no record for is not a zero bar.
+                    if stats.hasData { history.append(stats) }
                 }
                 cursor = DayKey.adding(days: 7, to: cursor, calendar: calendar)
             }
@@ -580,7 +622,7 @@ public enum Meetings {
             let key = weekKey(for: cursor, calendar: calendar)
             if state.meetingWeeks[key] == nil {
                 let stats = weekStats(weekStart: cursor, events: events, talkSessions: talk,
-                                      settings: state.settings, now: now, calendar: calendar,
+                                      settings: state.settings, calendar: calendar,
                                       frozen: true, frozenAt: now)
                 if stats.hasData {
                     state.meetingWeeks[key] = stats
@@ -609,13 +651,13 @@ public enum Meetings {
 
     public static func frozenWeek(_ monday: Date, state: AppState,
                                   events: [CalendarEvent], talk: [TalkSession],
-                                  settings: AppSettings, now: Date,
+                                  settings: AppSettings,
                                   calendar: Calendar) -> MeetingWeekStats {
         if let frozen = state.meetingWeeks[weekKey(for: monday, calendar: calendar)] {
             return frozen
         }
         return weekStats(weekStart: monday, events: events, talkSessions: talk,
-                         settings: settings, now: now, calendar: calendar)
+                         settings: settings, calendar: calendar)
     }
 
     public static func earliestWeekStart(state: AppState, calendar: Calendar = .current) -> Date? {
