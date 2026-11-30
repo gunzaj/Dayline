@@ -223,7 +223,7 @@ struct SummariesView: View {
                         Image(systemName: brk.outcome == .done ? "checkmark.circle.fill" : (brk.outcome == .skipped ? "xmark.circle" : "zzz.circle"))
                             .font(.system(size: 10))
                             .foregroundStyle(brk.outcome == .done ? DL.calm : DL.muted)
-                        Text(brk.kind.title)
+                        Text(brk.displayTitle)
                             .font(.system(size: 11.5))
                         if brk.minutes > 0 {
                             Text("\(brk.minutes)m").font(.system(size: 10)).foregroundStyle(DL.muted)
@@ -279,7 +279,7 @@ struct SummariesView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Picker("", selection: $ui.addKind) {
-                    ForEach(BreakKind.allCases) { kind in
+                    ForEach(BreakKind.allCases.filter { $0 != .custom }) { kind in
                         Text(kind.title).tag(kind)
                     }
                 }

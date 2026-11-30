@@ -71,7 +71,7 @@ struct SessionView: View {
                         .font(.system(size: 26, weight: .bold))
                         .tracking(-0.4)
                         .foregroundStyle(DL.ink)
-                    Text("\(session.minutes) min · \(session.kind.title)\(session.meetingTitle.map { " · during \($0)" } ?? "")")
+                    Text("\(session.minutes) min · \(session.exercise.displayTitle)\(session.meetingTitle.map { " · during \($0)" } ?? "")")
                         .font(.system(size: 12))
                         .foregroundStyle(DL.muted)
                     Text("Started \(Fmt.time.string(from: session.startedAt)) · ends \(Fmt.time.string(from: session.effectiveEnd))")
@@ -107,7 +107,7 @@ struct SessionView: View {
                 .frame(width: 104, height: 104)
 
                 VStack(alignment: .leading, spacing: 5) {
-                    Chip(text: session.kind.title, style: session.kind == .boxBreathing ? .calm : .accent,
+                    Chip(text: session.exercise.displayTitle, style: session.kind == .boxBreathing ? .calm : .accent,
                          symbol: session.kind.symbol)
                     Text(guidanceLine(session))
                         .font(.system(size: 13))
@@ -214,7 +214,7 @@ struct SessionView: View {
                 .tracking(-0.3)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(DL.ink)
-            Text("\(pending.kind.title) · \(Fmt.time.string(from: pending.startedAt))–\(Fmt.time.string(from: pending.endedAt))")
+            Text("\(pending.title) · \(Fmt.time.string(from: pending.startedAt))–\(Fmt.time.string(from: pending.endedAt))")
                 .font(.system(size: 13, design: .monospaced))
                 .foregroundStyle(DL.muted)
             Text("\(pending.minutes) min will count. Nothing has been counted yet.")

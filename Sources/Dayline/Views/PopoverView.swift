@@ -302,7 +302,7 @@ struct PopoverView: View {
             Chip(text: "Confirm the end", style: .warn, symbol: "hand.raised")
             Text(pending.prompt)
                 .font(.system(size: 16, weight: .semibold))
-            Text("\(pending.kind.title) · \(Fmt.time.string(from: pending.startedAt))–\(Fmt.time.string(from: pending.endedAt)) · \(pending.minutes) min. Nothing has been counted yet.")
+            Text("\(pending.title) · \(Fmt.time.string(from: pending.startedAt))–\(Fmt.time.string(from: pending.endedAt)) · \(pending.minutes) min. Nothing has been counted yet.")
                 .font(.system(size: 12))
                 .foregroundStyle(DL.muted)
                 .fixedSize(horizontal: false, vertical: true)

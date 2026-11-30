@@ -36,6 +36,12 @@
 
 ### Interface
 
+- Desktop window with a sidebar: overview, today's plan, activities, journal
+  and summaries. The menu bar stays for quick actions.
+- Activities can be edited after the fact: time, exercise, length and outcome,
+  plus add and delete. Totals and goals follow.
+- Equipment is user-editable: switch built-ins off, remove what you do not own,
+  add it back, or create your own with a name, length and movement flag.
 - First-launch onboarding covering privacy, calendar and notification
   permission, and defaults.
 - Quick-break submenu, wind-down and lunch cards, a confirmation inbox, and a
@@ -47,7 +53,8 @@
 
 ### Quality
 
-- 165 behavioural checks, including session timing and no-double-count cases.
+- 178 behavioural checks, including session timing, no-double-count cases,
+  custom equipment and recomputed activity totals.
 - GitHub Actions workflow runs `make test` on macOS.
 - Release DMG packaging restored, with README and decision log kept in sync.
 

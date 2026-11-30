@@ -4,9 +4,30 @@ import Foundation
 import SwiftUI
 
 enum WindowRoute: String, Identifiable {
-    case journal, reflection, summaries, settings, plan, checkIn, session, insight
+    case main, journal, reflection, summaries, settings, plan, checkIn, session, insight
 
     var id: String { rawValue }
+}
+
+/// The sections of the desktop window's sidebar.
+enum MainSection: String, CaseIterable, Identifiable {
+    case overview = "Overview"
+    case plan = "Today's plan"
+    case activities = "Activities"
+    case journal = "Journal"
+    case summaries = "Summaries"
+
+    var id: String { rawValue }
+
+    var symbol: String {
+        switch self {
+        case .overview: return "square.grid.2x2"
+        case .plan: return "calendar.day.timeline.left"
+        case .activities: return "figure.walk"
+        case .journal: return "book.closed"
+        case .summaries: return "chart.bar"
+        }
+    }
 }
 
 enum SummaryTab: String, CaseIterable, Identifiable {
@@ -91,6 +112,8 @@ struct PendingConfirmation: Identifiable {
     var id: String { eventID }
     var eventID: String
     var kind: BreakKind
+    /// The activity's own name (custom equipment), or the kind's.
+    var title: String
     var startedAt: Date
     var endedAt: Date
     var minutes: Int
@@ -142,6 +165,9 @@ final class AppModel: ObservableObject {
     @Published var aiError: String?
     @Published var summaryTab: SummaryTab = .day
     @Published var settingsTab: SettingsTab = .schedule
+    @Published var mainSection: MainSection = .overview
+    /// The day shown in the activity editor.
+    @Published var activitiesDayKey: String = DayKey.make(Date())
     @Published var reflectionDayKey: String = DayKey.make(Date())
     @Published var pendingWrapUpDay: String?
     @Published var isPopoverOpen = false
@@ -240,7 +266,7 @@ final class AppModel: ObservableObject {
         guard let event = state.unresolvedConfirmations().first,
               let startedAt = event.startedAt, let endedAt = event.endedAt else { return }
         pendingConfirmation = PendingConfirmation(
-            eventID: event.id, kind: event.kind,
+            eventID: event.id, kind: event.kind, title: event.displayTitle,
             startedAt: startedAt, endedAt: endedAt, minutes: event.minutes,
             prompt: endPrompt(kind: event.kind, at: endedAt))
     }
@@ -580,7 +606,7 @@ final class AppModel: ObservableObject {
         }
         if decision.step >= .notification {
             lastPromptedDue = decision.dueAt
-            let title = decision.exercise?.kind.title ?? "Time to move"
+            let title = decision.exercise?.displayTitle ?? "Time to move"
             notifications.postBreak(title: title,
                                     body: decision.why.isEmpty ? "You have been seated for a while." : decision.why,
                                     dueAt: decision.dueAt ?? now)
@@ -807,7 +833,9 @@ extension AppModel {
                                outcome: .planned,
                                minutes: length,
                                needsConfirmation: true,
-                               sourceEventID: sourceEventID)
+                               sourceEventID: sourceEventID,
+                               title: kind == .custom ? exercise.name : nil,
+                               countsAsStanding: customCountsAsStanding(exerciseID: exercise.id))
         state.breaks.append(event)
         dirty = true
         session = BreakSession(id: event.id, eventID: event.id, exercise: exercise, kind: kind,
@@ -819,7 +847,7 @@ extension AppModel {
         lastOverlayDue = nil
         SoundPlayer.breakStart(enabled: state.settings.sounds)
         if state.settings.compactSessions, [.standingBlock, .walkingPad, .lunch].contains(kind) {
-            toast = "\(kind.shortTitle) started · \(length) min. The menu bar shows the countdown."
+            toast = "\(exercise.displayTitle) started · \(length) min. The menu bar shows the countdown."
         } else {
             requestWindow?(.session)
         }
@@ -955,13 +983,14 @@ extension AppModel {
             state.breaks[idx].pausedSeconds = active.pausedSeconds
         }
         pendingConfirmation = PendingConfirmation(eventID: active.eventID, kind: active.kind,
+                                                  title: active.exercise.displayTitle,
                                                   startedAt: active.startedAt, endedAt: endedAt,
                                                   minutes: minutes,
                                                   prompt: endPrompt(kind: active.kind, at: endedAt))
         confirmationsDeferredUntil = nil
         save()
         notifications.postSessionConfirmation(
-            title: "\(active.kind.title) finished",
+            title: "\(active.exercise.displayTitle) finished",
             body: "\(minutes) min. Confirm to count it, or discard it.",
             eventID: active.eventID
         )
@@ -984,7 +1013,7 @@ extension AppModel {
         completeBreak(eventID: active.eventID, outcome: .done, verifiedBy: .confirm,
                       minutes: minutes, kind: active.kind, endedAt: endedAt,
                       pausedSeconds: active.pausedSeconds)
-        toast = "\(active.kind.title) · \(minutes) min counted."
+        toast = "\(active.exercise.displayTitle) · \(minutes) min counted."
         notifications.clearSessionNotifications()
         closeSessionWindow()
         recomputeDecision()
@@ -1053,7 +1082,7 @@ extension AppModel {
             completeBreak(eventID: pending.eventID, outcome: .done, verifiedBy: .confirm,
                           minutes: pending.minutes, kind: pending.kind,
                           endedAt: pending.endedAt)
-            toast = "\(pending.kind.title) · \(pending.minutes) min counted."
+            toast = "\(pending.title) · \(pending.minutes) min counted."
         } else {
             if let event = state.breaks.first(where: { $0.id == pending.eventID }) {
                 undo = UndoState(kind: .discarded(event), event: event)
@@ -1081,7 +1110,7 @@ extension AppModel {
             completeBreak(eventID: eventID, outcome: .done, verifiedBy: .confirm,
                           minutes: event.minutes, kind: event.kind, endedAt: endedAt,
                           pausedSeconds: event.pausedSeconds ?? 0)
-            toast = "\(event.kind.title) · \(event.minutes) min counted."
+            toast = "\(event.displayTitle) · \(event.minutes) min counted."
         } else {
             resolveBreak(eventID: eventID, outcome: .skipped, verifiedBy: nil,
                          minutes: 0, kind: event.kind, skipReason: .unconfirmed,
@@ -1107,9 +1136,10 @@ extension AppModel {
         switch undo.kind {
         case .skipped:
             state.breaks.removeAll { $0.id == event.id }
-            if var day = state.day(event.dayKey), event.kind == .lunch {
-                day.lunchSkipped = false
-                updateDay(day)
+            if var day = state.day(event.dayKey) {
+                if event.kind == .lunch { day.lunchSkipped = false }
+                BreakAccount.rebuild(day: &day, breaks: state.breaks(on: event.dayKey))
+                updateDay(day, markDirty: true)
             }
             toast = "Skip undone."
         case .discarded, .deleted:
@@ -1120,7 +1150,8 @@ extension AppModel {
             }
             if var day = state.day(event.dayKey) {
                 day.lunchSkipped = false
-                updateDay(day)
+                BreakAccount.rebuild(day: &day, breaks: state.breaks(on: event.dayKey))
+                updateDay(day, markDirty: true)
             }
             if event.startedAt != nil, event.endedAt != nil {
                 pendingConfirmation = nil
@@ -1129,6 +1160,7 @@ extension AppModel {
             toast = "Restored. Confirm it if it counted."
         }
         save()
+        invalidateMetricsCache()
         recomputeDecision()
     }
 
@@ -1168,7 +1200,10 @@ extension AppModel {
         }
 
         if outcome == .done {
-            BreakAccount.credit(minutes: minutes, kind: eventKind, to: &day)
+            // Totals always come from the activity list, so an edit or a
+            // deleted session can never leave stale minutes behind.
+            BreakAccount.rebuild(day: &day, breaks: state.breaks(on: eventKey))
+            day.lastExerciseID = state.breaks.first { $0.id == eventID }?.exerciseID
             if eventKey == todayKey() {
                 day.seatedMinutes = 0
                 day.seatedSince = now
@@ -1209,76 +1244,175 @@ extension AppModel {
                                             minutes: Int, kind: BreakKind,
                                             resolvedAt: Date, eventKey: String) {
         guard outcome == .done, var day = state.day(eventKey) else { return }
-        BreakAccount.credit(minutes: minutes, kind: kind, to: &day)
+        BreakAccount.rebuild(day: &day, breaks: state.breaks(on: eventKey))
+        day.lastExerciseID = state.breaks.first { $0.id == eventID }?.exerciseID
         updateDay(day, markDirty: true)
         save()
         invalidateMetricsCache()
     }
 
-    // MARK: Manual sessions
+    // MARK: Activities
 
-    /// Add a past session by hand. It is marked manual, confirmed, and credited
-    /// to the chosen day exactly once.
-    func addManualBreak(dayKey: String, kind: BreakKind, startedAt: Date, minutes: Int) {
+    /// Every exercise that can be logged by hand, including ones the engine
+    /// would not suggest right now.
+    var loggableExercises: [ExerciseDef] {
+        ExerciseLibrary.everything(settings: state.settings)
+    }
+
+    private func customCountsAsStanding(exerciseID: String) -> Bool? {
+        state.settings.customEquipment.first { $0.exerciseID == exerciseID }?.countsAsStanding
+    }
+
+    /// Finished and skipped activities for a day, oldest first.
+    func activities(on dayKey: String) -> [BreakEvent] {
+        state.breaks(on: dayKey)
+            .filter { $0.outcome == .done || $0.outcome == .skipped }
+            .sorted { ($0.startedAt ?? $0.plannedAt) < ($1.startedAt ?? $1.plannedAt) }
+    }
+
+    /// Logs an activity after the fact. It is marked manual, confirmed, and
+    /// credited to the chosen day exactly once.
+    func addActivity(dayKey: String, exerciseID: String, start: Date, minutes: Int) {
+        guard let exercise = ExerciseLibrary.find(exerciseID, settings: state.settings) else { return }
         let length = max(1, minutes)
-        let endedAt = startedAt.addingTimeInterval(TimeInterval(length * 60))
-        var event = BreakEvent(dayKey: dayKey, exerciseID: kind.rawValue, kind: kind,
-                               plannedAt: startedAt, startedAt: startedAt, endedAt: endedAt,
+        var event = BreakEvent(dayKey: dayKey, exerciseID: exercise.id, kind: exercise.kind,
+                               plannedAt: start, startedAt: start,
+                               endedAt: start.adding(minutes: length),
                                outcome: .done, verifiedBy: .confirm, minutes: length,
-                               needsConfirmation: false, isManual: true)
+                               needsConfirmation: false, isManual: true,
+                               title: exercise.kind == .custom ? exercise.name : nil,
+                               countsAsStanding: customCountsAsStanding(exerciseID: exercise.id))
         event.id = IDGen.make("manual")
         state.breaks.append(event)
-        var day = state.day(dayKey) ?? WorkDay(dayKey: dayKey,
-                                               date: DayKey.date(from: dayKey) ?? startedAt,
-                                               targets: state.settings.targets)
-        BreakAccount.credit(minutes: length, kind: kind, to: &day)
-        day.lastBreakKind = kind
-        day.lastBreakEnd = endedAt
-        updateDay(day, markDirty: true)
-        save()
-        invalidateMetricsCache()
-        toast = "Added \(kind.shortTitle) · \(length) min."
+        activitiesChanged(on: dayKey)
+        toast = "Added \(exercise.displayTitle) · \(length) min."
     }
 
-    func deleteBreak(id: String) {
-        guard let event = state.breaks.first(where: { $0.id == id }) else { return }
-        if event.outcome == .done, var day = state.day(event.dayKey) {
-            BreakAccount.revert(minutes: event.minutes, kind: event.kind, from: &day)
-            updateDay(day, markDirty: true)
+    /// Applies an edit to one logged activity. The session in progress cannot be edited.
+    func updateActivity(id: String, _ change: (inout BreakEvent) -> Void) {
+        guard id != session?.eventID,
+              let index = state.breaks.firstIndex(where: { $0.id == id }) else { return }
+        let original = state.breaks[index]
+        var item = original
+        change(&item)
+        // Nothing changed: leave the day's totals and the file alone.
+        guard item != original else { return }
+        item.minutes = max(0, item.minutes)
+        if let start = item.startedAt {
+            item.endedAt = start.adding(minutes: item.minutes)
         }
+        if item.outcome == .done {
+            item.skipReason = nil
+            if item.verifiedBy == nil { item.verifiedBy = .confirm }
+            if item.startedAt == nil { item.startedAt = item.plannedAt }
+        } else {
+            item.verifiedBy = nil
+        }
+        item.needsConfirmation = false
+        state.breaks[index] = item
+        activitiesChanged(on: item.dayKey)
+    }
+
+    /// Changes which exercise an activity was.
+    func setActivityExercise(id: String, exerciseID: String) {
+        guard let exercise = ExerciseLibrary.find(exerciseID, settings: state.settings) else { return }
+        let standing = customCountsAsStanding(exerciseID: exercise.id)
+        updateActivity(id: id) { item in
+            item.exerciseID = exercise.id
+            item.kind = exercise.kind
+            item.title = exercise.kind == .custom ? exercise.name : nil
+            item.countsAsStanding = standing
+        }
+    }
+
+    func deleteActivity(id: String) {
+        guard id != session?.eventID,
+              let item = state.breaks.first(where: { $0.id == id }) else { return }
         state.breaks.removeAll { $0.id == id }
-        undo = UndoState(kind: .deleted(event), event: event)
-        save()
-        invalidateMetricsCache()
+        if pendingConfirmation?.eventID == id { pendingConfirmation = nil }
+        undo = UndoState(kind: .deleted(item), event: item)
+        activitiesChanged(on: item.dayKey)
         toast = "Session deleted."
     }
 
-    func updateBreak(id: String, minutes: Int) {
-        guard var event = state.breaks.first(where: { $0.id == id }) else { return }
-        let length = max(1, minutes)
-        if var day = state.day(event.dayKey) {
-            if event.outcome == .done {
-                BreakAccount.revert(minutes: event.minutes, kind: event.kind, from: &day)
-            }
-            event.minutes = length
-            if let start = event.startedAt {
-                event.endedAt = start.addingTimeInterval(TimeInterval(length * 60))
-            }
-            if event.outcome == .done {
-                BreakAccount.credit(minutes: length, kind: event.kind, to: &day)
-            }
-            updateDay(day, markDirty: true)
+    func confirmDeleteActivity(id: String) {
+        guard let item = state.breaks.first(where: { $0.id == id }) else { return }
+        let alert = NSAlert()
+        alert.messageText = "Delete \(item.displayTitle)?"
+        alert.informativeText = "It is removed from this day's totals and goals. You can undo it from the popover."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Delete")
+        alert.addButton(withTitle: "Cancel")
+        if alert.runModal() == .alertFirstButtonReturn {
+            deleteActivity(id: id)
         }
-        if let idx = state.breaks.firstIndex(where: { $0.id == id }) {
-            state.breaks[idx] = event
-        }
+    }
+
+    /// Re-derives the day's totals from its activities and saves.
+    private func activitiesChanged(on dayKey: String) {
+        var day = state.day(dayKey) ?? WorkDay(dayKey: dayKey,
+                                              date: DayKey.date(from: dayKey) ?? now,
+                                              targets: state.settings.targets)
+        BreakAccount.rebuild(day: &day, breaks: state.breaks(on: dayKey))
+        updateDay(day, markDirty: true)
         save()
         invalidateMetricsCache()
-        toast = "Session updated."
+        recomputeDecision()
+        onDecisionChanged?()
+    }
+
+    // MARK: Manual sessions (kind-based callers)
+
+    func addManualBreak(dayKey: String, kind: BreakKind, startedAt: Date, minutes: Int) {
+        guard kind != .custom,
+              let exercise = ExerciseLibrary.forKind(kind, settings: state.settings).first else {
+            toast = "That activity needs a name. Add it in Activities."
+            return
+        }
+        addActivity(dayKey: dayKey, exerciseID: exercise.id, start: startedAt, minutes: minutes)
+    }
+
+    func deleteBreak(id: String) {
+        deleteActivity(id: id)
+    }
+
+    func updateBreak(id: String, minutes: Int) {
+        updateActivity(id: id) { $0.minutes = max(1, minutes) }
     }
 
     func dismissBreakPrompt() {
         dismissOverlay()
+    }
+}
+
+// MARK: - Equipment
+
+extension AppModel {
+    func addCustomEquipment(name: String, minutes: Int, countsAsStanding: Bool) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        updateSettings {
+            $0.customEquipment.append(CustomEquipment(name: trimmed, minutes: minutes,
+                                                      countsAsStanding: countsAsStanding))
+        }
+    }
+
+    func updateCustomEquipment(id: String, _ change: (inout CustomEquipment) -> Void) {
+        updateSettings { settings in
+            guard let index = settings.customEquipment.firstIndex(where: { $0.id == id }) else { return }
+            change(&settings.customEquipment[index])
+            settings.customEquipment[index].minutes = max(1, min(240, settings.customEquipment[index].minutes))
+        }
+    }
+
+    /// Removing equipment keeps the activities already logged with it.
+    func removeCustomEquipment(id: String) {
+        updateSettings { settings in
+            if let item = settings.customEquipment.first(where: { $0.id == id }) {
+                settings.disabledExerciseIDs.removeAll { $0 == item.exerciseID }
+            }
+            settings.customEquipment.removeAll { $0.id == id }
+        }
     }
 }
 

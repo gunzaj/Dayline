@@ -176,6 +176,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
 
     // Equipment and exercises
     public var equipment: [Equipment] = Equipment.defaults
+    public var customEquipment: [CustomEquipment] = []
     public var disabledExerciseIDs: [String] = []
     /// Per-exercise length and rhythm overrides, keyed by exercise ID.
     public var exerciseCustomizations: [String: ExerciseCustomization] = [:]
@@ -269,6 +270,20 @@ public struct AppSettings: Codable, Equatable, Sendable {
         }
     }
 
+    /// Built-in equipment the user has removed and could add back.
+    public var missingBuiltInEquipment: [EquipmentKind] {
+        EquipmentKind.allCases.filter { kind in !equipment.contains { $0.id == kind } }
+    }
+
+    public mutating func removeEquipment(_ kind: EquipmentKind) {
+        equipment.removeAll { $0.id == kind }
+    }
+
+    public mutating func addEquipment(_ kind: EquipmentKind) {
+        guard !equipment.contains(where: { $0.id == kind }) else { return }
+        equipment.append(Equipment(kind, enabled: true))
+    }
+
     public var targets: DayTargets {
         DayTargets(standingMinutes: standingTargetMinutes, breaks: breaksTarget,
                    breathing: breathingTarget, lunchMinutes: lunchTargetMinutes, reflection: 1)
@@ -311,7 +326,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case escalationNotificationAfter, escalationOverlayAfter, snoozeLimit, snoozeMinutes
         case micIgnoreBundleIDs, openMicCapMinutes, pauseOnMedia, focusLengths
         case compactSessions, standingLeadMinutes, extendWorkMinutes, lunchReminderMinutes
-        case equipment, disabledExerciseIDs, exerciseCustomizations
+        case equipment, customEquipment, disabledExerciseIDs, exerciseCustomizations
         case selectedCalendarIDs, calendarAccessRequested
         case longMeetingMinutes, backToBackMinutes, standingRules, ignoreAllDay
         case meetingWarningHours, meetingWarningLoadPercent
@@ -351,6 +366,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         extendWorkMinutes = (try? c.decode(Int.self, forKey: .extendWorkMinutes)) ?? d.extendWorkMinutes
         lunchReminderMinutes = (try? c.decode(Int.self, forKey: .lunchReminderMinutes)) ?? d.lunchReminderMinutes
         equipment = (try? c.decode([Equipment].self, forKey: .equipment)) ?? d.equipment
+        customEquipment = (try? c.decode([CustomEquipment].self, forKey: .customEquipment)) ?? d.customEquipment
         disabledExerciseIDs = (try? c.decode([String].self, forKey: .disabledExerciseIDs)) ?? d.disabledExerciseIDs
         exerciseCustomizations = (try? c.decode([String: ExerciseCustomization].self,
                                                 forKey: .exerciseCustomizations)) ?? d.exerciseCustomizations

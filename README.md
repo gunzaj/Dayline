@@ -1,10 +1,12 @@
 # Dayline
 
-A macOS menu-bar workday coach. It times movement breaks around your calendar,
-walks you through them, and keeps a private journal of how the work felt.
+A macOS workday coach. It times movement breaks around your calendar, walks you
+through them, and keeps a private journal of how the work felt. It lives in the
+menu bar for quick actions and has a desktop window with the overview, your
+activities, the journal and all summaries.
 
-No Dock icon. No account. Calendar and Garmin are read-only. Everything except
-an optional AI insight stays on the Mac.
+No account. Calendar and Garmin are read-only. Everything except an optional AI
+insight stays on the Mac.
 
 ## What it does
 
@@ -17,6 +19,10 @@ an optional AI insight stays on the Mac.
   lunch away from the desk. Every session starts and ends with your explicit
   confirmation; a suggestion never counts on its own. Standing and walking
   share one moved-minutes bucket, so a session is never counted twice.
+- **Your equipment.** Switch the built-in equipment on or off, remove what you
+  do not own, and add your own with a name and a session length.
+- **Editable activities.** Change the time, exercise, length or outcome of
+  anything logged, delete it, or add what was missed. Totals and goals follow.
 - **Journal.** Free entries plus a 4×4 mood grid (energy × pleasantness), with
   no default square. Guided reflection prompts at the end of the day.
 - **Summaries.** Day, week, meetings and year. Standing, breaks, lunch, longest
@@ -37,7 +43,7 @@ Requires macOS 14+ and the Swift toolchain. This project builds with the
 Command Line Tools alone; no Xcode project, no external Swift packages.
 
 ```sh
-make test     # swift build + 165 behavioural checks + release build
+make test     # swift build + 178 behavioural checks + release build
 make build    # dist/Dayline.app, ad-hoc signed
 make install  # copy to /Applications and launch
 make dmg      # dist/Dayline-<version>-<arch>.dmg, drag to Applications
@@ -54,7 +60,7 @@ switch.
 
 ## Release
 
-Version 1.2 (`CFBundleVersion` 4). `make test` must pass before packaging; the
+Version 1.2 (`CFBundleVersion` 5). `make test` must pass before packaging; the
 DMG is built from the same release binary:
 
 ```sh

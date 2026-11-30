@@ -473,6 +473,54 @@ equal(creditDay.standingMinutes, 30, "standing and walking share one bucket")
 BreakAccount.revert(minutes: 20, kind: .walkingPad, from: &creditDay)
 equal(creditDay.standingMinutes, 10, "revert removes exactly the credited minutes")
 
+// MARK: Custom equipment and edited activities
+
+var customSettings = AppSettings()
+let addedEquipment = CustomEquipment(name: "Rowing machine", minutes: 12, countsAsStanding: true)
+customSettings.customEquipment.append(addedEquipment)
+let customExercise = ExerciseLibrary.find(addedEquipment.exerciseID, settings: customSettings)
+check(customExercise?.kind == .custom, "custom equipment contributes its own exercise")
+equal(customExercise?.minutesLow, 12, "the custom exercise keeps the equipment length")
+check(ExerciseLibrary.everything(settings: customSettings).count == ExerciseLibrary.all.count + 1,
+      "everything lists built-ins plus the custom exercise")
+check(ExerciseLibrary.find("not-a-real-exercise", settings: customSettings) == nil,
+      "an unknown exercise is not found")
+check(customExercise?.displayTitle == "Rowing machine" && BreakKind.custom.title == "Activity",
+      "a custom activity shows its own name")
+
+var customDay = WorkDay(dayKey: "2026-11-27", date: sessionStart, targets: settings.targets)
+BreakAccount.credit(minutes: 12, kind: .custom, countsAsStanding: true, to: &customDay)
+equal(customDay.standingMinutes, 12, "a movement custom activity counts in full")
+var halfDay = WorkDay(dayKey: "2026-11-27", date: sessionStart, targets: settings.targets)
+BreakAccount.credit(minutes: 12, kind: .custom, countsAsStanding: false, to: &halfDay)
+equal(halfDay.standingMinutes, 6, "a non-movement custom activity counts half")
+BreakAccount.revert(minutes: 12, kind: .custom, countsAsStanding: true, from: &customDay)
+equal(customDay.standingMinutes, 0, "reverting a custom activity removes the credited minutes")
+
+var editDay = WorkDay(dayKey: "2026-11-27", date: sessionStart, targets: settings.targets)
+var editBreaks = [
+    BreakEvent(id: "a", dayKey: "2026-11-27", exerciseID: "walk-10", kind: .walkingPad,
+               plannedAt: sessionStart, outcome: .done, minutes: 10),
+    BreakEvent(id: "b", dayKey: "2026-11-27", exerciseID: "stand", kind: .standingBlock,
+               plannedAt: sessionStart, outcome: .done, minutes: 15),
+    BreakEvent(id: "c", dayKey: "2026-11-27", exerciseID: "squats-10", kind: .squats,
+               plannedAt: sessionStart, outcome: .skipped, minutes: 0),
+]
+BreakAccount.rebuild(day: &editDay, breaks: editBreaks)
+equal(editDay.standingMinutes, 25, "rebuild sums the finished activities")
+editBreaks[1].minutes = 5
+BreakAccount.rebuild(day: &editDay, breaks: editBreaks)
+equal(editDay.standingMinutes, 15, "editing one activity re-derives the day once")
+editBreaks.removeAll { $0.id == "a" }
+BreakAccount.rebuild(day: &editDay, breaks: editBreaks)
+equal(editDay.standingMinutes, 5, "deleting an activity removes only its minutes")
+var editEvent = BreakEvent(id: "d", dayKey: "2026-11-27", exerciseID: addedEquipment.exerciseID,
+                           kind: .custom, plannedAt: sessionStart, title: "Rowing machine",
+                           countsAsStanding: true)
+equal(editEvent.displayTitle, "Rowing machine", "a logged custom activity keeps its title")
+editEvent.title = nil
+equal(editEvent.displayTitle, "Activity", "a logged activity falls back to its kind")
+
 var confirmState = AppState(settings: settings)
 var waiting = BreakEvent(dayKey: "2026-11-26", exerciseID: "stand", kind: .standingBlock,
                          plannedAt: at("2026-11-26", 15), startedAt: at("2026-11-26", 15),

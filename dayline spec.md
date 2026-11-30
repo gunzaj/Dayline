@@ -287,7 +287,7 @@ One provider is active at a time. You can test the connection in settings. API k
 
 ## Screens and settings
 
-The app lives in the menu bar. It has no Dock icon and opens windows only for sessions, the journal, summaries and settings.
+The app lives in the menu bar and has a desktop window with the overview, today's plan, activities, journal and summaries. Settings, the check-in, the reflection and sessions open in their own windows.
 
 **Screens**
 
@@ -323,7 +323,7 @@ Signals flow left to right into the break engine; only the insights job sends da
 
 **Stack**
 
-- Swift + SwiftUI, `MenuBarExtra` menu-bar app, no Dock icon, launch at login via `SMAppService`
+- Swift + SwiftUI, a menu-bar item plus a regular desktop window, launch at login via `SMAppService`
 - Calendar: EventKit, read-only
 - Idle time: IOKit HID idle time, plus sleep/wake and screen-lock notifications
 - Camera and microphone in use: CoreMediaIO and CoreAudio device-running checks

@@ -51,10 +51,12 @@ remains in the model so older files still decode, but nothing adds to it.
 
 `MenuBarExtra` cannot show a coloured countdown title or open arbitrary
 windows the way the prototype needs. Dayline uses `NSApplication` with
-`.accessory` activation policy (no Dock icon, `LSUIElement`), an `NSStatusItem`
+`.regular` activation policy (Dock icon plus a main window), an `NSStatusItem`
 with a template icon and a text title, and an `NSPopover` hosting
-`PopoverView`. Every other screen is an `NSWindow` + `NSHostingView`, tracked by
-route so a second click focuses the existing window.
+`PopoverView` for quick actions. The main window is one `NSWindow` +
+`NSHostingView` with a sidebar: overview, today's plan, activities, journal and
+summaries. Settings, the check-in, the reflection and the session are separate
+windows tracked by route, so a second click focuses the existing one.
 
 The break overlay is one borderless window per `NSScreen`, at `.screenSaver`
 level with `canJoinAllSpaces` and `fullScreenAuxiliary`, so it lands over full
