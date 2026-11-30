@@ -413,10 +413,10 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, Obs
     var onSnooze: (() -> Void)?
     var onSkip: (() -> Void)?
     var onOpenReflection: (() -> Void)?
-    var onTakeStandingCall: (() -> Void)?
+    var onTakeStandingCall: ((String?) -> Void)?
     var onConfirmSession: ((String?) -> Void)?
     var onDiscardSession: ((String?) -> Void)?
-    var onDismissStanding: (() -> Void)?
+    var onDismissStanding: ((String?) -> Void)?
     var onWindDownEndDay: (() -> Void)?
     var onWindDownLater: (() -> Void)?
     @Published private(set) var authorized = false
@@ -697,6 +697,11 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, Obs
         let sessionID = identifier.hasPrefix("session-")
             ? String(identifier.dropFirst("session-".count))
             : nil
+        // A standing banner names its own call. Acting on an old one must not
+        // take or dismiss a different call that became current since.
+        let standingID = identifier.hasPrefix("standing-")
+            ? String(identifier.dropFirst("standing-".count))
+            : nil
         Task { @MainActor in
             switch action {
             case "START": self.onStartBreak?()
@@ -705,8 +710,8 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, Obs
             case "REFLECT": self.onOpenReflection?()
             case "ENDDAY": self.onWindDownEndDay?()
             case "KEEPWORKING": self.onWindDownLater?()
-            case "STAND": self.onTakeStandingCall?()
-            case "DISMISS": self.onDismissStanding?()
+            case "STAND": self.onTakeStandingCall?(standingID)
+            case "DISMISS": self.onDismissStanding?(standingID)
             case "COUNT": self.onConfirmSession?(sessionID)
             case "DISCARD": self.onDiscardSession?(sessionID)
             default:

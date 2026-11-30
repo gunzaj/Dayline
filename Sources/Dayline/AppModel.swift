@@ -270,7 +270,9 @@ final class AppModel: ObservableObject {
         notifications.onOpenReflection = { [weak self] in
             self?.openReflection()
         }
-        notifications.onTakeStandingCall = { [weak self] in self?.takeStandingCall() }
+        notifications.onTakeStandingCall = { [weak self] eventID in
+            self?.takeStandingCall(eventID: eventID)
+        }
         notifications.onConfirmSession = { [weak self] eventID in
             guard let self else { return }
             if let eventID {
@@ -296,7 +298,9 @@ final class AppModel: ObservableObject {
                 self.confirmPending(done: false)
             }
         }
-        notifications.onDismissStanding = { [weak self] in self?.dismissStandingCall() }
+        notifications.onDismissStanding = { [weak self] eventID in
+            self?.dismissStandingCall(eventID: eventID)
+        }
         notifications.onWindDownEndDay = { [weak self] in self?.endDayFromPrompt() }
         notifications.onWindDownLater = { [weak self] in self?.extendDaysWork() }
         calendarService.onChange = { [weak self] in
@@ -963,8 +967,16 @@ extension AppModel {
         requestWindow?(.session)
     }
 
-    func takeStandingCall(as target: StandingTarget? = nil) {
+    func takeStandingCall(as target: StandingTarget? = nil, eventID: String? = nil) {
         guard var suggestion = standingSuggestionForDisplay else { return }
+        // A banner from an earlier call must not start whichever call is
+        // current now, and must not start one the calendar already dropped.
+        if let eventID {
+            guard suggestion.event.id == eventID else {
+                notifications.clearStandingNotification(eventID: eventID)
+                return
+            }
+        }
         if let target { suggestion.target = target }
         let ranLate = suggestion.event.end <= now
         if ranLate && now.timeIntervalSince(suggestion.event.end) > 10 * 60 {
@@ -989,8 +1001,15 @@ extension AppModel {
     }
 
     /// "Not this one": hide this occurrence without recording a skipped break.
-    func dismissStandingCall() {
-        guard let suggestion = standingSuggestionForDisplay else { return }
+    func dismissStandingCall(eventID: String? = nil) {
+        guard let suggestion = standingSuggestionForDisplay else {
+            if let eventID { notifications.clearStandingNotification(eventID: eventID) }
+            return
+        }
+        if let eventID, suggestion.event.id != eventID {
+            notifications.clearStandingNotification(eventID: eventID)
+            return
+        }
         if !state.dismissedStandingEventIDs.contains(suggestion.event.id) {
             state.dismissedStandingEventIDs.append(suggestion.event.id)
         }
@@ -2337,12 +2356,12 @@ extension AppModel {
         }
         state = restored
         state.settings.showDemoData = false
-        state.liveSession = nil
         session = nil
         pendingConfirmation = nil
         undo = nil
         sessionSecondsRemaining = 0
         closeSessionWindow()
+        restoreLiveSession()
         invalidateMetricsCache()
         health = snapshotHealth()
         lastSyncedText = relativeSyncText()

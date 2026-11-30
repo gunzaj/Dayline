@@ -51,7 +51,8 @@
 - Finishing onboarding closes its window and opens the main window instead of
   showing step one again.
   Quitting retries a failed background save, and an old session notification
-  cannot confirm a different ending that happens to be waiting. Deleting an
+  cannot confirm a different ending that happens to be waiting. An old standing
+  banner likewise cannot start or dismiss a different call. Deleting an
   "ate at desk" lunch skip brings the lunch prompt back.
 - An active Zoom meeting is a call, not a screen share, so it no longer
   suppresses breaks for its whole length. Adding a session in Summaries uses
