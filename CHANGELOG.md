@@ -50,7 +50,7 @@
   and rebuilds the frozen meeting weeks from the new selection.
 - Finishing onboarding closes its window and opens the main window instead of
   showing step one again.
-  Quitting retries a failed background save, and an old session notification
+- Quitting retries a failed background save, and an old session notification
   cannot confirm a different ending that happens to be waiting. An old standing
   banner likewise cannot start or dismiss a different call. Deleting an
   "ate at desk" lunch skip brings the lunch prompt back.
@@ -59,6 +59,9 @@
   the date of the day being viewed.
 - A manually generated insight for the week in progress no longer suppresses
   the automatic end-of-week summary.
+- Activities saved by an older build keep their minutes even when newer fields
+  are missing. A reflection for an earlier day uses that day's figures, and
+  clearing the sample year resumes a session that was running before it.
 
 ### Meetings
 
