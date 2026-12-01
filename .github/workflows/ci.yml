@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [master]
   pull_request:
 
 # Read-only by default; the packaging job uploads an artifact only.
@@ -15,7 +15,10 @@ concurrency:
 
 jobs:
   test:
-    runs-on: macos-14
+    # macOS 14 images retired on 2 November 2026. Build on the current arm64
+    # image to avoid the capacity squeeze on older labels; the package still
+    # targets macOS 14.
+    runs-on: macos-26
     steps:
       # Pinned to v4.2.2. A moving tag can change what runs with write access.
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -29,9 +32,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .build
-          key: ${{ runner.os }}-swift-${{ hashFiles('Package.swift', 'Package.resolved') }}
+          key: ${{ runner.os }}-macos26-swift-${{ hashFiles('Package.swift', 'Package.resolved') }}
           restore-keys: |
-            ${{ runner.os }}-swift-
+            ${{ runner.os }}-macos26-swift-
 
       - name: Lint property list and scripts
         run: |
@@ -54,7 +57,7 @@ jobs:
         run: make test
 
   package:
-    runs-on: macos-14
+    runs-on: macos-26
     needs: test
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -65,9 +68,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .build
-          key: ${{ runner.os }}-swift-${{ hashFiles('Package.swift', 'Package.resolved') }}
+          key: ${{ runner.os }}-macos26-swift-${{ hashFiles('Package.swift', 'Package.resolved') }}
           restore-keys: |
-            ${{ runner.os }}-swift-
+            ${{ runner.os }}-macos26-swift-
 
       - name: Use Command Line Tools
         run: sudo xcode-select --switch /Library/Developer/CommandLineTools
