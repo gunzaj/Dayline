@@ -106,6 +106,12 @@ public struct BreakDecision: Equatable, Sendable {
     public var why: String
     public var seatedMinutes: Int
     public var dayTargets: DayTargets
+    /// True when the exercise came from today's break plan.
+    public var isPlanned: Bool = false
+    /// The model's sentence for the planned exercise.
+    public var planWhy: String?
+    /// The plan item the exercise came from, recorded on a started break.
+    public var planItemID: String?
 
 }
 
@@ -130,11 +136,20 @@ public enum BreakEngine {
                               day: WorkDay?,
                               settings: AppSettings,
                               plan: DayPlan?,
+                              breakPlan: BreakPlan? = nil,
                               health: HealthSnapshot,
                               media: MediaState,
                               activeBreak: Bool,
                               activeKind: BreakKind? = nil,
                               calendar: Calendar = .current) -> BreakDecision {
+        // Shadow mode: the plan is stored and shown, but the engine keeps
+        // choosing its own exercise until the rollout flag is on. A plan from
+        // another day, or one whose settings no longer hold, is ignored.
+        let planInUse = settings.ai.applyBreakPlan
+            ? breakPlan.flatMap {
+                BreakPlanBuilder.isCurrent($0, settings: settings, now: now) ? $0 : nil
+            }
+            : nil
         let workRange = plan.map { TimeRange(start: $0.workStart, end: $0.workEnd) }
             ?? settings.workRange(for: now, calendar: calendar)
         let configuredOff = settings.isConfiguredOffDay(now, calendar: calendar)
@@ -325,10 +340,28 @@ public enum BreakEngine {
             reason = .seated(day.seatedMinutes)
         }
 
+        // Preview the planned exercise so the card can name it and "Start
+        // early" starts it. At due time the health rules get another look.
+        func preview(for date: Date) {
+            guard let item = BreakPlanBuilder.item(for: date, plan: planInUse,
+                                                   gaps: plan?.freeGaps ?? [],
+                                                   settings: settings, now: now),
+                  let exercise = ExerciseLibrary.available(settings: settings)
+                    .first(where: { $0.id == item.exerciseID }) else { return }
+            decision.exercise = exercise
+            decision.kind = exercise.kind
+            decision.isPlanned = true
+            decision.planWhy = item.why
+            decision.planItemID = item.id
+        }
+
         guard let due = dueAt else {
-            decision.why = "Sitting \(day.seatedMinutes) min. Next break in \(max(0, seatedInterval - day.seatedMinutes)) min."
-            decision.menuLabel = "\(max(0, seatedInterval - day.seatedMinutes))m"
+            let minutesLeft = max(0, seatedInterval - day.seatedMinutes)
+            decision.why = "Sitting \(day.seatedMinutes) min. Next break in \(minutesLeft) min."
+            decision.menuLabel = "\(minutesLeft)m"
             decision.reason = .seated(day.seatedMinutes)
+            // No deadline yet, but the seated timer says when one will come.
+            preview(for: now.adding(minutes: minutesLeft))
             return decision
         }
 
@@ -370,14 +403,22 @@ public enum BreakEngine {
             let seconds = Int(due.timeIntervalSince(now))
             decision.menuLabel = "\(max(1, Int(ceil(Double(seconds) / 60.0))))m"
             decision.why = "Next break \(Fmt.time.string(from: due))."
+            preview(for: due)
             return decision
         }
 
         // Choose what the break is.
+        let planPreference = BreakPlanBuilder.item(for: now, plan: planInUse,
+                                                   gaps: plan?.freeGaps ?? [],
+                                                   settings: settings, now: now)
         let choice = chooseExercise(now: now, day: day, settings: settings, health: health,
-                                    gapMinutes: gapMinutes, lunchDue: lunchDue)
+                                    gapMinutes: gapMinutes, lunchDue: lunchDue,
+                                    planPreference: planPreference)
         decision.exercise = choice.exercise
         decision.kind = choice.exercise?.kind
+        decision.isPlanned = choice.planItem != nil
+        decision.planWhy = choice.planItem?.why
+        decision.planItemID = choice.planItem?.id
         switch choice.reason {
         case .stressHigh, .lowEnergy, .lowSleep, .standingBehind, .lunchWindow:
             decision.reason = choice.reason
@@ -406,11 +447,14 @@ public enum BreakEngine {
         public var exercise: ExerciseDef?
         public var reason: BreakReason
         public var microBreak: Bool
+        /// Set only when the exercise came from the break plan.
+        public var planItem: BreakPlanItem? = nil
     }
 
     public static func chooseExercise(now: Date, day: WorkDay, settings: AppSettings,
                                       health: HealthSnapshot, gapMinutes: Int,
-                                      lunchDue: Bool) -> Choice {
+                                      lunchDue: Bool,
+                                      planPreference: BreakPlanItem? = nil) -> Choice {
         let candidates = ExerciseLibrary.available(settings: settings)
         let gap = max(0, gapMinutes)
         let lastKind = day.lastBreakKind
@@ -470,6 +514,13 @@ public enum BreakEngine {
             if let ex = pick([.standUpStretch, .boxBreathing], minGap: 2) {
                 return Choice(exercise: ex, reason: lowReason, microBreak: false)
             }
+        }
+
+        // Lunch is never a plan pick: the lunch rule above owns it.
+        if let planPreference,
+           let ex = candidates.first(where: { $0.id == planPreference.exerciseID && $0.kind != .lunch }) {
+            return Choice(exercise: ex, reason: .seated(day.seatedMinutes),
+                          microBreak: gap < 5, planItem: planPreference)
         }
 
         if behind, gap >= 30, settings.isEquipmentEnabled(.standingDesk),

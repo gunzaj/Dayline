@@ -39,6 +39,26 @@ enum SummaryTab: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+/// An on-demand suggestion, or the ladder's alternative, replacing the card's
+/// exercise for the current gap. The engine keeps owning timing and escalation;
+/// this only swaps which exercise the card shows and starts.
+struct BreakAdvice: Equatable {
+    var exercise: ExerciseDef
+    /// The model's sentence. nil for the ladder's no-network alternative.
+    var why: String?
+    var gapStart: Date
+    var gapEnd: Date
+
+    var isFromModel: Bool { why != nil }
+}
+
+struct AdviceCacheKey: Hashable {
+    var dayKey: String
+    var gapStart: Date
+    var gapEnd: Date
+    var lastExerciseID: String
+}
+
 enum SettingsTab: String, CaseIterable, Identifiable {
     case schedule = "Schedule"
     case breaks = "Breaks"

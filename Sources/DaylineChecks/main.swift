@@ -1026,6 +1026,599 @@ let noJournal = AIPrompt.dataset(state: privacyState,
                                  period: InsightPeriod.lastDays(7, endingAt: at("2026-11-27", 12)))
 check(!noJournal.contains("Private note"), "journal text can be withheld")
 
+// MARK: - Break planning
+
+let bpDay = "2026-11-27"
+let bpNow = at(bpDay, 8, 30)
+let bpPlan = Planner.plan(events: sampleEvents(), date: day(bpDay), settings: settings, calendar: cal)!
+let bpState = AppState(settings: settings)
+let bpGapMorning = bpPlan.freeGaps[0]      // 09:00–10:00
+let bpGapMidday = bpPlan.freeGaps[1]       // 11:00–13:00, overlaps the lunch window
+let bpGapAfternoon = bpPlan.freeGaps[2]    // 15:00–17:00
+
+func bpItem(_ exercise: String, gap: TimeRange, order: Int = 0, id: String = "item") -> BreakPlanItem {
+    BreakPlanItem(id: id, gapStart: gap.start, gapEnd: gap.end, order: order,
+                  exerciseID: exercise, why: "Reason for \(exercise).", confidence: 0.5)
+}
+
+func bpPlanWith(_ items: [BreakPlanItem], settings: AppSettings = settings) -> BreakPlan {
+    BreakPlan(dayKey: bpDay, createdAt: at(bpDay, 8), provider: "test", model: "test",
+              settingsFingerprint: BreakPlanBuilder.settingsFingerprint(settings), items: items)
+}
+
+// 1. A valid answer with three gaps keeps every item, matches the gaps and
+// resolves the times.
+let bpValidJSON = """
+{"note": "Keep it light after a bad night.",
+ "gaps": [
+  {"start": "09:00", "items": [
+    {"exerciseId": "stretch-neck-shoulders", "why": "Start gentle.", "confidence": 0.8}]},
+  {"start": "11:00", "items": [
+    {"exerciseId": "lunch-away", "why": "Midday window is free.", "confidence": 0.6}]},
+  {"start": "15:00", "items": [
+    {"exerciseId": "squats-10", "why": "Second wind.", "confidence": 0.5},
+    {"exerciseId": "breathing-box", "why": "Then breathe.", "confidence": 0.4}]}
+ ]}
+"""
+var validated = BreakPlanBuilder.validate(raw: bpValidJSON, plan: bpPlan, state: bpState, now: bpNow)
+equal(validated.items.count, 4, "every valid planned item is kept")
+equal(validated.rejectedCount, 0, "a valid answer rejects nothing")
+equal(validated.note, "Keep it light after a bad night.", "the day note is kept")
+equal(validated.items.filter { $0.gapStart == bpGapMorning.start }.map(\.order), [0],
+      "the morning gap gets one item, order zero")
+equal(validated.items.filter { $0.gapStart == bpGapAfternoon.start }.map(\.order), [0, 1],
+      "the afternoon gap keeps the model's order")
+equal(validated.items.first?.gapEnd, bpGapMorning.end, "the item belongs to the whole gap")
+check(validated.items.allSatisfy { !$0.id.isEmpty }, "the app assigns every item an id")
+equal(Set(validated.items.map(\.id)).count, 4, "assigned item ids are unique")
+
+// 2. A window that crosses midnight resolves an earlier time to the next day.
+let bpLateStart = at(bpDay, 22)
+let bpLateEnd = at("2026-11-28", 6)
+equal(BreakPlanBuilder.resolve(time: "00:30", workStart: bpLateStart, workEnd: bpLateEnd, calendar: cal),
+      at("2026-11-28", 0, 30), "00:30 in an overnight window is the next calendar day")
+equal(BreakPlanBuilder.resolve(time: "22:30", workStart: bpLateStart, workEnd: bpLateEnd, calendar: cal),
+      at(bpDay, 22, 30), "a time after the window starts stays on the same day")
+check(BreakPlanBuilder.resolve(time: "07:00", workStart: bpLateStart, workEnd: bpLateEnd, calendar: cal) == nil,
+      "a time outside the window is rejected")
+
+// 3. Unknown ids, disabled exercises and missing equipment each drop one item.
+var bpRestricted = settings
+bpRestricted.disabledExerciseIDs = ["stretch-hip-flexor"]
+bpRestricted.equipment = bpRestricted.equipment.map {
+    $0.id == .walkingPad ? Equipment(.walkingPad, enabled: false) : $0
+}
+let bpRestrictedState = AppState(settings: bpRestricted)
+let bpRestrictedJSON = """
+{"gaps": [
+ {"start": "09:00", "items": [
+   {"exerciseId": "not-a-real-exercise", "why": "x"},
+   {"exerciseId": "stretch-hip-flexor", "why": "x"},
+   {"exerciseId": "walking-pad", "why": "x"}]}
+ ]}
+"""
+let bpDropped = BreakPlanBuilder.validate(raw: bpRestrictedJSON, plan: bpPlan,
+                                          state: bpRestrictedState, now: bpNow)
+equal(bpDropped.items.count, 0, "unknown, disabled and unavailable exercises are all dropped")
+equal(bpDropped.rejectedCount, 3, "each dropped item is counted")
+
+// 4. An exercise whose lowest length does not fit the gap is dropped.
+let bpTightEvents = [
+    CalendarEvent(id: "a", title: "Morning", start: at(bpDay, 9), end: at(bpDay, 10)),
+    CalendarEvent(id: "b", title: "Rest of day", start: at(bpDay, 10, 5), end: at(bpDay, 17)),
+]
+let bpTightPlan = Planner.plan(events: bpTightEvents, date: day(bpDay), settings: settings, calendar: cal)!
+check(bpTightPlan.freeGaps.contains { $0.minutes == 5 }, "the fixture leaves a five-minute gap")
+let bpLongExerciseJSON = """
+{"gaps": [{"start": "10:00", "items": [{"exerciseId": "walking-pad", "why": "x"}]}]}
+"""
+let bpTooLong = BreakPlanBuilder.validate(raw: bpLongExerciseJSON, plan: bpTightPlan,
+                                          state: bpState, now: at(bpDay, 9, 30))
+equal(bpTooLong.items.count, 0, "an exercise longer than its gap is dropped")
+equal(bpTooLong.rejectedCount, 1, "the length drop is counted")
+
+// 5. An item for a gap start that does not exist is dropped.
+let bpUnknownGapJSON = """
+{"gaps": [{"start": "14:00", "items": [{"exerciseId": "squats-10", "why": "x"}]}]}
+"""
+let bpUnknownGap = BreakPlanBuilder.validate(raw: bpUnknownGapJSON, plan: bpPlan,
+                                             state: bpState, now: bpNow)
+equal(bpUnknownGap.items.count, 0, "an unknown gap drops its items")
+equal(bpUnknownGap.rejectedCount, 1, "the unknown gap item is counted")
+
+// 6. Before lunch, a non-lunch item in the protected window is dropped.
+let bpLunchGapJSON = """
+{"gaps": [{"start": "11:00", "items": [
+  {"exerciseId": "squats-10", "why": "x"},
+  {"exerciseId": "lunch-away", "why": "Lunch."}]}]}
+"""
+let bpLunchGap = BreakPlanBuilder.validate(raw: bpLunchGapJSON, plan: bpPlan,
+                                           state: bpState, now: bpNow)
+equal(bpLunchGap.items.map(\.exerciseID), ["lunch-away"],
+      "the lunch-window rule keeps only lunch")
+equal(bpLunchGap.rejectedCount, 1, "the lunch-window drop is counted")
+
+// 7. Truncated or prose-only answers store nothing, without crashing.
+let bpTruncated = BreakPlanBuilder.validate(
+    raw: "Sure: {\"gaps\":[{\"start\":\"09:00\",\"items\":[{\"exerciseId\":\"squats-10\"",
+    plan: bpPlan, state: bpState, now: bpNow)
+equal(bpTruncated.items.count, 0, "a truncated answer stores no items")
+let bpProse = BreakPlanBuilder.validate(raw: "I could not plan today, sorry.",
+                                        plan: bpPlan, state: bpState, now: bpNow)
+equal(bpProse.items.count, 0, "prose without JSON stores no items")
+var bpAttemptState = AppState(settings: settings)
+BreakPlanScheduler.record(outcome: .empty, at: bpNow, in: &bpAttemptState)
+equal(bpAttemptState.lastBreakPlanAttempt?.outcome, .empty, "an empty answer is recorded as .empty")
+
+// 8. chooseExercise prefers a planned item and falls back to the ladder.
+let bpMorningItem = bpItem("mat-mobility", gap: bpGapMorning, id: "bp-1")
+let bpWithPreference = BreakEngine.chooseExercise(now: at(bpDay, 9, 30), day: makeDay(),
+                                                  settings: settings, health: HealthSnapshot(),
+                                                  gapMinutes: 60, lunchDue: false,
+                                                  planPreference: bpMorningItem)
+equal(bpWithPreference.exercise?.id, "mat-mobility", "a plan preference wins the ordinary pick")
+equal(bpWithPreference.planItem?.id, "bp-1", "the choice names its plan item")
+let bpNoPreference = BreakEngine.chooseExercise(now: at(bpDay, 9, 30), day: makeDay(),
+                                                settings: settings, health: HealthSnapshot(),
+                                                gapMinutes: 60, lunchDue: false)
+equal(bpNoPreference.exercise?.kind, .squats, "without a plan the ladder picks squats")
+
+// 9. Measurements still override a plan.
+let bpWalkingPlan = bpItem("walking-pad", gap: bpGapMorning, id: "bp-walk")
+let bpStressChoice = BreakEngine.chooseExercise(now: at(bpDay, 9, 30), day: makeDay(),
+                                                settings: settings,
+                                                health: HealthSnapshot(stress: 90, bodyBattery: 60),
+                                                gapMinutes: 60, lunchDue: false,
+                                                planPreference: bpWalkingPlan)
+equal(bpStressChoice.exercise?.kind, .boxBreathing, "high stress overrides a planned walking pad")
+let bpStandingPlan = bpItem("standing-block", gap: bpGapMorning, id: "bp-stand")
+let bpLowChoice = BreakEngine.chooseExercise(now: at(bpDay, 9, 30), day: makeDay(),
+                                             settings: settings,
+                                             health: HealthSnapshot(stress: 10, bodyBattery: 15),
+                                             gapMinutes: 60, lunchDue: false,
+                                             planPreference: bpStandingPlan)
+equal(bpLowChoice.exercise?.kind, .walkingPad, "low Body Battery overrides a planned standing block")
+
+// 10. Before the break is due the decision previews the planned exercise.
+var bpEngineSettings = settings
+bpEngineSettings.ai.applyBreakPlan = true
+var bpEngineDay = makeDay()
+bpEngineDay.nextBreakDue = at(bpDay, 9, 30)
+let bpPreviewPlan = bpPlanWith([bpMorningItem], settings: bpEngineSettings)
+let bpPreview = BreakEngine.decide(now: at(bpDay, 9, 20), day: bpEngineDay,
+                                   settings: bpEngineSettings, plan: bpPlan,
+                                   breakPlan: bpPreviewPlan, health: HealthSnapshot(),
+                                   media: .clear, activeBreak: false, calendar: cal)
+equal(bpPreview.exercise?.id, "mat-mobility", "the not-yet-due card names the planned exercise")
+check(bpPreview.isPlanned, "the preview is marked as planned")
+equal(bpPreview.planWhy, "Reason for mat-mobility.", "the preview carries the model's reason")
+let bpNoPreview = BreakEngine.decide(now: at(bpDay, 9, 20), day: bpEngineDay,
+                                     settings: bpEngineSettings, plan: bpPlan,
+                                     breakPlan: nil, health: HealthSnapshot(),
+                                     media: .clear, activeBreak: false, calendar: cal)
+check(bpNoPreview.exercise == nil, "without a plan the card still shows only a time")
+// Shadow mode stores but ignores the plan.
+let bpShadow = BreakEngine.decide(now: at(bpDay, 9, 20), day: bpEngineDay,
+                                  settings: settings, plan: bpPlan,
+                                  breakPlan: bpPreviewPlan, health: HealthSnapshot(),
+                                  media: .clear, activeBreak: false, calendar: cal)
+check(bpShadow.exercise == nil, "a plan is ignored while applyBreakPlan is off")
+// A health rule still replaces the plan at due time.
+var bpDueDecision = BreakEngine.decide(now: at(bpDay, 9, 30), day: bpEngineDay,
+                                       settings: bpEngineSettings, plan: bpPlan,
+                                       breakPlan: bpPreviewPlan,
+                                       health: HealthSnapshot(stress: 90, bodyBattery: 60),
+                                       media: .clear, activeBreak: false, calendar: cal)
+equal(bpDueDecision.exercise?.kind, .boxBreathing, "stress replaces the planned exercise when due")
+check(!bpDueDecision.isPlanned, "an overridden break is not marked as planned")
+
+// 11. Used items step through the gap, then the ladder takes over.
+let bpSecondItem = bpItem("breathing-box", gap: bpGapMorning, order: 1, id: "bp-2")
+var bpSteppingPlan = bpPlanWith([bpMorningItem, bpSecondItem])
+let bpStepGaps = [bpGapMorning]
+equal(BreakPlanBuilder.item(for: at(bpDay, 9, 30), plan: bpSteppingPlan, gaps: bpStepGaps,
+                            settings: settings, now: at(bpDay, 9, 30))?.id,
+      "bp-1", "the first unused item is chosen")
+bpSteppingPlan.usedItemIDs = ["bp-1"]
+equal(BreakPlanBuilder.item(for: at(bpDay, 9, 30), plan: bpSteppingPlan, gaps: bpStepGaps,
+                            settings: settings, now: at(bpDay, 9, 30))?.id,
+      "bp-2", "after the first is used the second is next")
+bpSteppingPlan.usedItemIDs = ["bp-1", "bp-2"]
+check(BreakPlanBuilder.item(for: at(bpDay, 9, 30), plan: bpSteppingPlan, gaps: bpStepGaps,
+                            settings: settings, now: at(bpDay, 9, 30)) == nil,
+      "after the last item the plan offers nothing")
+let bpLateChoice = BreakEngine.chooseExercise(now: at(bpDay, 9, 30), day: makeDay(),
+                                              settings: settings, health: HealthSnapshot(),
+                                              gapMinutes: 60, lunchDue: false,
+                                              planPreference: nil)
+equal(bpLateChoice.exercise?.kind, .squats, "the ladder picks once the gap is out of items")
+
+// 12. A calendar change drops one gap's items and leaves the others.
+let bpOtherItem = bpItem("breathing-box", gap: bpGapAfternoon, id: "bp-3")
+let bpTwoGapPlan = bpPlanWith([bpMorningItem, bpOtherItem])
+let bpChangedEvents = sampleEvents() + [
+    CalendarEvent(id: "late", title: "Late block", start: at(bpDay, 14), end: at(bpDay, 17)),
+]
+let bpChangedPlan = Planner.plan(events: bpChangedEvents, date: day(bpDay),
+                                 settings: settings, calendar: cal)!
+check(BreakPlanBuilder.item(for: at(bpDay, 9, 30), plan: bpTwoGapPlan,
+                            gaps: bpChangedPlan.freeGaps, settings: settings,
+                            now: at(bpDay, 9, 30)) != nil,
+      "the morning item survives a meeting in another gap")
+check(BreakPlanBuilder.item(for: at(bpDay, 15, 30), plan: bpTwoGapPlan,
+                            gaps: bpChangedPlan.freeGaps, settings: settings,
+                            now: at(bpDay, 15, 30)) == nil,
+      "the item whose gap a meeting covered is no longer offered")
+
+// 13. Health is not part of the fingerprint; equipment is.
+let bpFingerprint = BreakPlanBuilder.settingsFingerprint(settings)
+equal(BreakPlanBuilder.settingsFingerprint(settings), bpFingerprint,
+      "the settings fingerprint is stable")
+let bpFingerprintPlan = bpPlanWith([bpMorningItem], settings: settings)
+check(BreakPlanBuilder.isCurrent(bpFingerprintPlan, settings: settings, now: at(bpDay, 10)),
+      "a plan is current on its own day with the same settings")
+var bpNoPad = settings
+bpNoPad.equipment = bpNoPad.equipment.map {
+    $0.id == .walkingPad ? Equipment(.walkingPad, enabled: false) : $0
+}
+check(BreakPlanBuilder.settingsFingerprint(bpNoPad) != bpFingerprint,
+      "disabling equipment changes the fingerprint")
+check(!BreakPlanBuilder.isCurrent(bpFingerprintPlan, settings: bpNoPad, now: at(bpDay, 10)),
+      "a plan stops being used when its settings change")
+check(!BreakPlanBuilder.isCurrent(bpFingerprintPlan, settings: settings, now: at("2026-11-28", 10)),
+      "a plan is not used on the next day")
+
+// 14. An older state file opens with empty plan fields and keeps the rest.
+let bpOldStateJSON = """
+{"version":4,
+ "journal":[{"id":"j1","at":"2026-11-27T10:00:00Z","kind":"free","text":"kept"}],
+ "days":[{"dayKey":"2026-11-27","date":"2026-11-27T00:00:00Z"}]}
+""".data(using: .utf8)!
+let bpOldState = try lossyDecoder.decode(AppState.self, from: bpOldStateJSON)
+check(bpOldState.breakPlans.isEmpty, "an older state has no break plans")
+check(bpOldState.lastBreakPlanAttempt == nil, "an older state has no plan attempt")
+equal(bpOldState.journal.first?.text, "kept", "an older state keeps its other fields")
+equal(bpOldState.days.count, 1, "an older state keeps its days")
+let bpOldAISettingsJSON = #"{"ai":{"provider":"anthropic","weeklyInsights":false}}"#.data(using: .utf8)!
+let bpOldAISettings = try JSONDecoder().decode(AppSettings.self, from: bpOldAISettingsJSON)
+check(!bpOldAISettings.ai.breakPlanning, "break planning defaults off")
+check(bpOldAISettings.ai.onDemandBreakAdvice, "on-demand advice defaults on")
+check(!bpOldAISettings.ai.applyBreakPlan, "shadow mode defaults on")
+equal(bpOldAISettings.ai.planningModel, "", "the planning model defaults to the main model")
+
+// A plan and its attempt survive a save and reload with their dates intact.
+var bpSavedState = AppState(settings: settings)
+bpSavedState.breakPlans[bpDay] = bpPlanWith([bpMorningItem])
+bpSavedState.lastBreakPlanAttempt = BreakPlanAttempt(dayKey: bpDay,
+                                                     attemptedAt: at(bpDay, 9, 10),
+                                                     count: 1, outcome: .failed("timeout"))
+let bpStateEncoder = JSONEncoder()
+bpStateEncoder.dateEncodingStrategy = .iso8601
+let bpStateData = try bpStateEncoder.encode(bpSavedState)
+let bpReloadedState = try lossyDecoder.decode(AppState.self, from: bpStateData)
+equal(bpReloadedState.breakPlans[bpDay]?.items.first?.exerciseID, "mat-mobility",
+      "a stored plan survives a save and reload")
+equal(bpReloadedState.breakPlans[bpDay]?.items.first?.gapStart, bpGapMorning.start,
+      "a stored plan keeps its gap dates")
+equal(bpReloadedState.breakPlans[bpDay]?.items.first?.why, "Reason for mat-mobility.",
+      "a stored plan keeps the model's reason")
+equal(bpReloadedState.lastBreakPlanAttempt?.outcome, .failed("timeout"),
+      "a stored attempt keeps its outcome")
+
+// 15. Planning off, or demo data on, means no request.
+var bpSchedulerState = AppState(settings: settings)
+var bpSchedulerDay = WorkDay(dayKey: bpDay, date: day(bpDay), targets: settings.targets)
+bpSchedulerDay.start = at(bpDay, 9)
+bpSchedulerState.days = [bpSchedulerDay]
+check(!BreakPlanScheduler.shouldAttempt(state: bpSchedulerState, now: at(bpDay, 9, 30),
+                                        calendarReady: true, garminReady: true),
+      "planning off never requests a plan")
+bpSchedulerState.settings.ai.breakPlanning = true
+bpSchedulerState.settings.showDemoData = true
+check(!BreakPlanScheduler.shouldAttempt(state: bpSchedulerState, now: at(bpDay, 9, 30),
+                                        calendarReady: true, garminReady: true),
+      "demo data never requests a plan")
+bpSchedulerState.settings.showDemoData = false
+check(BreakPlanScheduler.shouldAttempt(state: bpSchedulerState, now: at(bpDay, 9, 30),
+                                       calendarReady: true, garminReady: true),
+      "planning on requests one plan")
+
+// 16. Without Garmin, the trigger fires ten minutes after day start even if the
+// calendar never reported a refresh.
+var bpNoGarmin = AppState(settings: settings)
+bpNoGarmin.days = [bpSchedulerDay]
+bpNoGarmin.settings.garmin.connected = false
+check(BreakPlanScheduler.garminReady(state: bpNoGarmin, dayStart: at(bpDay, 9)),
+      "no Garmin account counts as ready")
+check(!BreakPlanScheduler.isReady(dayStart: at(bpDay, 9), now: at(bpDay, 9, 9),
+                                  calendarReady: false, garminReady: true),
+      "the trigger waits inside the grace period")
+check(BreakPlanScheduler.isReady(dayStart: at(bpDay, 9), now: at(bpDay, 9, 10),
+                                 calendarReady: false, garminReady: true),
+      "the trigger fires ten minutes after day start")
+
+// 17. A failed plan is its own record and does not touch insights.
+var bpFailureState = AppState(settings: settings)
+for index in 0..<3 {
+    bpFailureState.journal.append(
+        JournalEntry(at: at(bpDay, 10 + index), kind: .free, text: "note \(index)"))
+}
+let bpWeekDue = InsightPeriod.due(state: bpFailureState, now: at(bpDay, 16))
+check(bpWeekDue != nil, "the weekly insight is due in the fixture")
+BreakPlanScheduler.record(outcome: .failed("timeout"), at: at(bpDay, 9, 10), in: &bpFailureState)
+equal(bpFailureState.lastBreakPlanAttempt?.outcome, .failed("timeout"),
+      "a failed plan is recorded as a plan failure")
+equal(bpFailureState.insights.count, 0, "a failed plan writes no insight")
+check(InsightPeriod.due(state: bpFailureState, now: at(bpDay, 16)) != nil,
+      "a failed plan leaves the weekly insight due")
+equal(bpFailureState.days.count, 0, "a failed plan does not start the day")
+
+// 18. The retry rule survives a relaunch.
+var bpRetry = AppState(settings: settings)
+bpRetry.days = [bpSchedulerDay]
+bpRetry.settings.ai.breakPlanning = true
+bpRetry.lastBreakPlanAttempt = BreakPlanAttempt(dayKey: bpDay, attemptedAt: at(bpDay, 9, 10),
+                                                count: 1, outcome: .failed("timeout"))
+check(!BreakPlanScheduler.shouldAttempt(state: bpRetry, now: at(bpDay, 11),
+                                        calendarReady: true, garminReady: true),
+      "a failed plan is not retried within three hours")
+check(BreakPlanScheduler.shouldAttempt(state: bpRetry, now: at(bpDay, 12, 11),
+                                       calendarReady: true, garminReady: true),
+      "a failed plan is retried after three hours")
+bpRetry.lastBreakPlanAttempt = BreakPlanAttempt(dayKey: bpDay, attemptedAt: at(bpDay, 9, 10),
+                                                count: 2, outcome: .failed("timeout"))
+check(!BreakPlanScheduler.shouldAttempt(state: bpRetry, now: at(bpDay, 16),
+                                        calendarReady: true, garminReady: true),
+      "two failed attempts use up the day")
+bpRetry.lastBreakPlanAttempt = BreakPlanAttempt(dayKey: bpDay, attemptedAt: at(bpDay, 9, 10),
+                                                count: 1, outcome: .empty)
+check(!BreakPlanScheduler.shouldAttempt(state: bpRetry, now: at(bpDay, 16),
+                                        calendarReady: true, garminReady: true),
+      "an empty plan is not retried that day")
+
+// 19. The break dataset carries no notes, attendees, descriptions or journal
+// text unless the user shares it.
+var bpPrivacy = AppState(settings: settings)
+bpPrivacy.checkIns.append(CheckIn(at: at(bpDay, 9), energy: 2, mood: 2,
+                                  word: "tired", note: "SECRET CHECKIN NOTE", source: .morning))
+bpPrivacy.journal.append(JournalEntry(at: at(bpDay, 12), kind: .free, text: "Private note"))
+bpPrivacy.settings.ai.shareJournalText = false
+bpPrivacy.settings.ai.shareCalendarTitles = false
+let bpDataset = AIPrompt.breakDataset(state: bpPrivacy, now: at(bpDay, 9, 30),
+                                      plan: bpPlan, health: HealthSnapshot(stress: 45))
+check(!bpDataset.contains("SECRET CHECKIN NOTE"), "check-in notes are never sent")
+check(!bpDataset.contains("Private note"), "journal text stays local by default")
+check(!bpDataset.contains("Design review"), "calendar titles stay local by default")
+check(!bpDataset.lowercased().contains("attendee"), "attendees are never sent")
+check(bpDataset.contains("mood tired"), "the mood word is part of the plan dataset")
+check(bpDataset.contains("Available exercises"), "the catalog is sent so the model can choose")
+check(bpDataset.contains("breathing-box"), "the catalog lists exercise ids")
+check(bpDataset.contains("09:00-10:00"), "free gaps are sent in HH:mm")
+bpPrivacy.settings.ai.shareJournalText = true
+bpPrivacy.settings.ai.shareCalendarTitles = true
+let bpSharedDataset = AIPrompt.breakDataset(state: bpPrivacy, now: at(bpDay, 9, 30),
+                                            plan: bpPlan, health: HealthSnapshot(stress: 45))
+check(bpSharedDataset.contains("Private note"), "journal text is shared when enabled")
+check(bpSharedDataset.contains("Design review"), "calendar titles are shared when enabled")
+check(!bpSharedDataset.contains("SECRET CHECKIN NOTE"),
+      "sharing journal text still does not send check-in notes")
+
+// 20. The client end to end: a scripted provider answer is validated, and the
+// request carries the plan's token cap, timeout and model. A custom endpoint
+// needs no Keychain entry, so the checks never touch one.
+final class BreakPlanTransport: HTTPTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [URLRequest] = []
+    private let answer: String
+
+    init(answer: String) { self.answer = answer }
+
+    var requests: [URLRequest] { lock.withLock { stored } }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        lock.withLock { stored.append(request) }
+        let http = HTTPURLResponse(url: request.url!, statusCode: 200,
+                                   httpVersion: "HTTP/1.1",
+                                   headerFields: ["Content-Type": "application/json"])!
+        let root: [String: Any] = ["choices": [["message": ["content": answer]]]]
+        return (try JSONSerialization.data(withJSONObject: root), http)
+    }
+}
+
+var bpClientSettings = AppSettings()
+bpClientSettings.ai.provider = .custom
+bpClientSettings.ai.baseURL = "https://example.com/v1"
+bpClientSettings.ai.customModel = "test-model"
+bpClientSettings.ai.planningModel = "small-model"
+let bpClientState = AppState(settings: bpClientSettings)
+let bpPlanTransport = BreakPlanTransport(answer: bpValidJSON)
+nonisolated(unsafe) var bpClientPlan: BreakPlan?
+nonisolated(unsafe) var bpClientError = ""
+let bpPlanDone = DispatchSemaphore(value: 0)
+Task {
+    do {
+        bpClientPlan = try await AIClient(transport: bpPlanTransport)
+            .planBreaks(state: bpClientState, now: bpNow, plan: bpPlan,
+                        health: HealthSnapshot())
+    } catch {
+        bpClientError = "\(error)"
+    }
+    bpPlanDone.signal()
+}
+bpPlanDone.wait()
+check(bpClientError.isEmpty, "the scripted plan request succeeds", bpClientError)
+equal(bpClientPlan?.items.count, 4, "the client parses and validates a plan end to end")
+equal(bpPlanTransport.requests.count, 1, "a successful plan is one request")
+equal(bpPlanTransport.requests.first?.timeoutInterval, 90, "the morning plan has a 90 s timeout")
+var bpPlanRequest: [String: Any]?
+if let body = bpPlanTransport.requests.first?.httpBody {
+    bpPlanRequest = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+}
+equal(bpPlanRequest?["max_tokens"] as? Int, 1400, "the morning plan caps output at 1400 tokens")
+equal(bpPlanRequest?["model"] as? String, "small-model",
+      "planningModel overrides the main model")
+let bpPlanMessages = bpPlanRequest?["messages"] as? [[String: Any]]
+check((bpPlanMessages?.last?["content"] as? String ?? "").contains("Available exercises"),
+      "the request carries the exercise catalog")
+
+let bpAdviceTransport = BreakPlanTransport(
+    answer: #"{"exerciseId":"breathing-box","why":"Take it slow.","confidence":0.6}"#)
+nonisolated(unsafe) var bpClientAdvice: BreakPlanItem?
+nonisolated(unsafe) var bpAdviceError = ""
+let bpAdviceDone = DispatchSemaphore(value: 0)
+Task {
+    do {
+        bpClientAdvice = try await AIClient(transport: bpAdviceTransport)
+            .adviseBreak(state: bpClientState, now: at(bpDay, 9, 30), plan: bpPlan,
+                         health: HealthSnapshot(), excluding: ["squats-10"])
+    } catch {
+        bpAdviceError = "\(error)"
+    }
+    bpAdviceDone.signal()
+}
+bpAdviceDone.wait()
+check(bpAdviceError.isEmpty, "the scripted on-demand request succeeds", bpAdviceError)
+equal(bpClientAdvice?.exerciseID, "breathing-box", "the on-demand answer is validated")
+equal(bpClientAdvice?.why, "Take it slow.", "the on-demand reason is kept")
+equal(bpAdviceTransport.requests.count, 1, "on-demand makes one request and never retries")
+equal(bpAdviceTransport.requests.first?.timeoutInterval, 20,
+      "the on-demand request has a 20 s timeout")
+var bpAdviceRequest: [String: Any]?
+if let body = bpAdviceTransport.requests.first?.httpBody {
+    bpAdviceRequest = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+}
+equal(bpAdviceRequest?["max_tokens"] as? Int, 600, "on-demand caps output at 600 tokens")
+
+// 21. Lunch stays with the lunch rule. A planned lunch outside the protected
+// window, or after lunch is taken, is dropped, and the engine never takes
+// lunch from the plan.
+let bpEarlyLunchJSON = """
+{"gaps": [{"start": "09:00", "items": [{"exerciseId": "lunch-away", "why": "Early lunch."}]}]}
+"""
+let bpEarlyLunch = BreakPlanBuilder.validate(raw: bpEarlyLunchJSON, plan: bpPlan,
+                                             state: bpState, now: bpNow)
+equal(bpEarlyLunch.items.count, 0, "a lunch planned outside the lunch window is dropped")
+equal(bpEarlyLunch.rejectedCount, 1, "the misplaced lunch is counted")
+var bpLunchTakenState = AppState(settings: settings)
+var bpLunchTakenDay = makeDay()
+bpLunchTakenDay.lunchMinutes = settings.lunchTargetMinutes
+bpLunchTakenState.days = [bpLunchTakenDay]
+let bpAfterLunch = BreakPlanBuilder.validate(raw: bpLunchGapJSON, plan: bpPlan,
+                                             state: bpLunchTakenState, now: bpNow)
+equal(bpAfterLunch.items.map(\.exerciseID), ["squats-10"],
+      "once lunch is taken a planned lunch is dropped and other items are kept")
+let bpStoredLunch = bpPlanWith([bpItem("lunch-away", gap: bpGapMidday, id: "bp-lunch"),
+                                bpItem("squats-10", gap: bpGapMidday, order: 1, id: "bp-after")])
+equal(BreakPlanBuilder.item(for: at(bpDay, 11, 30), plan: bpStoredLunch, gaps: bpPlan.freeGaps,
+                            settings: settings, now: at(bpDay, 11, 30))?.id,
+      "bp-after", "a stored lunch item is never offered as the plan's pick")
+let bpLunchPreference = BreakEngine.chooseExercise(
+    now: at(bpDay, 9, 30), day: makeDay(), settings: settings, health: HealthSnapshot(),
+    gapMinutes: 60, lunchDue: false,
+    planPreference: bpItem("lunch-away", gap: bpGapMorning, id: "bp-bad-lunch"))
+check(bpLunchPreference.exercise?.kind != .lunch, "the plan step never returns lunch")
+check(bpLunchPreference.planItem == nil, "a refused lunch preference is not a planned pick")
+
+// 22. Unreadable entries and repeats are counted as dropped.
+let bpMessyJSON = """
+{"gaps": [
+ {"start": "09:00", "items": [
+   {"why": "no id"}, "not an object",
+   {"exerciseId": "squats-10", "why": "x"},
+   {"exerciseId": "squats-10", "why": "again"}]},
+ {"items": [{"exerciseId": "squats-10", "why": "no start"}]}
+ ]}
+"""
+let bpMessy = BreakPlanBuilder.validate(raw: bpMessyJSON, plan: bpPlan, state: bpState, now: bpNow)
+equal(bpMessy.items.map(\.exerciseID), ["squats-10"], "a repeated exercise in one gap is kept once")
+equal(bpMessy.rejectedCount, 4, "unreadable entries, repeats and gaps without a start are counted")
+
+// 23. A previewed exercise carries the user's own lengths.
+var bpCustomSettings = bpEngineSettings
+bpCustomSettings.customize("mat-mobility") { $0.minutesHigh = 99 }
+let bpCustomPreview = BreakEngine.decide(
+    now: at(bpDay, 9, 20), day: bpEngineDay, settings: bpCustomSettings, plan: bpPlan,
+    breakPlan: bpPlanWith([bpMorningItem], settings: bpCustomSettings),
+    health: HealthSnapshot(), media: .clear, activeBreak: false, calendar: cal)
+equal(bpCustomPreview.exercise?.minutesHigh, 99, "the preview applies exercise customizations")
+
+// 24. The preview also shows before the first deadline of the day exists.
+var bpFreshDay = makeDay()
+bpFreshDay.seatedMinutes = 30
+let bpFirstPreview = BreakEngine.decide(
+    now: at(bpDay, 9, 5), day: bpFreshDay, settings: bpEngineSettings, plan: bpPlan,
+    breakPlan: bpPreviewPlan, health: HealthSnapshot(), media: .clear,
+    activeBreak: false, calendar: cal)
+check(bpFirstPreview.dueAt == nil, "the fixture has no deadline yet")
+equal(bpFirstPreview.exercise?.id, "mat-mobility", "the plan is previewed before the first deadline")
+check(bpFirstPreview.isPlanned, "the early preview is marked as planned")
+
+// 25. A turned-down exercise is left out of the request, not just the answer.
+let bpExcludedDataset = AIPrompt.breakDataset(state: bpState, now: at(bpDay, 9, 30), plan: bpPlan,
+                                              health: HealthSnapshot(), focus: bpGapMorning,
+                                              excluding: ["squats-10"])
+check(!bpExcludedDataset.contains("- squats-10 |"), "an excluded exercise is not in the catalog")
+check(bpExcludedDataset.contains("- breathing-box |"), "the rest of the catalog is still sent")
+check(AIPrompt.breakUserMessage(state: bpState, now: at(bpDay, 9, 30), plan: bpPlan,
+                                health: HealthSnapshot(), focus: bpGapMorning,
+                                excluding: ["squats-10"]).contains("turned down squats-10"),
+      "the request says which exercise was turned down")
+let bpAdviceBody = (bpAdviceRequest?["messages"] as? [[String: Any]])?.last?["content"] as? String ?? ""
+check(!bpAdviceBody.contains("- squats-10 |"), "the on-demand request omits the excluded exercise")
+
+// 26. A plan the settings have overtaken is asked for again, once.
+var bpStale = AppState(settings: settings)
+bpStale.days = [bpSchedulerDay]
+bpStale.settings.ai.breakPlanning = true
+bpStale.breakPlans[bpDay] = bpPlanWith([bpMorningItem], settings: bpStale.settings)
+bpStale.lastBreakPlanAttempt = BreakPlanAttempt(dayKey: bpDay, attemptedAt: at(bpDay, 9, 10),
+                                                count: 1, outcome: .stored)
+check(!BreakPlanScheduler.shouldAttempt(state: bpStale, now: at(bpDay, 11),
+                                        calendarReady: true, garminReady: true),
+      "a current plan is never requested twice")
+bpStale.settings.disabledExerciseIDs = ["stretch-hip-flexor"]
+check(BreakPlanScheduler.shouldAttempt(state: bpStale, now: at(bpDay, 11),
+                                       calendarReady: true, garminReady: true),
+      "a plan made stale by a settings change is requested again")
+bpStale.lastBreakPlanAttempt?.count = 2
+check(!BreakPlanScheduler.shouldAttempt(state: bpStale, now: at(bpDay, 11),
+                                        calendarReady: true, garminReady: true),
+      "the second request uses up the day's budget")
+
+// 27. Stale items are the ones the calendar or the catalog overtook.
+equal(BreakPlanBuilder.staleItemCount(plan: bpTwoGapPlan, gaps: bpPlan.freeGaps, settings: settings),
+      0, "nothing is stale while the gaps hold")
+equal(BreakPlanBuilder.staleItemCount(plan: bpTwoGapPlan, gaps: bpChangedPlan.freeGaps,
+                                      settings: settings),
+      0, "an item that still fits what is left of its gap is not stale")
+equal(BreakPlanBuilder.staleItemCount(plan: bpTwoGapPlan,
+                                      gaps: bpChangedPlan.freeGaps.filter { $0.end <= bpGapAfternoon.start },
+                                      settings: settings),
+      1, "an item whose gap a meeting covered is stale")
+var bpNoMat = settings
+bpNoMat.disabledExerciseIDs = ["mat-mobility"]
+equal(BreakPlanBuilder.staleItemCount(plan: bpTwoGapPlan, gaps: bpPlan.freeGaps, settings: bpNoMat),
+      1, "an item whose exercise was disabled is stale")
+
+// 28. The on-demand limits are part of the state, so a relaunch keeps them.
+check(BreakAdviceUsage.allows(nil, now: at(bpDay, 9)), "the first on-demand request is allowed")
+var bpUsage = BreakAdviceUsage.recording(nil, at: at(bpDay, 9))
+check(!BreakAdviceUsage.allows(bpUsage, now: at(bpDay, 9, 4)), "a second request waits five minutes")
+check(BreakAdviceUsage.allows(bpUsage, now: at(bpDay, 9, 5)), "after five minutes another is allowed")
+bpUsage = BreakAdviceUsage.recording(bpUsage, at: at(bpDay, 9, 5))
+equal(bpUsage.count, 2, "requests on one day add up")
+bpUsage.count = BreakAdviceUsage.dailyLimit
+check(!BreakAdviceUsage.allows(bpUsage, now: at(bpDay, 16)), "ten requests use up the day")
+check(BreakAdviceUsage.allows(bpUsage, now: at("2026-11-28", 9)), "the limit resets the next day")
+equal(BreakAdviceUsage.recording(bpUsage, at: at("2026-11-28", 9)).count, 1,
+      "a new day starts the count again")
+var bpUsageState = AppState(settings: settings)
+bpUsageState.breakAdviceUsage = BreakAdviceUsage.recording(nil, at: at(bpDay, 9))
+let bpUsageReloaded = try lossyDecoder.decode(AppState.self,
+                                              from: try bpStateEncoder.encode(bpUsageState))
+equal(bpUsageReloaded.breakAdviceUsage?.count, 1, "the on-demand count survives a save and reload")
+check(bpOldState.breakAdviceUsage == nil, "an older state has no on-demand usage")
+
 // MARK: - Sessions and credit
 
 let sessionStart = at("2026-11-27", 9)

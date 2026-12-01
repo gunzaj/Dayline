@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+### AI break planning
+
+- An opt-in morning plan asks the model once a workday to choose exercises for
+  today's free gaps. Answers are checked against the exercise catalog and the
+  gaps before storage, and ignored in shadow mode until the rollout flag is on.
+- "What should I do now" and "Pick something else" offer an on-demand suggestion
+  in the popover, cached per gap and rate limited. Missing, stale, slow or
+  invalid answers fall back to the rules.
+- Break planning has its own busy flag, error and attempt record, so it never
+  delays or appears in the weekly insight flow.
+- Lunch stays with the lunch rule: the plan never supplies it. A plan that a
+  settings change made stale is requested again once. In shadow mode Settings
+  shows how often the rules agreed with the plan.
+
+### Interface
+
+- Settings and the other auxiliary windows come to the front on the first
+  click. The app used to activate after ordering the window, which let AppKit
+  raise the main window over it, so the window flashed and fell behind.
+
 ## 1.2.3 — 2026-11-30
 
 ### Reliability and data safety

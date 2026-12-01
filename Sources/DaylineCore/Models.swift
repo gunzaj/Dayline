@@ -881,6 +881,9 @@ public struct BreakEvent: Codable, Identifiable, Hashable, Sendable {
     public var title: String?
     /// Set for custom activities: whether the minutes count in full as moved time.
     public var countsAsStanding: Bool?
+    /// The break plan item this session started from, when it came from one.
+    /// Recorded only so applied and rule-picked breaks can be compared.
+    public var planItemID: String?
 
     public init(id: String = IDGen.make("break"), dayKey: String, exerciseID: String,
                 kind: BreakKind, plannedAt: Date, escalationStep: Int = 0,
@@ -889,7 +892,7 @@ public struct BreakEvent: Codable, Identifiable, Hashable, Sendable {
                 minutes: Int = 0, needsConfirmation: Bool = false,
                 sourceEventID: String? = nil, pausedSeconds: TimeInterval? = nil,
                 isManual: Bool = false, title: String? = nil,
-                countsAsStanding: Bool? = nil) {
+                countsAsStanding: Bool? = nil, planItemID: String? = nil) {
         self.title = title
         self.countsAsStanding = countsAsStanding
         self.id = id
@@ -908,6 +911,7 @@ public struct BreakEvent: Codable, Identifiable, Hashable, Sendable {
         self.sourceEventID = sourceEventID
         self.pausedSeconds = pausedSeconds
         self.isManual = isManual
+        self.planItemID = planItemID
     }
 
     public init(from decoder: Decoder) throws {
@@ -940,6 +944,7 @@ public struct BreakEvent: Codable, Identifiable, Hashable, Sendable {
         title = try? c.decode(String.self, forKey: .title)
         countsAsStanding = (try? c.decode(Bool.self, forKey: .countsAsStanding))
             ?? (storedKind == nil ? true : nil)
+        planItemID = try? c.decode(String.self, forKey: .planItemID)
     }
 
     public var isDone: Bool { outcome == .done }
@@ -1046,6 +1051,224 @@ public struct Insight: Codable, Identifiable, Hashable, Sendable {
         self.basedOnDays = basedOnDays
         self.question = question
         self.createdAt = createdAt
+    }
+}
+
+// MARK: - Break planning
+
+/// One exercise the model picked for one of today's free gaps. The id and
+/// order are assigned by the app after validation; the model only supplies the
+/// exercise, a short reason and an informational confidence.
+public struct BreakPlanItem: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    /// The free gap this item belongs to, as it was when the plan was made.
+    public var gapStart: Date
+    public var gapEnd: Date
+    /// 0 = the first break in this gap.
+    public var order: Int
+    public var exerciseID: String
+    /// Shown verbatim in the card, the overlay and the plan view.
+    public var why: String
+    /// 0...1, informational only.
+    public var confidence: Double
+
+    public init(id: String, gapStart: Date, gapEnd: Date, order: Int,
+                exerciseID: String, why: String, confidence: Double = 0) {
+        self.id = id
+        self.gapStart = gapStart
+        self.gapEnd = gapEnd
+        self.order = order
+        self.exerciseID = exerciseID
+        self.why = why
+        self.confidence = max(0, min(1, confidence))
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, gapStart, gapEnd, order, exerciseID, why, confidence
+    }
+
+    /// Field by field: a hand-edited or future file must not lose the rest of
+    /// the plan because one item lost a key.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        gapStart = try c.decode(Date.self, forKey: .gapStart)
+        gapEnd = try c.decode(Date.self, forKey: .gapEnd)
+        order = (try? c.decode(Int.self, forKey: .order)) ?? 0
+        exerciseID = try c.decode(String.self, forKey: .exerciseID)
+        why = (try? c.decode(String.self, forKey: .why)) ?? ""
+        confidence = max(0, min(1, (try? c.decode(Double.self, forKey: .confidence)) ?? 0))
+    }
+
+    public var gap: TimeRange { TimeRange(start: gapStart, end: gapEnd) }
+}
+
+/// One workday's model-chosen breaks, keyed by day key on `AppState`.
+public struct BreakPlan: Codable, Equatable, Sendable {
+    public var dayKey: String
+    public var createdAt: Date
+    public var provider: String
+    public var model: String
+    /// Hash of the settings that change the catalog or the gaps: enabled
+    /// equipment, disabled and customized exercises, work hours, lunch window.
+    /// Not health data and not the calendar.
+    public var settingsFingerprint: String
+    public var items: [BreakPlanItem]
+    /// Items a started break has consumed.
+    public var usedItemIDs: [String]
+    /// One sentence about the day, optional.
+    public var note: String?
+    /// Items dropped by validation.
+    public var rejectedCount: Int
+    /// Shadow week: breaks the rules chose while this plan also had an item
+    /// for the moment, and how many of those were the same exercise.
+    public var shadowPicks: Int = 0
+    public var shadowMatches: Int = 0
+
+    public init(dayKey: String, createdAt: Date, provider: String, model: String,
+                settingsFingerprint: String, items: [BreakPlanItem] = [],
+                usedItemIDs: [String] = [], note: String? = nil,
+                rejectedCount: Int = 0) {
+        self.dayKey = dayKey
+        self.createdAt = createdAt
+        self.provider = provider
+        self.model = model
+        self.settingsFingerprint = settingsFingerprint
+        self.items = items
+        self.usedItemIDs = usedItemIDs
+        self.note = note
+        self.rejectedCount = rejectedCount
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case dayKey, createdAt, provider, model, settingsFingerprint
+        case items, usedItemIDs, note, rejectedCount, shadowPicks, shadowMatches
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        dayKey = try c.decode(String.self, forKey: .dayKey)
+        createdAt = (try? c.decode(Date.self, forKey: .createdAt)) ?? Date()
+        provider = (try? c.decode(String.self, forKey: .provider)) ?? ""
+        model = (try? c.decode(String.self, forKey: .model)) ?? ""
+        settingsFingerprint = (try? c.decode(String.self, forKey: .settingsFingerprint)) ?? ""
+        let storedItems = (try? c.decode([LossyDecoded<BreakPlanItem>].self, forKey: .items)) ?? []
+        items = storedItems.compactMap(\.value).sorted { $0.order < $1.order }
+        usedItemIDs = (try? c.decode([String].self, forKey: .usedItemIDs)) ?? []
+        note = try? c.decode(String.self, forKey: .note)
+        rejectedCount = (try? c.decode(Int.self, forKey: .rejectedCount)) ?? 0
+        shadowPicks = (try? c.decode(Int.self, forKey: .shadowPicks)) ?? 0
+        shadowMatches = (try? c.decode(Int.self, forKey: .shadowMatches)) ?? 0
+    }
+
+    public func isUsed(_ itemID: String) -> Bool { usedItemIDs.contains(itemID) }
+
+    /// Items still available in a gap, in the order the model chose.
+    public func unusedItems(in gap: TimeRange) -> [BreakPlanItem] {
+        items.filter { !usedItemIDs.contains($0.id) && $0.gap.overlaps(gap) }
+            .sorted { $0.order < $1.order }
+    }
+}
+
+/// On-demand requests made on one day, persisted so the five-minute and
+/// ten-a-day limits survive a relaunch.
+public struct BreakAdviceUsage: Codable, Equatable, Sendable {
+    public static let dailyLimit = 10
+    public static let minimumSpacing: TimeInterval = 5 * 60
+
+    public var dayKey: String
+    public var count: Int
+    public var lastAt: Date
+
+    public init(dayKey: String, count: Int, lastAt: Date) {
+        self.dayKey = dayKey
+        self.count = max(0, count)
+        self.lastAt = lastAt
+    }
+
+    /// Whether one more request may go out now.
+    public static func allows(_ usage: BreakAdviceUsage?, now: Date) -> Bool {
+        guard let usage, usage.dayKey == DayKey.make(now) else { return true }
+        return usage.count < dailyLimit
+            && now.timeIntervalSince(usage.lastAt) >= minimumSpacing
+    }
+
+    public static func recording(_ usage: BreakAdviceUsage?, at now: Date) -> BreakAdviceUsage {
+        let key = DayKey.make(now)
+        let previous = usage?.dayKey == key ? (usage?.count ?? 0) : 0
+        return BreakAdviceUsage(dayKey: key, count: previous + 1, lastAt: now)
+    }
+}
+
+/// One persisted automatic attempt per day, so the retry rule survives a
+/// relaunch. Not the on-demand path.
+public struct BreakPlanAttempt: Codable, Equatable, Sendable {
+    public enum Outcome: Codable, Equatable, Sendable {
+        case stored
+        case empty
+        case failed(String)
+
+        public var isFailure: Bool {
+            if case .failed = self { return true }
+            return false
+        }
+
+        public var failureMessage: String? {
+            if case .failed(let message) = self { return message }
+            return nil
+        }
+
+        private enum CodingKeys: String, CodingKey { case kind, message }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            switch (try? c.decode(String.self, forKey: .kind)) {
+            case "stored": self = .stored
+            case "empty": self = .empty
+            case "failed": self = .failed((try? c.decode(String.self, forKey: .message)) ?? "")
+            default:
+                // An unknown outcome must not read as ".empty", which would
+                // suppress the day's retry. Treat it as a failure so the
+                // retry rule can still apply.
+                self = .failed("")
+            }
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            switch self {
+            case .stored:
+                try c.encode("stored", forKey: .kind)
+            case .empty:
+                try c.encode("empty", forKey: .kind)
+            case .failed(let message):
+                try c.encode("failed", forKey: .kind)
+                try c.encode(message, forKey: .message)
+            }
+        }
+    }
+
+    public var dayKey: String
+    public var attemptedAt: Date
+    /// Automatic attempts today.
+    public var count: Int
+    public var outcome: Outcome
+
+    public init(dayKey: String, attemptedAt: Date, count: Int, outcome: Outcome) {
+        self.dayKey = dayKey
+        self.attemptedAt = attemptedAt
+        self.count = max(0, count)
+        self.outcome = outcome
+    }
+
+    private enum CodingKeys: String, CodingKey { case dayKey, attemptedAt, count, outcome }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        dayKey = try c.decode(String.self, forKey: .dayKey)
+        attemptedAt = (try? c.decode(Date.self, forKey: .attemptedAt)) ?? Date()
+        count = (try? c.decode(Int.self, forKey: .count)) ?? 1
+        outcome = (try? c.decode(Outcome.self, forKey: .outcome)) ?? .failed("")
     }
 }
 
@@ -1320,6 +1543,13 @@ public struct AppState: Codable, Sendable {
     public var lastGarminWarnings: [String]
     public var lastWeeklyInsightAt: Date?
     public var lastWeeklyInsightWeek: String?
+    /// One model-chosen break plan per workday, pruned after 30 days.
+    public var breakPlans: [String: BreakPlan]
+    /// The last automatic break-planning attempt, so the retry rule survives a
+    /// relaunch and Settings can show what happened.
+    public var lastBreakPlanAttempt: BreakPlanAttempt?
+    /// Today's on-demand requests, for the rate limit.
+    public var breakAdviceUsage: BreakAdviceUsage?
     public var lastBackupAt: Date?
     /// Records that could not be decoded from the file this state came from.
     /// Not persisted. Store uses it to keep a copy before the next save.
@@ -1350,6 +1580,9 @@ public struct AppState: Codable, Sendable {
         self.lastGarminWarnings = []
         self.lastWeeklyInsightAt = nil
         self.lastWeeklyInsightWeek = nil
+        self.breakPlans = [:]
+        self.lastBreakPlanAttempt = nil
+        self.breakAdviceUsage = nil
         self.lastBackupAt = nil
         self.loadDropCount = 0
     }
@@ -1360,7 +1593,8 @@ public struct AppState: Codable, Sendable {
         case talkSessions, activeTalkSession, liveSession, meetingWeeks, meetingWarningNotifiedWeek
         case meetingHistoryBackfilledAt
         case lastGarminSync, lastDeviceSync, lastGarminWarnings
-        case lastWeeklyInsightAt, lastWeeklyInsightWeek, lastBackupAt
+        case lastWeeklyInsightAt, lastWeeklyInsightWeek, lastBreakPlanAttempt
+        case breakPlans, breakAdviceUsage, lastBackupAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -1406,6 +1640,13 @@ public struct AppState: Codable, Sendable {
         if let weekMap {
             drops += weekMap.values.filter { $0.value == nil }.count
         }
+        let planMap = try? c.decode([String: LossyDecoded<BreakPlan>].self, forKey: .breakPlans)
+        breakPlans = planMap?.compactMapValues(\.value) ?? [:]
+        if let planMap {
+            drops += planMap.values.filter { $0.value == nil }.count
+        }
+        lastBreakPlanAttempt = try? c.decode(BreakPlanAttempt.self, forKey: .lastBreakPlanAttempt)
+        breakAdviceUsage = try? c.decode(BreakAdviceUsage.self, forKey: .breakAdviceUsage)
         loadDropCount = drops
 
         activeTalkSession = try? c.decode(TalkSession.self, forKey: .activeTalkSession)
@@ -1487,6 +1728,8 @@ public struct AppState: Codable, Sendable {
     public func dailyHealth(_ dayKey: String) -> DailyHealth? {
         healthDaily.first { $0.dayKey == dayKey }
     }
+
+    public func breakPlan(on dayKey: String) -> BreakPlan? { breakPlans[dayKey] }
 
     public func planEvents(for dayKey: String) -> [CalendarEvent]? {
         calendarSnapshots[dayKey]

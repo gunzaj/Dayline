@@ -21,6 +21,7 @@ struct PlanView: View {
                     morningStats(plan)
                     intensityLine(plan)
                     timelineSection(plan)
+                    plannedBreaksSection
                     protectionCards(plan)
                     standingSection(plan)
                 } else {
@@ -195,6 +196,102 @@ struct PlanView: View {
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
         }
+    }
+
+    /// The model's morning plan, separate from the timetable so a planned
+    /// exercise is never confused with a calendar slot the planner added.
+    @ViewBuilder
+    private var plannedBreaksSection: some View {
+        if model.settings.ai.breakPlanning {
+            let stored = model.state.breakPlans[dayKey]
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Eyebrow(text: "Planned breaks")
+                    Spacer()
+                    if model.planBusy {
+                        Text("Planning…")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(DL.muted)
+                    } else if let stored, !stored.items.isEmpty {
+                        // "Outdated" is about today's plan only. A plan from a
+                        // day you are looking back at is still what the model
+                        // produced for that day.
+                        let isToday = dayKey == DayKey.make(model.now)
+                        if !isToday || BreakPlanBuilder.isCurrent(stored, settings: model.settings,
+                                                                  now: model.now) {
+                            Chip(text: "AI", style: .accent, symbol: "sparkles")
+                        } else {
+                            Chip(text: "Outdated", style: .plain)
+                        }
+                    }
+                }
+                if let stored, !stored.items.isEmpty {
+                    VStack(spacing: 6) {
+                        ForEach(stored.items) { item in
+                            plannedBreakRow(item, plan: stored)
+                        }
+                    }
+                    if let note = stored.note, !note.isEmpty {
+                        Text(note)
+                            .font(.system(size: 11))
+                            .foregroundStyle(DL.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                } else {
+                    Text(dayKey == DayKey.make(model.now)
+                         ? "No plan yet today. The rules pick each break until one arrives."
+                         : "No plan for this day. The rules picked each break.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(DL.muted)
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(DL.line, lineWidth: 1))
+        }
+    }
+
+    private func plannedBreakRow(_ item: BreakPlanItem, plan: BreakPlan) -> some View {
+        let exercise = ExerciseLibrary.find(item.exerciseID, settings: model.settings)
+        let used = plan.isUsed(item.id)
+        let past = item.gapEnd <= model.now
+        return HStack(alignment: .top, spacing: 8) {
+            Text(Fmt.time.string(from: item.gapStart))
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .foregroundStyle(DL.muted)
+                .frame(width: 44, alignment: .leading)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(exercise?.name ?? item.exerciseID)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(used || past ? DL.muted : DL.ink)
+                    if used {
+                        Chip(text: "Done", style: .calm, symbol: "checkmark")
+                    } else if past {
+                        Chip(text: "Gap passed", style: .plain)
+                    }
+                    Spacer()
+                }
+                if !item.why.isEmpty {
+                    Text(item.why)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(DL.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Text("Gap \(Fmt.time.string(from: item.gapStart))–\(Fmt.time.string(from: item.gapEnd))"
+                     + (exercise.map { " · from \($0.minutesLow) min" } ?? ""))
+                    .font(.system(size: 10))
+                    .foregroundStyle(DL.muted.opacity(0.8))
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .fill(used ? Color.clear : DL.accentSoft.opacity(0.45)))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .strokeBorder(used ? DL.line : DL.accentBorder, lineWidth: 1))
     }
 
     /// The row that holds the eye: whatever runs right now, or the next thing

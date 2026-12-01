@@ -35,6 +35,13 @@ struct BreakOverlayView: View {
                     .foregroundStyle(DL.muted)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 400)
+                if let reason = model.decision.planWhy, !reason.isEmpty {
+                    Text(reason)
+                        .font(.system(size: 13))
+                        .foregroundStyle(DL.accentText)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 400)
+                }
                 HStack(spacing: 10) {
                     Button("Start \(breakLength)") { model.startBreakNow() }
                         .buttonStyle(PrimaryButtonStyle())

@@ -79,12 +79,28 @@ public struct AISettings: Codable, Equatable, Sendable {
     public var weeklyInsights: Bool = true
     public var reflectionParagraph: Bool = false
     public var customModel: String = ""
+    /// The morning break plan. Off by default; the rules stay the fallback.
+    public var breakPlanning: Bool = false
+    /// The popover's on-demand button. Gated by `breakPlanning`.
+    public var onDemandBreakAdvice: Bool = true
+    /// Rollout flag with no UI: shadow mode requests and shows plans but the
+    /// engine keeps choosing its own exercise.
+    public var applyBreakPlan: Bool = false
+    /// Empty means "same as `model`". A short ranking task can use a smaller
+    /// model than the weekly insight.
+    public var planningModel: String = ""
 
     public init() {}
 
     public var effectiveModel: String {
         if provider == .custom { return customModel.isEmpty ? model : customModel }
         return model.isEmpty ? provider.defaultModel : model
+    }
+
+    /// The model a break-planning request uses.
+    public var effectivePlanningModel: String {
+        let candidate = planningModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        return candidate.isEmpty ? effectiveModel : candidate
     }
 }
 
@@ -548,6 +564,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
         s.weeklyInsights = (try? c.decode(Bool.self, forKey: DynamicKey("weeklyInsights"))) ?? d.weeklyInsights
         s.reflectionParagraph = (try? c.decode(Bool.self, forKey: DynamicKey("reflectionParagraph"))) ?? d.reflectionParagraph
         s.customModel = (try? c.decode(String.self, forKey: DynamicKey("customModel"))) ?? d.customModel
+        s.breakPlanning = (try? c.decode(Bool.self, forKey: DynamicKey("breakPlanning"))) ?? d.breakPlanning
+        s.onDemandBreakAdvice = (try? c.decode(Bool.self, forKey: DynamicKey("onDemandBreakAdvice"))) ?? d.onDemandBreakAdvice
+        s.applyBreakPlan = (try? c.decode(Bool.self, forKey: DynamicKey("applyBreakPlan"))) ?? d.applyBreakPlan
+        s.planningModel = (try? c.decode(String.self, forKey: DynamicKey("planningModel"))) ?? d.planningModel
         return s
     }
 }
