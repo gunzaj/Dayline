@@ -214,41 +214,15 @@ struct MeetingWeekBars: View {
 
                 HStack(alignment: .bottom, spacing: 6) {
                     ForEach(Array(weeks.enumerated()), id: \.element.id) { index, week in
-                        VStack(spacing: 3) {
-                            if count <= 26 {
-                                Text(week.occupiedMinutes > 0
-                                     ? String(format: "%.1f", week.occupiedHours) : "—")
-                                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                                    .foregroundStyle(week.occupiedMinutes > limitMinutes ? DL.warn : DL.muted)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.7)
-                            }
-                            RoundedRectangle(cornerRadius: 3)
-                                .fill(week.occupiedMinutes > limitMinutes
-                                      ? DL.warn : DL.accent.opacity(0.62))
-                                .frame(width: barWidth * 0.62,
-                                       height: max(2, CGFloat(week.occupiedMinutes) / CGFloat(maxValue) * barArea))
-                                .frame(maxWidth: .infinity)
-                            if count <= 26 || index % 4 == 3 || index == count - 1 {
-                                Text(Fmt.dayMonth.string(from: week.weekStart))
-                                    .font(.system(size: 9.5))
-                                    .foregroundStyle(DL.muted)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.7)
-                            } else {
-                                Text(" ")
-                                    .font(.system(size: 9.5))
-                            }
-                        }
-                        .help("\(Fmt.dayMonthYear.string(from: week.weekStart)): "
-                              + "\(String(format: "%.1f", week.occupiedHours)) h occupied, "
-                              + "\(week.acceptedMeetings) accepted, "
-                              + "\(week.conflictCount) conflict\(week.conflictCount == 1 ? "" : "s")")
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(Fmt.dayMonthYear.string(from: week.weekStart))
-                        .accessibilityValue("\(String(format: "%.1f", week.occupiedHours)) hours occupied, "
-                                            + "\(Fmt.count(week.acceptedMeetings, "meeting")), "
-                                            + "\(Fmt.count(week.conflictCount, "conflict"))")
+                        MeetingWeekColumn(
+                            week: week,
+                            index: index,
+                            count: count,
+                            barWidth: barWidth,
+                            barArea: barArea,
+                            maxValue: maxValue,
+                            limitMinutes: limitMinutes
+                        )
                     }
                 }
             }
@@ -257,7 +231,90 @@ struct MeetingWeekBars: View {
     }
 }
 
-/// Every goal at a glance.
+/// One week in `MeetingWeekBars`. Split into small typed pieces because Swift
+/// 6.3 could not type-check the whole column and its accessibility text as one
+/// expression.
+private struct MeetingWeekColumn: View {
+    let week: MeetingWeekStats
+    let index: Int
+    let count: Int
+    let barWidth: CGFloat
+    let barArea: CGFloat
+    let maxValue: Int
+    let limitMinutes: Int
+
+    private var overLimit: Bool {
+        week.occupiedMinutes > limitMinutes
+    }
+
+    private var showsValueLabel: Bool {
+        count <= 26
+    }
+
+    private var showsDateLabel: Bool {
+        count <= 26 || index % 4 == 3 || index == count - 1
+    }
+
+    private var valueText: String {
+        week.occupiedMinutes > 0 ? String(format: "%.1f", week.occupiedHours) : "—"
+    }
+
+    private var dateText: String {
+        Fmt.dayMonth.string(from: week.weekStart)
+    }
+
+    private var helpText: String {
+        let hours = String(format: "%.1f", week.occupiedHours)
+        let conflicts = week.conflictCount == 1 ? "conflict" : "conflicts"
+        return "\(Fmt.dayMonthYear.string(from: week.weekStart)): \(hours) h occupied, "
+            + "\(week.acceptedMeetings) accepted, \(week.conflictCount) \(conflicts)"
+    }
+
+    private var accessibilityText: String {
+        let hours = String(format: "%.1f", week.occupiedHours)
+        return "\(hours) hours occupied, "
+            + "\(Fmt.count(week.acceptedMeetings, "meeting")), "
+            + "\(Fmt.count(week.conflictCount, "conflict"))"
+    }
+
+    private var valueLabel: some View {
+        Text(valueText)
+            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+            .foregroundStyle(overLimit ? DL.warn : DL.muted)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+    }
+
+    private var bar: some View {
+        let height = max(2, CGFloat(week.occupiedMinutes) / CGFloat(maxValue) * barArea)
+        return RoundedRectangle(cornerRadius: 3)
+            .fill(overLimit ? DL.warn : DL.accent.opacity(0.62))
+            .frame(width: barWidth * 0.62, height: height)
+            .frame(maxWidth: .infinity)
+    }
+
+    private var dateLabel: some View {
+        Text(showsDateLabel ? dateText : " ")
+            .font(.system(size: 9.5))
+            .foregroundStyle(DL.muted)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+    }
+
+    var body: some View {
+        VStack(spacing: 3) {
+            if showsValueLabel {
+                valueLabel
+            }
+            bar
+            dateLabel
+        }
+        .help(helpText)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Fmt.dayMonthYear.string(from: week.weekStart))
+        .accessibilityValue(accessibilityText)
+    }
+}
 struct GoalDots: View {
     var metrics: DayMetrics
 
