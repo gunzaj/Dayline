@@ -242,11 +242,11 @@ See it in [prototype v4](https://claude.ai/artifact/1s7cwbKGG2iwcc2LkzUgdJ#year)
 
 Only meetings with at least one other participant count. Solo focus blocks never do. Weeks run Monday to Friday, and occupied hours are the union of meeting intervals, so a double-booking counts once. Load is occupied time over a fixed 40-hour week.
 
-- Current week: accepted meetings, tentative meetings, occupied hours, projected load and conflicts.
+- Current week: scheduled meetings (accepted, tentative or unanswered), occupied hours, projected load and conflicts.
 - This week vs last week: completed weekdays only, compared with the same weekdays last week.
 - Next week: occupied hours, meeting count, conflicts and a warning when a configurable hour or load limit is crossed.
 - Weekly history: a bar per week, backfilled from the calendar and frozen when each week ends.
-- Exceptions: solo blocks, all-day, free, declined, cancelled and unanswered events that were left out.
+- Exceptions: solo blocks, all-day, free, declined and cancelled events that were left out.
 - Detected calls: camera or microphone activity in Slack, Google Meet, Zoom, Teams and similar apps. A call of at least two minutes replaces the scheduled block when it overlaps a meeting; the rest counts as an ad-hoc call.
 
 **Goals and streaks**

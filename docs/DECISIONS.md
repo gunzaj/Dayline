@@ -137,9 +137,10 @@ standing minutes.
 
 Meetings are a separate analysis from the day plan's busy blocks. A meeting
 counts only when it is timed, busy, not declined or cancelled, and has at least
-one other participant. Solo focus blocks never count. Accepted events drive the
-headline count; accepted and tentative events drive hours. All-day, free,
-declined, cancelled and unanswered events are listed as exceptions.
+one other participant. Solo focus blocks never count. The headline counts
+accepted, tentative and unanswered meetings, and the same events drive hours.
+An invitation stops counting once it is declined. All-day, free, declined and
+cancelled events are listed as exceptions.
 
 Weeks are Monday to Friday. Occupied hours are the union of meeting intervals,
 so a double-booking counts once and each overlapping block is one conflict. Load

@@ -28,10 +28,10 @@ insight stays on the Mac.
 - **Summaries.** Day, week and year. Standing, breaks, lunch, longest seated
   stretch, meetings, stress, Body Battery, goals and streaks. A 52×5
   heatmap of workdays with switchable metrics.
-- **Meetings.** Its own sidebar tab: accepted and tentative meetings, occupied
-  hours, week-over-week load, next week, weekly history, conflicts, exceptions
-  and detected calls. Only meetings with other participants count; ad-hoc calls
-  are tracked separately.
+- **Meetings.** Its own sidebar tab: accepted, tentative and unanswered meetings,
+  occupied hours, week-over-week load, next week, weekly history, conflicts,
+  exceptions and detected calls. Only meetings with other participants count;
+  an invitation drops out once declined, and ad-hoc calls are tracked separately.
 - **Garmin, optional.** Stress, Body Battery, sleep and HRV tune the intensity
   of the day. Read-only, through a bundled Python helper.
 - **AI insights, optional.** Bring your own Anthropic, OpenAI or

@@ -1801,24 +1801,30 @@ let meetingNow = at("2026-11-27", 15)
 let meetingAnalysis = Meetings.analyze(state: meetingState, now: meetingNow, calendar: cal)
 equal(meetingAnalysis.current.acceptedMeetings, 5, "accepted meetings exclude tentative and unanswered")
 equal(meetingAnalysis.current.tentativeMeetings, 1, "tentative meetings are counted separately")
-equal(meetingAnalysis.current.occupiedMinutes, 330, "overlapping meetings count once in occupied hours")
+equal(meetingAnalysis.current.noResponseMeetings, 1, "unanswered meetings are counted separately")
+equal(meetingAnalysis.current.meetingCount, 7, "scheduled meetings include accepted, tentative and unanswered")
+equal(meetingAnalysis.current.occupiedMinutes, 390, "overlapping meetings count once in occupied hours")
 equal(meetingAnalysis.current.conflictCount, 1, "one overlapping block is one conflict")
 equal(meetingAnalysis.current.conflictMinutes, 30, "conflict minutes are measured on the overlap")
-equal(meetingAnalysis.current.scheduledMinutes, 360, "scheduled minutes add every included meeting")
+equal(meetingAnalysis.current.scheduledMinutes, 420, "scheduled minutes add every included meeting")
 check(meetingAnalysis.current.exceptions.contains { $0.eventID == "solo" && $0.reason == .noOtherParticipants },
       "solo blocks are listed as exceptions")
 check(meetingAnalysis.current.exceptions.contains { $0.eventID == "declined" && $0.reason == .declined },
       "declined events are listed as exceptions")
 check(meetingAnalysis.current.exceptions.contains { $0.eventID == "free" && $0.reason == .free },
       "free events are listed as exceptions")
-check(meetingAnalysis.current.exceptions.contains { $0.eventID == "unanswered" && $0.reason == .noResponse },
-      "unanswered events are listed as exceptions")
+check(!meetingAnalysis.current.exceptions.contains { $0.eventID == "unanswered" },
+      "unanswered events count instead of being listed as exceptions")
+check(meetingAnalysis.current.days.contains {
+          $0.dayKey == "2026-11-25" && $0.noResponseMeetings == 1 && $0.occupiedMinutes == 150
+      },
+      "unanswered meetings count on their day")
 check(!meetingAnalysis.current.exceptions.contains { $0.eventID == "mon" },
       "accepted meetings are not exceptions")
-equal(Int(meetingAnalysis.current.loadPercent.rounded()), 14, "load is occupied minutes over a fixed 40 h week")
-equal(meetingAnalysis.comparison.currentMinutes, 270, "comparison stops before today")
+equal(Int(meetingAnalysis.current.loadPercent.rounded()), 16, "load is occupied minutes over a fixed 40 h week")
+equal(meetingAnalysis.comparison.currentMinutes, 330, "comparison stops before today")
 equal(meetingAnalysis.comparison.previousMinutes, 120, "comparison uses the same completed weekdays last week")
-equal(meetingAnalysis.comparison.deltaMinutes, 150, "comparison reports the increase")
+equal(meetingAnalysis.comparison.deltaMinutes, 210, "comparison reports the increase")
 equal(meetingAnalysis.next.occupiedMinutes, 960, "next week is a full forecast")
 equal(meetingAnalysis.warning?.occupiedMinutes, 960, "next week crossing the limit warns")
 check(meetingAnalysis.warning?.weekKey == Meetings.weekKey(for: day("2026-11-30"), calendar: cal),
