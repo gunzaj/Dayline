@@ -25,8 +25,8 @@ struct MeetingsView: View {
                 header(analysis)
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4),
                           spacing: 8) {
-                    StatCard(value: "\(current.acceptedMeetings)",
-                             label: "accepted meetings · \(current.tentativeMeetings) tentative",
+                    StatCard(value: "\(current.meetingCount)",
+                             label: "scheduled meetings · \(current.acceptedMeetings) accepted · \(current.tentativeMeetings) tentative · \(current.noResponseMeetings) unanswered",
                              tint: DL.accent)
                     StatCard(value: String(format: "%.1f h", current.occupiedHours),
                              label: "occupied hours · overlaps counted once")
@@ -154,7 +154,7 @@ struct MeetingsView: View {
                     .font(.system(size: 24, weight: .semibold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(warning == nil ? DL.ink : DL.warn)
-                Text("\(next.acceptedMeetings) accepted · \(next.tentativeMeetings) tentative")
+                Text("\(next.acceptedMeetings) accepted · \(next.tentativeMeetings) tentative · \(next.noResponseMeetings) unanswered")
                     .font(.system(size: 11))
                     .foregroundStyle(DL.muted)
             }
@@ -216,6 +216,11 @@ struct MeetingsView: View {
                             .foregroundStyle(DL.muted)
                         if day.tentativeMeetings > 0 {
                             Text("+\(day.tentativeMeetings) tentative")
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(DL.muted)
+                        }
+                        if day.noResponseMeetings > 0 {
+                            Text("+\(day.noResponseMeetings) unanswered")
                                 .font(.system(size: 9.5))
                                 .foregroundStyle(DL.muted)
                         }
@@ -330,7 +335,7 @@ struct MeetingsView: View {
                     }
                 }
             }
-            Text("Solo blocks never count. All-day, free, declined, cancelled and unanswered events are left out too.")
+            Text("Solo blocks never count. All-day, free, declined and cancelled events are left out too.")
                 .font(.system(size: 10))
                 .foregroundStyle(DL.muted)
                 .fixedSize(horizontal: false, vertical: true)

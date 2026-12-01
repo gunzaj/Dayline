@@ -267,13 +267,13 @@ private struct MeetingWeekColumn: View {
         let hours = String(format: "%.1f", week.occupiedHours)
         let conflicts = week.conflictCount == 1 ? "conflict" : "conflicts"
         return "\(Fmt.dayMonthYear.string(from: week.weekStart)): \(hours) h occupied, "
-            + "\(week.acceptedMeetings) accepted, \(week.conflictCount) \(conflicts)"
+            + "\(week.meetingCount) scheduled, \(week.conflictCount) \(conflicts)"
     }
 
     private var accessibilityText: String {
         let hours = String(format: "%.1f", week.occupiedHours)
         return "\(hours) hours occupied, "
-            + "\(Fmt.count(week.acceptedMeetings, "meeting")), "
+            + "\(Fmt.count(week.meetingCount, "meeting")), "
             + "\(Fmt.count(week.conflictCount, "conflict"))"
     }
 

@@ -39,6 +39,12 @@
   enables the hardened runtime, which made macOS suppress the dialog and leave
   the request unanswered.
 
+### Meetings
+
+- An unanswered invitation now counts in occupied hours, load and conflicts, and
+  stops counting only once it is declined. The headline shows scheduled meetings
+  split into accepted, tentative and unanswered.
+
 ### Interface
 
 - Rings ease to a new value and show a checkmark at target, with Reduce Motion

@@ -58,6 +58,10 @@ public struct TalkSession: Codable, Identifiable, Hashable, Sendable {
 public enum MeetingExceptionReason: String, Codable, CaseIterable, Hashable, Sendable {
     case noOtherParticipants, declined, cancelled, allDay, free, noResponse
 
+    // `noResponse` is no longer produced: an unanswered invitation counts as a
+    // scheduled meeting until it is declined. The case stays so weeks frozen
+    // before that change still decode.
+
     public var title: String {
         switch self {
         case .noOtherParticipants: return "No other participants"
@@ -109,6 +113,7 @@ public struct MeetingDayStats: Codable, Identifiable, Hashable, Sendable {
     public var date: Date
     public var acceptedMeetings: Int
     public var tentativeMeetings: Int
+    public var noResponseMeetings: Int
     public var occupiedMinutes: Int
     public var adHocMinutes: Int
     public var conflictCount: Int
@@ -116,15 +121,35 @@ public struct MeetingDayStats: Codable, Identifiable, Hashable, Sendable {
     public var id: String { dayKey }
 
     public init(dayKey: String, date: Date, acceptedMeetings: Int = 0,
-                tentativeMeetings: Int = 0, occupiedMinutes: Int = 0,
+                tentativeMeetings: Int = 0, noResponseMeetings: Int = 0,
+                occupiedMinutes: Int = 0,
                 adHocMinutes: Int = 0, conflictCount: Int = 0) {
         self.dayKey = dayKey
         self.date = date
         self.acceptedMeetings = acceptedMeetings
         self.tentativeMeetings = tentativeMeetings
+        self.noResponseMeetings = noResponseMeetings
         self.occupiedMinutes = occupiedMinutes
         self.adHocMinutes = adHocMinutes
         self.conflictCount = conflictCount
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case dayKey, date, acceptedMeetings, tentativeMeetings, noResponseMeetings
+        case occupiedMinutes, adHocMinutes, conflictCount
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        dayKey = try c.decode(String.self, forKey: .dayKey)
+        date = try c.decode(Date.self, forKey: .date)
+        acceptedMeetings = try c.decodeIfPresent(Int.self, forKey: .acceptedMeetings) ?? 0
+        tentativeMeetings = try c.decodeIfPresent(Int.self, forKey: .tentativeMeetings) ?? 0
+        // Weeks frozen before unanswered events counted have no such key.
+        noResponseMeetings = try c.decodeIfPresent(Int.self, forKey: .noResponseMeetings) ?? 0
+        occupiedMinutes = try c.decodeIfPresent(Int.self, forKey: .occupiedMinutes) ?? 0
+        adHocMinutes = try c.decodeIfPresent(Int.self, forKey: .adHocMinutes) ?? 0
+        conflictCount = try c.decodeIfPresent(Int.self, forKey: .conflictCount) ?? 0
     }
 }
 
@@ -155,8 +180,9 @@ public struct MeetingWeekStats: Codable, Identifiable, Hashable, Sendable {
     public var adHocHours: Double { Double(adHocMinutes) / 60.0 }
     public var actualTalkHours: Double { Double(actualTalkMinutes) / 60.0 }
 
-    /// Meetings the week is planned around: accepted plus tentative.
-    public var meetingCount: Int { acceptedMeetings + tentativeMeetings }
+    /// Meetings the week is planned around: accepted, tentative and still
+    /// awaiting a response. Declined invitations are not scheduled.
+    public var meetingCount: Int { acceptedMeetings + tentativeMeetings + noResponseMeetings }
 
     public init(weekKey: String, weekStart: Date, acceptedMeetings: Int = 0,
                 tentativeMeetings: Int = 0, noResponseMeetings: Int = 0,
@@ -384,7 +410,9 @@ public enum Meetings {
     public static func countsInHours(_ event: CalendarEvent) -> Bool {
         guard isMeetingCandidate(event) else { return false }
         switch response(event) {
-        case .accepted, .tentative, .unknown: return true
+        // An invitation that is still unanswered occupies the calendar just
+        // like an accepted one. Only declining removes it.
+        case .accepted, .tentative, .needsAction, .unknown: return true
         default: return false
         }
     }
@@ -395,7 +423,6 @@ public enum Meetings {
         if event.isDeclined || response(event) == .declined { return .declined }
         if !event.isBusy { return .free }
         if otherParticipants(event) == 0 { return .noOtherParticipants }
-        if response(event) == .needsAction { return .noResponse }
         return nil
     }
 
@@ -484,6 +511,7 @@ public enum Meetings {
                 date: date,
                 acceptedMeetings: acceptedEvents.filter { DayKey.make($0.start, calendar: calendar) == dayKey }.count,
                 tentativeMeetings: tentativeEvents.filter { DayKey.make($0.start, calendar: calendar) == dayKey }.count,
+                noResponseMeetings: noResponseEvents.filter { DayKey.make($0.start, calendar: calendar) == dayKey }.count,
                 occupiedMinutes: merge(clipped).reduce(0) { $0 + $1.minutes },
                 adHocMinutes: merge(adHocMerged.compactMap { $0.intersection(dayRange) })
                     .reduce(0) { $0 + $1.minutes },
@@ -493,6 +521,7 @@ public enum Meetings {
         let days = allDays.filter { day in
             settings.schedule(for: day.date, calendar: calendar) != nil
                 || day.acceptedMeetings > 0 || day.tentativeMeetings > 0
+                || day.noResponseMeetings > 0
                 || day.occupiedMinutes > 0 || day.adHocMinutes > 0
         }
 
