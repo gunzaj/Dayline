@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.3.0 — 2026-12-01
+## 1.2.3 — 2026-12-01
 
 ### AI break planning
 
@@ -15,21 +15,6 @@
 - Lunch stays with the lunch rule: the plan never supplies it. A plan that a
   settings change made stale is requested again once. In shadow mode Settings
   shows how often the rules agreed with the plan.
-
-### Interface
-
-- Settings and the other auxiliary windows come to the front on the first
-  click. The app used to activate after ordering the window, which let AppKit
-  raise the main window over it, so the window flashed and fell behind.
-
-### Quality
-
-- 481 behavioural checks pass on the release build, including the plan parser,
-  engine precedence, dataset privacy and the scripted transport limits.
-- CI now watches pushes to `master` and runs on the current macOS runner image,
-  so a release commit is checked before its DMG is built.
-
-## 1.2.3 — 2026-11-30
 
 ### Reliability and data safety
 
@@ -73,6 +58,9 @@
 - Body Battery is dashed so the stress curves do not rely on hue alone. Page
   titles and big numbers use rounded type, small labels are larger, and the
   sharper empty states and copy are softened.
+- Settings and the other auxiliary windows come to the front on the first
+  click. The app used to activate after ordering the window, which let AppKit
+  raise the main window over it, so the window flashed and fell behind.
 
 ### Accessibility
 
@@ -94,11 +82,13 @@
 
 ### Quality
 
-- 352 behavioural checks pass on the release build, including corrupt-store
-  recovery, partial call overlap, DST days, ISO week keys, retry handling and
-  heatmap performance budgets.
+- 481 behavioural checks pass on the release build, including corrupt-store
+  recovery, partial call overlap, DST days, ISO week keys, retry handling,
+  heatmap performance budgets, the plan parser, engine precedence, dataset
+  privacy and the scripted transport limits.
 - CI builds with warnings as errors and strict concurrency, runs ShellCheck,
-  plist and Python syntax checks, and uploads a DMG only after the checks pass.
+  plist and Python syntax checks, watches pushes to `master` on the current
+  macOS runner image, and uploads a DMG only after the checks pass.
 
 ## 1.2.2 — 2026-11-30
 
