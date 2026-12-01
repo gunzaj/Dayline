@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.0 — 2026-12-01
 
 ### AI break planning
 
@@ -21,6 +21,13 @@
 - Settings and the other auxiliary windows come to the front on the first
   click. The app used to activate after ordering the window, which let AppKit
   raise the main window over it, so the window flashed and fell behind.
+
+### Quality
+
+- 481 behavioural checks pass on the release build, including the plan parser,
+  engine precedence, dataset privacy and the scripted transport limits.
+- CI now watches pushes to `master` and runs on the current macOS runner image,
+  so a release commit is checked before its DMG is built.
 
 ## 1.2.3 — 2026-11-30
 
