@@ -1102,6 +1102,35 @@ struct SettingsView: View {
 
             DlCard {
                 VStack(alignment: .leading, spacing: 0) {
+                    Eyebrow(text: "Break planning").padding(.bottom, 4)
+                    ToggleRow(title: "Morning break plan",
+                              subtitle: "One request a day. The plan suggests exercises for today's free gaps; the timer and escalation stay local.",
+                              isOn: bind(\.ai.breakPlanning))
+                    ToggleRow(title: "Ask on demand",
+                              subtitle: "A button in the popover for a fresh suggestion when the plan is stale or does not fit.",
+                              isOn: bind(\.ai.onDemandBreakAdvice))
+                        .disabled(!model.settings.ai.breakPlanning)
+                        .opacity(model.settings.ai.breakPlanning ? 1 : 0.5)
+                    Text(model.breakPlanStatusText)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(model.state.lastBreakPlanAttempt?.outcome.isFailure == true
+                                         ? DL.muted : DL.accentText)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 8)
+                    if model.planBusy {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text("Planning today's breaks…")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(DL.muted)
+                        }
+                        .padding(.top, 6)
+                    }
+                }
+            }
+
+            DlCard {
+                VStack(alignment: .leading, spacing: 0) {
                     Eyebrow(text: "What leaves this Mac").padding(.bottom, 4)
                     ToggleRow(title: "Journal text",
                               subtitle: "Include the words you wrote in prompts and entries.",
@@ -1119,7 +1148,7 @@ struct SettingsView: View {
             }
 
             NoticeCard(title: "Never sent",
-                       message: "Calendar contents, event attendees, Garmin raw samples and your journal stay local unless one of the toggles above says otherwise. Daily aggregates are all an insight needs.",
+                       message: "Check-in notes, event attendees, event descriptions, Garmin raw samples and your journal stay local unless the journal toggle says otherwise. With the morning plan on, Dayline sends the same daily aggregates plus today's free gaps, current stress and Body Battery, your mood word, and the names of your available exercises, including custom ones.",
                        tint: DL.calm, background: DL.calmSoft)
         }
     }

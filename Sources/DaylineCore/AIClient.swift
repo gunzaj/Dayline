@@ -340,6 +340,201 @@ public enum AIPrompt {
         Return the JSON object described in the system prompt.
         """
     }
+
+    // MARK: Break planning
+
+    public static func breakSystem() -> String {
+        return """
+        You are the break planner inside Dayline, a personal workday coach for one remote worker. \
+        Dayline already decides when a break happens; you only choose which exercise fills each free \
+        gap on their calendar.
+
+        Rules:
+        - Choose only from the "Available exercises" list, by id. Never invent an exercise or an id.
+        - Only choose an exercise whose minimum minutes fit the gap. The app sets the actual length.
+        - Up to three exercises per gap, in the order they should happen in that gap.
+        - Stress, a rough night or low Body Battery outranks the seated timer. Say which measurement drove it.
+        - Do not repeat the kind of the last break twice in a row when another one fits.
+        - Never moralise, diagnose or give medical, injury or safety advice.
+        - Use the gap start exactly as given, as HH:mm.
+        - Plain language in "why": one short sentence, at most 140 characters. No emojis, no markdown.
+        - Answer with strict JSON only.
+
+        Shape:
+        {"note": "one short sentence about the day, optional",
+         "gaps": [{"start": "10:30",
+                   "items": [{"exerciseId": "breathing-box",
+                              "why": "Stress 62 and five hours of sleep. Start gentle.",
+                              "confidence": 0.7}]}]}
+
+        When the request asks for one exercise instead of a day plan, return only:
+        {"exerciseId": "breathing-box", "why": "One short sentence.", "confidence": 0.7}
+        """
+    }
+
+    /// Today plus the trailing six days, then the live block and the catalog.
+    /// The dataset deliberately has no check-in note, no attendees and no event
+    /// description, and journal text only when the user shares it.
+    public static func breakDataset(state: AppState, now: Date, plan: DayPlan,
+                                    health: HealthSnapshot,
+                                    focus: TimeRange? = nil,
+                                    excluding: [String] = []) -> String {
+        let settings = state.settings
+        let key = DayKey.make(now)
+        let index = Summarizer.Index(state: state)
+        var lines: [String] = []
+
+        func dayLine(_ dayKey: String) -> String {
+            let date = DayKey.date(from: dayKey) ?? now
+            let m = Summarizer.metrics(dayKey: dayKey, state: state, index: index)
+            var parts: [String] = ["\(dayKey) \(Fmt.weekdayShort.string(from: date))"]
+            if m.isOff { parts.append("day off") }
+            parts.append("meetings \(String(format: "%.1f", m.meetingHours))h")
+            parts.append("longest run \(Fmt.compactDuration(m.longestBackToBackMinutes))")
+            parts.append("standing \(m.movedMinutes)m of \(settings.standingTargetMinutes)m")
+            parts.append("breaks \(m.breaksTaken)")
+            if m.breaksSkipped > 0 { parts.append("skipped \(m.breaksSkipped)") }
+            if m.snoozes > 0 { parts.append("snoozes \(m.snoozes)") }
+            parts.append("lunch \(m.lunchMinutes)m")
+            parts.append("longest seated \(m.longestSeatedMinutes)m")
+            if let stress = m.stressAverage { parts.append("stress avg \(stress)") }
+            if let start = m.bodyBatteryStart {
+                parts.append("battery \(start)→\(m.bodyBatteryEnd.map(String.init) ?? "?")")
+            }
+            if let sleep = index.daily[dayKey]?.sleepScore { parts.append("sleep score \(sleep)") }
+            if let hrv = index.daily[dayKey]?.hrvStatus { parts.append("hrv \(hrv)") }
+            // The numbers are useful even when the check-in had no word, so
+            // keep them separate from the optional word.
+            if let energy = m.energy, let mood = m.mood {
+                parts.append("energy \(energy)/4, pleasantness \(mood)/4")
+            }
+            if let word = m.moodWord { parts.append("mood \(word)") }
+            return "- " + parts.joined(separator: ", ")
+        }
+
+        lines.append("Today: \(key) \(Fmt.weekdayShort.string(from: now)). Now \(Fmt.time24.string(from: now)).")
+        lines.append("Work hours \(Fmt.time24.string(from: plan.workStart))-\(Fmt.time24.string(from: plan.workEnd))."
+                     + " Target standing \(settings.standingTargetMinutes) min, \(settings.breaksTarget) breaks, lunch \(settings.lunchTargetMinutes) min.")
+        if let lunch = plan.lunchWindow {
+            let taken = (state.day(key)?.lunchMinutes ?? 0) >= settings.lunchTargetMinutes
+                || (state.day(key)?.lunchSkipped ?? false)
+            lines.append("Lunch window \(Fmt.time24.string(from: lunch.start))-\(Fmt.time24.string(from: lunch.end)), "
+                         + (taken ? "already handled." : "not taken yet."))
+        }
+
+        let upcoming = plan.freeGaps.filter { $0.end > now }
+        if upcoming.isEmpty {
+            lines.append("Free gaps today: none left.")
+        } else {
+            let rendered = upcoming.map { gap -> String in
+                let from = max(gap.start, now)
+                return "\(Fmt.time24.string(from: gap.start))-\(Fmt.time24.string(from: gap.end))"
+                    + " (\(TimeRange.minutesBetween(from, gap.end)) min left)"
+            }
+            lines.append("Free gaps today: " + rendered.joined(separator: ", ") + ".")
+        }
+        if let focus {
+            let remaining = TimeRange.minutesBetween(max(focus.start, now), focus.end)
+            lines.append("Current gap: \(Fmt.time24.string(from: focus.start))-\(Fmt.time24.string(from: focus.end)), "
+                         + "\(remaining) min left, ends \(Fmt.time24.string(from: focus.end)).")
+        }
+
+        var live: [String] = []
+        if let stress = health.stress { live.append("stress \(stress)") }
+        if let battery = health.bodyBattery { live.append("body battery \(battery)") }
+        if let day = state.day(key) {
+            live.append("seated \(day.seatedMinutes) min")
+            live.append("standing \(day.standingMinutes) of \(day.targets.standingMinutes) min")
+            if let lastEnd = day.lastBreakEnd {
+                live.append("last break at \(Fmt.time24.string(from: lastEnd))")
+            }
+        }
+        if let lastBreak = state.breaks(on: key)
+            .filter({ $0.startedAt != nil || $0.outcome != .planned })
+            .max(by: { ($0.startedAt ?? $0.plannedAt) < ($1.startedAt ?? $1.plannedAt) }) {
+            live.append("last break \(lastBreak.kind.rawValue) \(lastBreak.exerciseID)")
+        } else if let kind = state.day(key)?.lastBreakKind {
+            live.append("last break kind \(kind.rawValue)")
+        }
+        if let day = state.day(key) {
+            let behind = max(0, day.targets.standingMinutes - day.standingMinutes)
+            live.append("standing deficit \(behind) min")
+        }
+        if !live.isEmpty { lines.append("Current: " + live.joined(separator: ", ") + ".") }
+
+        // The catalog is the important part: the model must choose from it.
+        lines.append("")
+        lines.append("Available exercises (id | name | kind | minutes low-high | equipment | intensity 1-3):")
+        // An exercise the user just turned down is not offered to the model
+        // at all, so the answer cannot be the same pick again.
+        for ex in ExerciseLibrary.available(settings: settings) where !excluding.contains(ex.id) {
+            let equipment = ex.equipment?.rawValue ?? "none"
+            lines.append("- \(ex.id) | \(ex.name) | \(ex.kind.rawValue) | \(ex.minutesLow)-\(ex.minutesHigh) | \(equipment) | \(ex.intensity)")
+        }
+
+        lines.append("")
+        lines.append("Last seven days:")
+        var cursor = DayKey.adding(days: -6, to: DayKey.startOfDay(now))
+        let today = DayKey.startOfDay(now)
+        var journalBudget = Tuning.journalBudget
+        while cursor <= today {
+            let dayKey = DayKey.make(cursor)
+            lines.append(dayLine(dayKey))
+            if settings.ai.shareJournalText, journalBudget > 0 {
+                for entry in (index.journal[dayKey] ?? []).sorted(by: { $0.at < $1.at }) {
+                    var text = entry.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !text.isEmpty else { continue }
+                    if text.count > Tuning.journalEntryBudget {
+                        text = String(text.prefix(Tuning.journalEntryBudget)) + "…"
+                    }
+                    let line = "  journal \(Fmt.time24.string(from: entry.at)): "
+                        + text.replacingOccurrences(of: "\n", with: " ")
+                    if line.count <= journalBudget {
+                        lines.append(line)
+                        journalBudget -= line.count
+                    }
+                }
+            }
+            cursor = DayKey.adding(days: 1, to: cursor)
+        }
+
+        if settings.ai.shareCalendarTitles {
+            let titled = plan.events.filter(\.blocksTime)
+            if !titled.isEmpty {
+                lines.append("")
+                lines.append("Today's calendar:")
+                for event in titled.sorted(by: { $0.start < $1.start }) {
+                    lines.append("- \(Fmt.time24.string(from: event.start))-\(Fmt.time24.string(from: event.end)): \(event.title)")
+                }
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    public static func breakUserMessage(state: AppState, now: Date, plan: DayPlan,
+                                        health: HealthSnapshot,
+                                        focus: TimeRange? = nil,
+                                        excluding: [String] = []) -> String {
+        if let focus {
+            let turnedDown = excluding.isEmpty ? ""
+                : " I turned down \(excluding.sorted().joined(separator: ", ")), so pick something different."
+            return """
+            Here is my data. Suggest one exercise for the current gap, and nothing else.\(turnedDown)
+
+            \(breakDataset(state: state, now: now, plan: plan, health: health, focus: focus,
+                           excluding: excluding))
+
+            Return only {"exerciseId": ..., "why": ..., "confidence": ...} described in the system prompt.
+            """
+        }
+        return """
+        Here is my data. Plan the breaks for today's free gaps.
+
+        \(breakDataset(state: state, now: now, plan: plan, health: health))
+
+        Return the JSON object described in the system prompt.
+        """
+    }
 }
 
 // MARK: - Client
@@ -380,6 +575,57 @@ public final class AIClient: Sendable {
         try Self.checkHTTP(http, data: data)
         let text = try Self.extractText(provider: settings.provider, data: data)
         return try Self.parseInsight(text, period: period, settings: settings)
+    }
+
+    /// Asks for today's break plan and validates it. An answer with no usable
+    /// item comes back as a plan with an empty `items` array; the caller records
+    /// that as `.empty` rather than retrying.
+    public func planBreaks(state: AppState, now: Date, plan: DayPlan,
+                           health: HealthSnapshot) async throws -> BreakPlan {
+        let settings = state.settings.ai
+        let key = apiKey(for: settings.provider) ?? ""
+        if key.isEmpty, settings.provider != .custom {
+            throw AIError.missingKey
+        }
+        let request = try Self.buildRequest(settings: settings, apiKey: key,
+                                            system: AIPrompt.breakSystem(),
+                                            user: AIPrompt.breakUserMessage(state: state, now: now,
+                                                                            plan: plan, health: health),
+                                            maxTokens: 1400, timeout: 90,
+                                            model: settings.effectivePlanningModel)
+        let (data, http) = try await sendWithRetry(request)
+        try Self.checkHTTP(http, data: data)
+        let text = try Self.extractText(provider: settings.provider, data: data)
+        return BreakPlanBuilder.validate(raw: text, plan: plan, state: state, now: now)
+    }
+
+    /// One on-demand suggestion for the gap containing `now`. No retry: the
+    /// user is waiting and the rules already have a pick on screen.
+    public func adviseBreak(state: AppState, now: Date, plan: DayPlan,
+                             health: HealthSnapshot,
+                             excluding: [String] = []) async throws -> BreakPlanItem {
+        let settings = state.settings.ai
+        let key = apiKey(for: settings.provider) ?? ""
+        if key.isEmpty, settings.provider != .custom {
+            throw AIError.missingKey
+        }
+        guard let focus = plan.gap(at: now), focus.end > now else { throw AIError.empty }
+        let request = try Self.buildRequest(settings: settings, apiKey: key,
+                                            system: AIPrompt.breakSystem(),
+                                            user: AIPrompt.breakUserMessage(state: state, now: now,
+                                                                            plan: plan, health: health,
+                                                                            focus: focus,
+                                                                            excluding: excluding),
+                                            maxTokens: 600, timeout: 20,
+                                            model: settings.effectivePlanningModel)
+        let (data, http) = try await transport.send(request)
+        try Self.checkHTTP(http, data: data)
+        let text = try Self.extractText(provider: settings.provider, data: data)
+        guard let item = BreakPlanBuilder.validateAdvice(raw: text, plan: plan, state: state,
+                                                         now: now, excluding: excluding) else {
+            throw AIError.decoding("no usable exercise in the answer")
+        }
+        return item
     }
 
     /// A transient 429, 5xx or dropped connection is retried twice with a
@@ -484,12 +730,15 @@ public final class AIClient: Sendable {
     }
 
     public static func buildRequest(settings: AISettings, apiKey: String,
-                                    system: String, user: String) throws -> URLRequest {
+                                    system: String, user: String,
+                                    maxTokens: Int = 1400, timeout: TimeInterval = 90,
+                                    model: String? = nil) throws -> URLRequest {
         guard let url = endpoint(for: settings) else { throw AIError.badURL }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 90
+        request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let chosenModel = model ?? settings.effectiveModel
 
         let payload: [String: Any]
         switch settings.provider {
@@ -497,8 +746,8 @@ public final class AIClient: Sendable {
             request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
             request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
             payload = [
-                "model": settings.effectiveModel,
-                "max_tokens": 1400,
+                "model": chosenModel,
+                "max_tokens": maxTokens,
                 "temperature": 0.4,
                 "system": system,
                 "messages": [["role": "user", "content": user]],
@@ -508,9 +757,9 @@ public final class AIClient: Sendable {
                 request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
             }
             payload = [
-                "model": settings.effectiveModel,
+                "model": chosenModel,
                 "temperature": 0.4,
-                "max_tokens": 1400,
+                "max_tokens": maxTokens,
                 "messages": [
                     ["role": "system", "content": system],
                     ["role": "user", "content": user],

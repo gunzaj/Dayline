@@ -167,6 +167,9 @@ struct PopoverView: View {
                 HStack(spacing: 6) {
                     Chip(text: decision.step == .overlay ? "Overlay shown" : "Due now",
                          style: decision.step == .overlay ? .crit : .warn, symbol: "bell.fill")
+                    if decision.isPlanned {
+                        Chip(text: "AI", style: .accent, symbol: "sparkles")
+                    }
                     if decision.microBreak {
                         Chip(text: "Micro-break", style: .plain)
                     }
@@ -178,6 +181,12 @@ struct PopoverView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(DL.muted)
                     .fixedSize(horizontal: false, vertical: true)
+                if let reason = decision.planWhy, !reason.isEmpty {
+                    Text(reason)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(DL.accentText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 HStack(spacing: 8) {
                     Button("Start") { model.startBreakNow() }
                         .buttonStyle(PrimaryButtonStyle())
@@ -198,6 +207,22 @@ struct PopoverView: View {
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
                     .fixedSize()
+                }
+                if showOnDemand {
+                    HStack(spacing: 8) {
+                        Button(model.planBusy ? "Asking…" : "Pick something else") {
+                            model.pickSomethingElse()
+                        }
+                        .buttonStyle(LinkButtonStyle())
+                        .disabled(model.planBusy)
+                        Spacer()
+                    }
+                }
+                if let error = model.breakAdviceError {
+                    Text(error)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(DL.crit)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 if decision.snoozesLeft == 0 {
                     Text("No snoozes left. Start or skip.")
@@ -247,9 +272,12 @@ struct PopoverView: View {
             .background(cardBackground(DL.calmSoft, DL.calm))
         } else {
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
+                HStack(spacing: 6) {
                     Chip(text: decision.menuLabel.isEmpty ? "Next" : decision.menuLabel,
                          style: .accent, symbol: "clock")
+                    if decision.isPlanned {
+                        Chip(text: "AI", style: .accent, symbol: "sparkles")
+                    }
                     if decision.isCappedAtNotification {
                         Chip(text: "Capped at notification", style: .plain)
                     }
@@ -257,23 +285,50 @@ struct PopoverView: View {
                 Text(decision.exercise.map { "\($0.name) · \($0.minutes(for: decision.gapMinutes ?? 60)) min" }
                      ?? nextBreakTitle)
                     .font(.system(size: 16, weight: .semibold))
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(decision.why)
                     .font(.system(size: 12))
                     .foregroundStyle(DL.muted)
                     .fixedSize(horizontal: false, vertical: true)
+                if let reason = decision.planWhy, !reason.isEmpty {
+                    Text(reason)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(DL.accentText)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 HStack(spacing: 8) {
                     if model.secondsUntilDue != nil {
                         Button("Start early") { model.startBreakNow() }
                             .buttonStyle(SecondaryButtonStyle())
                     }
+                    if showOnDemand, model.today?.start != nil, model.today?.end == nil {
+                        Button(model.planBusy ? "Asking…" : "What should I do now") {
+                            model.askForBreakAdvice()
+                        }
+                        .buttonStyle(LinkButtonStyle())
+                        .disabled(model.planBusy)
+                    }
+                }
+                HStack(spacing: 8) {
                     Button("Focus 1 h") { model.setFocus(minutes: 60) }
                         .buttonStyle(LinkButtonStyle())
+                    Spacer()
+                }
+                if let error = model.breakAdviceError {
+                    Text(error)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(DL.crit)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(cardBackground(DL.panel, DL.line))
         }
+    }
+
+    private var showOnDemand: Bool {
+        model.settings.ai.breakPlanning && model.settings.ai.onDemandBreakAdvice
     }
 
     private var nextBreakTitle: String {

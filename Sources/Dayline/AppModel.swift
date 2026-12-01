@@ -46,6 +46,12 @@ final class AppModel: ObservableObject {
     @Published var garminError: String?
     @Published var aiBusy = false
     @Published var aiError: String?
+    /// Break planning has its own busy flag and error field, so a slow plan
+    /// never blocks, delays or shows up in the insight flow.
+    @Published private(set) var planBusy = false
+    @Published private(set) var breakAdviceError: String?
+    /// An on-demand exercise for the current gap, overriding the card.
+    @Published private(set) var breakAdvice: BreakAdvice?
     @Published var summaryTab: SummaryTab = .day
     @Published var settingsTab: SettingsTab = .schedule
     @Published var mainSection: MainSection = .overview
@@ -101,6 +107,13 @@ final class AppModel: ObservableObject {
     private var lastMorningCheckInDay: String?
     private var lastAwayCreditAt: Date?
     private var lastWeeklyInsightAttemptAt: Date?
+    /// Bumped whenever state is replaced, so a plan that started against the
+    /// old file cannot write into the new one.
+    private var planEpoch = 0
+    private var adviceCache: [AdviceCacheKey: BreakPlanItem] = [:]
+    /// When calendar events last landed in state. `lastCalendarRefresh` is
+    /// stamped when a fetch starts, which is too early to plan against.
+    private var lastCalendarMerge: Date = .distantPast
     private var settingsRecomputeTask: Task<Void, Never>?
     private var settingsSaveTask: Task<Void, Never>?
     private var toastDismissTask: Task<Void, Never>?
@@ -399,6 +412,7 @@ final class AppModel: ObservableObject {
         checkLunchReminder()
         checkStandingSuggestion()
         checkWeeklyInsight()
+        checkBreakPlan()
         if now.timeIntervalSince(lastGarminSync) > TimeInterval(max(5, state.settings.garmin.syncMinutes) * 60) {
             syncGarminIfPossible(force: false)
         }
@@ -421,6 +435,14 @@ final class AppModel: ObservableObject {
         let cutoff = now.adding(days: -3 * 365)
         let cutoffKey = DayKey.make(cutoff)
         state.insights.removeAll { DayKey.make($0.periodStart) < cutoffKey }
+        // Break plans are cheap to recreate and worthless after the day. Keep a
+        // month so the Plan view and the rollout comparison can look back.
+        let planCutoffKey = DayKey.make(now.adding(days: -30))
+        let keptPlans = state.breakPlans.filter { $0.key >= planCutoffKey }
+        if keptPlans.count != state.breakPlans.count {
+            state.breakPlans = keptPlans
+            dirty = true
+        }
         if let weekStart = DayKey.date(from: cutoffKey) {
             let cutoffWeek = Meetings.weekKey(for: DayKey.monday(of: weekStart))
             let kept = state.meetingWeeks.filter { $0.key >= cutoffWeek }
@@ -443,6 +465,9 @@ final class AppModel: ObservableObject {
         windDownPrompt = false
         lunchReminder = false
         confirmationsDeferredUntil = nil
+        breakAdvice = nil
+        breakAdviceError = nil
+        adviceCache.removeAll()
         // The day key changed, so every cached plan, metric and streak is
         // stamped with the previous day.
         invalidateMetricsCache()
@@ -654,9 +679,11 @@ final class AppModel: ObservableObject {
         // repeated the same work on every 10-second tick.
         let plan = todayPlan
         var next = BreakEngine.decide(now: now, day: day, settings: state.settings, plan: plan,
+                                      breakPlan: state.breakPlans[key],
                                       health: health, media: media,
                                       activeBreak: session != nil || pendingConfirmation != nil,
                                       activeKind: session?.kind)
+        applyBreakAdvice(to: &next, plan: plan)
         if let suggestion = next.suggestedStandingCall {
             let handled = state.breaks(on: key).contains { $0.sourceEventID == suggestion.event.id }
             let dismissed = state.isStandingEventDismissed(suggestion.event.id)
@@ -672,6 +699,30 @@ final class AppModel: ObservableObject {
         if !(next.isDue && next.step == .overlay) {
             dismissOverlay()
         }
+    }
+
+    /// The on-demand answer and "Pick something else" replace only which
+    /// exercise the card shows. Timing, escalation and the day's counters stay
+    /// with the engine. A suggestion that no longer fits the gap is dropped.
+    private func applyBreakAdvice(to decision: inout BreakDecision, plan: DayPlan?) {
+        // A suggestion is for a break that has not started. A late answer must
+        // not rewrite the exercise or kind of the session already running.
+        guard session == nil, pendingConfirmation == nil else { return }
+        guard let advice = breakAdvice else { return }
+        let available = ExerciseLibrary.available(settings: state.settings)
+        guard let plan, let gap = plan.gap(at: now),
+              gap.start == advice.gapStart, gap.end == advice.gapEnd,
+              TimeRange.minutesBetween(now, gap.end) >= advice.exercise.minutesLow,
+              available.contains(where: { $0.id == advice.exercise.id }) else {
+            breakAdvice = nil
+            return
+        }
+        decision.exercise = advice.exercise
+        decision.kind = advice.exercise.kind
+        decision.isPlanned = advice.isFromModel
+        decision.planWhy = advice.why
+        // The base decision's plan item belongs to the exercise it replaced.
+        decision.planItemID = nil
     }
 
     private func escalateIfNeeded() {
@@ -902,8 +953,12 @@ extension AppModel {
             toast = "No break available right now."
             return
         }
+        // Only a break the rules chose says anything about the rules.
+        if decision.isDue, decision.exercise != nil, breakAdvice == nil {
+            recordShadowComparison(started: exercise)
+        }
         startBreak(exercise: exercise, kind: exercise.kind, plannedAt: decision.dueAt ?? now,
-                   minutes: nil, meetingTitle: nil)
+                   minutes: nil, meetingTitle: nil, planItemID: decision.planItemID)
     }
 
     /// Quick-start from the menu bar or the break hotkey.
@@ -944,7 +999,7 @@ extension AppModel {
 
     func startBreak(exercise: ExerciseDef, kind: BreakKind, plannedAt: Date,
                     minutes: Int?, meetingTitle: String?, endAt: Date? = nil,
-                    sourceEventID: String? = nil) {
+                    sourceEventID: String? = nil, planItemID: String? = nil) {
         if session != nil {
             openSessionWindow()
             return
@@ -977,8 +1032,15 @@ extension AppModel {
                                needsConfirmation: true,
                                sourceEventID: sourceEventID,
                                title: kind == .custom ? exercise.name : nil,
-                               countsAsStanding: customCountsAsStanding(exerciseID: exercise.id))
+                               countsAsStanding: customCountsAsStanding(exerciseID: exercise.id),
+                               planItemID: planItemID)
         state.breaks.append(event)
+        if let planItemID { markPlanItemUsed(planItemID) }
+        // The advice has served its purpose, and the cache belongs to the gap
+        // whose break just started.
+        breakAdvice = nil
+        breakAdviceError = nil
+        adviceCache.removeAll()
         dirty = true
         session = BreakSession(id: event.id, eventID: event.id, exercise: exercise, kind: kind,
                                startedAt: now, endsAt: endsAt,
@@ -1865,6 +1927,7 @@ extension AppModel {
                 // metrics and the history all depend on.
                 if let events {
                     self.mergeCalendarEvents(events, clearingFrom: start, to: end)
+                    self.lastCalendarMerge = self.now
                 }
                 if let history {
                     // Add new history without rewriting days: an empty or
@@ -2373,6 +2436,264 @@ extension AppModel {
     }
 }
 
+// MARK: - Break planning
+
+extension AppModel {
+    /// The morning trigger. One automatic request per workday, after the first
+    /// calendar refresh and, if Garmin is connected, its first sync, with a
+    /// ten-minute grace period so a failed sync never blocks the plan.
+    private func checkBreakPlan() {
+        guard !planBusy else { return }
+        guard let start = today?.start else { return }
+        let garminReady = BreakPlanScheduler.garminReady(state: state, dayStart: start)
+        // Without calendar access there is nothing to wait for. With it, wait
+        // for events to land, not for the fetch to start.
+        let calendarReady = !calendarService.authorized || lastCalendarMerge >= start
+        guard BreakPlanScheduler.shouldAttempt(state: state, now: now,
+                                               calendarReady: calendarReady,
+                                               garminReady: garminReady) else { return }
+        runBreakPlan()
+    }
+
+    /// The automatic request. Failures are silent: they are recorded for
+    /// Settings and the rules keep choosing breaks.
+    func runBreakPlan() {
+        guard !planBusy, state.settings.ai.breakPlanning, !state.settings.showDemoData else { return }
+        guard let dayPlan = todayPlan else { return }
+        let snapshot = state
+        let moment = now
+        let healthCopy = health
+        let epoch = planEpoch
+        planBusy = true
+        let client = AIClient()
+        Task {
+            do {
+                let plan = try await client.planBreaks(state: snapshot, now: moment,
+                                                       plan: dayPlan, health: healthCopy)
+                await MainActor.run { [weak self] in
+                    guard let self, epoch == self.planEpoch else { return }
+                    self.planBusy = false
+                    guard self.state.settings.ai.breakPlanning else { return }
+                    if plan.items.isEmpty {
+                        BreakPlanScheduler.record(outcome: .empty, at: moment, in: &self.state)
+                    } else {
+                        self.state.breakPlans[plan.dayKey] = plan
+                        BreakPlanScheduler.record(outcome: .stored, at: moment, in: &self.state)
+                        // A fresh plan replaces an older on-demand answer.
+                        self.breakAdvice = nil
+                    }
+                    self.dirty = true
+                    self.save()
+                    self.recomputeDecision()
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    guard let self, epoch == self.planEpoch else { return }
+                    self.planBusy = false
+                    guard self.state.settings.ai.breakPlanning else { return }
+                    let message = AppModel.planFailureMessage(error)
+                    BreakPlanScheduler.record(outcome: .failed(message), at: moment, in: &self.state)
+                    self.dirty = true
+                    self.save()
+                }
+            }
+        }
+    }
+
+    static func planFailureMessage(_ error: Error) -> String {
+        if let aiError = error as? AIError, case .missingKey = aiError { return "No key set" }
+        return (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+    }
+
+    /// "What should I do now": one answer per gap, cached so tapping twice
+    /// does not bill twice. `excluding` names exercises the user turned down;
+    /// they are left out of the request and never served from the cache.
+    /// `quietWhenLimited` is for a caller that already put an alternative on
+    /// the card, where the rate limit is not an error worth showing.
+    func askForBreakAdvice(excluding: [String] = [], quietWhenLimited: Bool = false) {
+        guard state.settings.ai.breakPlanning, state.settings.ai.onDemandBreakAdvice,
+              !state.settings.showDemoData else { return }
+        guard today?.start != nil, today?.end == nil,
+              session == nil, pendingConfirmation == nil else { return }
+        guard let plan = todayPlan, let gap = plan.gap(at: now), gap.end > now else {
+            breakAdviceError = "No free gap right now."
+            return
+        }
+        breakAdviceError = nil
+        if let cached = cachedAdvice(gap: gap), !excluding.contains(cached.exerciseID),
+           let exercise = availableExercise(cached.exerciseID) {
+            breakAdvice = BreakAdvice(exercise: exercise, why: cached.why,
+                                      gapStart: gap.start, gapEnd: gap.end)
+            recomputeDecision()
+            return
+        }
+        guard !planBusy else { return }
+        guard BreakAdviceUsage.allows(state.breakAdviceUsage, now: now) else {
+            if !quietWhenLimited {
+                breakAdviceError = "One fresh suggestion every 5 minutes, 10 a day."
+            }
+            return
+        }
+        let dayKey = todayKey()
+        let lastExerciseID = today?.lastExerciseID ?? ""
+        let snapshot = state
+        let moment = now
+        let healthCopy = health
+        let epoch = planEpoch
+        planBusy = true
+        state.breakAdviceUsage = BreakAdviceUsage.recording(state.breakAdviceUsage, at: moment)
+        dirty = true
+        let client = AIClient()
+        Task {
+            do {
+                let item = try await client.adviseBreak(state: snapshot, now: moment, plan: plan,
+                                                        health: healthCopy,
+                                                        excluding: excluding)
+                await MainActor.run { [weak self] in
+                    guard let self, epoch == self.planEpoch else { return }
+                    self.planBusy = false
+                    // A break started while the request was in flight. The
+                    // answer is for a card that no longer exists, so drop it
+                    // rather than let it land after the session ends.
+                    guard self.session == nil, self.pendingConfirmation == nil else { return }
+                    guard self.todayKey() == dayKey, self.state.settings.ai.breakPlanning,
+                          let exercise = self.availableExercise(item.exerciseID) else {
+                        return
+                    }
+                    self.breakAdvice = BreakAdvice(exercise: exercise, why: item.why,
+                                                   gapStart: item.gapStart, gapEnd: item.gapEnd)
+                    self.adviceCache[AdviceCacheKey(dayKey: dayKey, gapStart: item.gapStart,
+                                                    gapEnd: item.gapEnd,
+                                                    lastExerciseID: lastExerciseID)] = item
+                    self.recomputeDecision()
+                }
+            } catch {
+                await MainActor.run { [weak self] in
+                    guard let self, epoch == self.planEpoch else { return }
+                    self.planBusy = false
+                    guard self.todayKey() == dayKey else { return }
+                    guard self.session == nil, self.pendingConfirmation == nil else { return }
+                    self.breakAdviceError = (error as? LocalizedError)?.errorDescription
+                        ?? error.localizedDescription
+                }
+            }
+        }
+    }
+
+    /// "Pick something else": the ladder's next pick, excluding the current
+    /// exercise, appears at once. The model's answer replaces it when it lands.
+    func pickSomethingElse() {
+        guard let day = today, let current = decision.exercise else { return }
+        guard let plan = todayPlan, let gap = plan.gap(at: now), gap.end > now else { return }
+        var adjusted = day
+        adjusted.lastExerciseID = current.id
+        adjusted.lastBreakKind = current.kind
+        // Lunch is the one pick with no alternative of its own kind, so the
+        // ladder is asked what it would do without it.
+        let choice = BreakEngine.chooseExercise(now: now, day: adjusted,
+                                                settings: state.settings, health: health,
+                                                gapMinutes: decision.gapMinutes ?? gap.minutes,
+                                                lunchDue: false)
+        let alternative = choice.exercise.flatMap { $0.id == current.id ? nil : $0 }
+        if let alternative {
+            breakAdvice = BreakAdvice(exercise: alternative, why: nil,
+                                      gapStart: gap.start, gapEnd: gap.end)
+            recomputeDecision()
+        }
+        // Only the turned-down exercise is excluded. The model may well agree
+        // with the ladder's alternative.
+        askForBreakAdvice(excluding: [current.id], quietWhenLimited: alternative != nil)
+    }
+
+    private func cachedAdvice(gap: TimeRange) -> BreakPlanItem? {
+        adviceCache[AdviceCacheKey(dayKey: todayKey(), gapStart: gap.start, gapEnd: gap.end,
+                                   lastExerciseID: today?.lastExerciseID ?? "")]
+    }
+
+    /// The exercise as the engine would offer it: available, and with the
+    /// user's own minutes, reps and timings applied.
+    private func availableExercise(_ id: String) -> ExerciseDef? {
+        ExerciseLibrary.available(settings: state.settings).first { $0.id == id }
+    }
+
+    /// Shadow week: the plan is stored but not applied. When the rules pick a
+    /// break and the plan also had an item for this moment, count whether the
+    /// two agree.
+    private func recordShadowComparison(started exercise: ExerciseDef) {
+        guard !state.settings.ai.applyBreakPlan else { return }
+        let key = todayKey()
+        guard var stored = state.breakPlans[key],
+              BreakPlanBuilder.isCurrent(stored, settings: state.settings, now: now),
+              let item = BreakPlanBuilder.item(for: now, plan: stored,
+                                               gaps: todayPlan?.freeGaps ?? [],
+                                               settings: state.settings, now: now) else { return }
+        stored.shadowPicks += 1
+        if item.exerciseID == exercise.id {
+            stored.shadowMatches += 1
+            // The plan's item was done, so the next comparison in this gap
+            // is against the next item.
+            stored.usedItemIDs.append(item.id)
+        }
+        state.breakPlans[key] = stored
+        dirty = true
+    }
+
+    private func markPlanItemUsed(_ itemID: String) {
+        let key = todayKey()
+        guard var plan = state.breakPlans[key], !plan.usedItemIDs.contains(itemID) else { return }
+        plan.usedItemIDs.append(itemID)
+        state.breakPlans[key] = plan
+        dirty = true
+    }
+
+    /// The Settings status line under the morning-plan toggle.
+    var breakPlanStatusText: String {
+        guard state.settings.ai.breakPlanning else {
+            return "Off. The rules choose every break."
+        }
+        let key = todayKey()
+        if let plan = state.breakPlans[key], !plan.items.isEmpty {
+            guard BreakPlanBuilder.isCurrent(plan, settings: state.settings, now: now) else {
+                return "Using rules. The plan no longer matches your equipment or work hours."
+            }
+            let gaps = Set(plan.items.map(\.gapStart)).count
+            let total = max(gaps, todayPlan?.freeGaps.count ?? gaps)
+            var text = "Last plan: today, \(gaps) of \(total) gaps, \(plan.rejectedCount) suggestions dropped."
+            let stale = BreakPlanBuilder.staleItemCount(plan: plan,
+                                                        gaps: todayPlan?.freeGaps ?? [],
+                                                        settings: state.settings)
+            if stale > 0 {
+                text += " \(stale) no longer \(stale == 1 ? "fits" : "fit") the calendar."
+            }
+            if state.settings.ai.applyBreakPlan {
+                if !plan.usedItemIDs.isEmpty {
+                    text += " \(Fmt.count(plan.usedItemIDs.count, "suggestion")) used."
+                }
+            } else {
+                text += " Shadow mode: the rules still choose."
+                if plan.shadowPicks > 0 {
+                    text += " They agreed with the plan on \(plan.shadowMatches) of \(Fmt.count(plan.shadowPicks, "break"))."
+                }
+            }
+            return text
+        }
+        // Yesterday's attempt says nothing about today.
+        guard let attempt = state.lastBreakPlanAttempt, attempt.dayKey == key else {
+            return "Using rules. No plan yet today."
+        }
+        switch attempt.outcome {
+        case .stored:
+            return "Using rules. No plan yet today."
+        case .empty:
+            return "Using rules. No usable suggestions today."
+        case .failed(let message):
+            if message.isEmpty { return "Using rules. The provider was unreachable." }
+            if message == "No key set" { return "Using rules. No key set." }
+            return "Using rules. \(message) at \(Fmt.time.string(from: attempt.attemptedAt))."
+        }
+    }
+}
+
 // MARK: - Settings helpers
 
 extension AppModel {
@@ -2386,6 +2707,13 @@ extension AppModel {
         // Bound text fields call this on every keystroke; a no-op must not
         // write the file or re-run the planner.
         guard previous != state.settings else { return }
+        // Turning break planning (or its on-demand button) off must not leave
+        // a model suggestion on the card until the next recompute.
+        if (previous.ai.breakPlanning && !state.settings.ai.breakPlanning)
+            || (previous.ai.onDemandBreakAdvice && !state.settings.ai.onDemandBreakAdvice) {
+            breakAdvice = nil
+            breakAdviceError = nil
+        }
         if previous.selectedCalendarIDs != state.settings.selectedCalendarIDs {
             state.meetingHistoryBackfilledAt = nil
             // Frozen weeks were computed from the old selection. Clearing them
@@ -2499,6 +2827,11 @@ extension AppModel {
         pendingConfirmation = nil
         undo = nil
         sessionSecondsRemaining = 0
+        planEpoch += 1
+        planBusy = false
+        breakAdvice = nil
+        breakAdviceError = nil
+        adviceCache.removeAll()
         closeSessionWindow()
         if restoreLive {
             restoreLiveSession()

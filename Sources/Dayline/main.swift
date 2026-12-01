@@ -567,8 +567,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         }
         let key = route.rawValue
         if let existing = windows[key] {
-            existing.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+            present(existing)
             return
         }
         let window: NSWindow
@@ -601,8 +600,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         if route != .main || !window.setFrameUsingName("dayline.main") {
             window.center()
         }
+        present(window)
+    }
+
+    /// Bring a window forward without letting the main window take the front
+    /// back. Activating after `makeKeyAndOrderFront` let AppKit activate the
+    /// app and then raise its main window, so Settings flashed and fell behind
+    /// on the first click after switching away from Dayline. Activate first,
+    /// raise the window, and raise it again once activation has landed.
+    private func present(_ window: NSWindow) {
+        NSApp.activate()
         window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        DispatchQueue.main.async { [weak window] in
+            guard let window, window.isVisible else { return }
+            window.makeKeyAndOrderFront(nil)
+        }
     }
 
     private func makeWindow(title: String, size: NSSize, route: WindowRoute) -> NSWindow {
@@ -624,8 +636,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         let title = model.session?.exercise.name ?? "Confirm the end"
         if let existing = windows["session"] {
             existing.title = title
-            existing.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+            present(existing)
             return
         }
         let window = makeWindow(title: title, size: NSSize(width: 560, height: 720), route: .session)
@@ -638,15 +649,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         window.delegate = self
         windows["session"] = window
         window.center()
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        present(window)
     }
 
     private func showOnboarding() {
         let key = "onboarding"
         if let existing = windows[key] {
-            existing.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+            present(existing)
             return
         }
         let window = makeWindow(title: "Welcome to Dayline", size: NSSize(width: 620, height: 560),
@@ -660,8 +669,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         window.delegate = self
         windows[key] = window
         window.center()
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        present(window)
     }
 
     func windowWillClose(_ notification: Notification) {
