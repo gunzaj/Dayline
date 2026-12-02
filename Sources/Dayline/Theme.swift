@@ -208,6 +208,27 @@ struct SecondaryButtonStyle: ButtonStyle {
     }
 }
 
+/// A destructive action that still reads as a button: outlined, in the alert
+/// colour, the same size as the secondary button beside it.
+struct DestructiveButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(configuration.isPressed ? Color.semanticAlertHover : Color.semanticAlert)
+            .padding(.horizontal, 16)
+            .frame(height: 32)
+            .background(configuration.isPressed ? Color.semanticAlertTint : Color.bgCard)
+            .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                    .strokeBorder(Color.semanticAlertBorder, lineWidth: 1)
+            )
+            .opacity(isEnabled ? 1 : 0.4)
+            .contentShape(Rectangle())
+    }
+}
+
 struct GhostDestructiveButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {

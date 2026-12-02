@@ -161,7 +161,7 @@ final class AppModel: ObservableObject {
         }
         self.state = loaded
         let today = loaded.day(DayKey.make(Date()))
-        let plan = AppModel.plan(for: Date(), events: loaded.calendarSnapshots[DayKey.make(Date())] ?? [],
+        let plan = AppModel.plan(for: Date(), events: loaded.events(on: DayKey.make(Date())),
                                  settings: loaded.settings)
         self.decision = BreakEngine.decide(now: Date(), day: today, settings: loaded.settings,
                                           plan: plan, health: HealthSnapshot(), media: .clear,
@@ -331,7 +331,7 @@ final class AppModel: ObservableObject {
 
     var todayPlan: DayPlan? {
         let key = todayKey()
-        let events = state.calendarSnapshots[key] ?? []
+        let events = state.events(on: key)
         // `body` reads this many times per render and the tick fires every
         // 10 seconds; only replan when a real input changed.
         if let cachedPlan,
@@ -811,7 +811,7 @@ final class AppModel: ObservableObject {
         if let extended = day.extendedUntil, extended > now { return }
         guard day.windDownPromptedAt == nil else { return }
         var target = state.settings.windDown.date(on: now)
-        if let last = state.calendarSnapshots[todayKey()]?.filter({ $0.blocksTime }).map(\.end).max(),
+        if let last = state.events(on: todayKey()).filter({ $0.blocksTime }).map(\.end).max(),
            last > target {
             target = last.adding(minutes: 2)
         }
@@ -1342,6 +1342,41 @@ extension AppModel {
         toast = "Session stopped. Nothing counted."
         notifications.clearSessionNotifications()
         closeSessionWindow()
+        recomputeDecision()
+    }
+
+    /// The meeting on the calendar right now, if the user could end it early.
+    var endableMeeting: CalendarEvent? {
+        guard today?.start != nil, today?.end == nil else { return nil }
+        return todayPlan?.currentMeeting(at: now)
+    }
+
+    /// True when the running session was started for the current meeting.
+    var sessionBelongsToCurrentMeeting: Bool {
+        guard let active = session, let meeting = endableMeeting else { return false }
+        return state.breaks.first { $0.id == active.eventID }?.sourceEventID == meeting.id
+    }
+
+    /// "Meeting ended": the meeting finished before the calendar said so. The
+    /// event is cut at this moment, so breaks stop waiting for it, and a
+    /// standing or walking session started for that call ends with it,
+    /// counting the time so far.
+    func endMeetingNow() {
+        guard let meeting = endableMeeting else {
+            toast = "No meeting is running."
+            return
+        }
+        let endsSession = sessionBelongsToCurrentMeeting
+        state.endMeeting(meeting.id, at: now)
+        invalidateMetricsCache()
+        notifications.clearStandingNotification(eventID: meeting.id)
+        if endsSession {
+            endSession()
+            if let message = toast { toast = "Meeting ended. " + message }
+        } else {
+            toast = "Meeting ended. \(max(0, TimeRange.minutesBetween(now, meeting.end))) min given back."
+        }
+        save()
         recomputeDecision()
     }
 
@@ -2183,7 +2218,7 @@ extension AppModel {
                 self.invalidateMetricsCache()
 
                 let todayKey = self.todayKey()
-                let dayEvents = self.state.calendarSnapshots[todayKey] ?? []
+                let dayEvents = self.state.events(on: todayKey)
                 if var current = self.today, current.start != nil {
                     let plan = Planner.plan(events: dayEvents, date: self.now, settings: self.state.settings)
                     let meetings = plan?.meetingMinutes ?? 0
