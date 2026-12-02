@@ -92,7 +92,7 @@
 
 ### Quality
 
-- 481 behavioural checks pass on the release build, including corrupt-store
+- 490 behavioural checks pass on the release build, including corrupt-store
   recovery, partial call overlap, DST days, ISO week keys, retry handling,
   heatmap performance budgets, the plan parser, engine precedence, dataset
   privacy and the scripted transport limits.
