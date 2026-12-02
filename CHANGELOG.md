@@ -52,9 +52,10 @@
 - The break overlay fades in, takes keyboard focus, starts with Return and
   dismisses with Esc. It rebuilds when displays change and hides once the
   decision is no longer an overlay.
-- The menu bar shows what is happening with template icons: a breathing glyph
-  during a session, a bell when a break is due, a warning for meeting load and
-  a progress arc for standing minutes.
+- The menu bar shows what is happening with coloured icons: a green breathing
+  glyph or timer during a session, an orange bell when a break is due, a red
+  warning for meeting load and an orange progress arc for standing minutes.
+  The icon and its label are no longer black on a dark menu bar.
 - A Friday "Your week" card shows standing time against last week, the best
   day, streak dots and the most common mood.
 - The heatmap gains an outlined today cell, hover highlight, a crossfade when
