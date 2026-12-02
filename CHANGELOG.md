@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.3 — 2026-12-01
 
 ### The engine learns
 
@@ -17,7 +17,7 @@
 - Day-level patterns from your own data: meetings against mood and energy,
   sleep against skipped breaks, lunch against energy, breaks against stress.
 
-### Meetings and calendar
+### Meeting trim and lunch hold
 
 - When next week is over the limit, the Meetings tab lists what to decline,
   answer or halve, and the open blocks worth protecting. Copy the list in one
@@ -25,10 +25,10 @@
 - Optional lunch hold: one busy "Lunch" event a day in a calendar you pick.
   Off by default, and the only thing Dayline writes to a calendar.
 
-### AI
+### AI settings and models
 
-- "Let the plan choose the exercise" replaces the hidden rollout flag, with the
-  shadow-mode agreement rate beside it.
+- "Let the plan choose the exercise" in Settings → AI takes the break plan out
+  of shadow mode, with the agreement rate beside it.
 - The reflection paragraph toggle now works. After a reflection, one request
   adds a short paragraph to the journal entry, marked as AI and removable.
 - Defaults are `claude-opus-5-5` and `gpt-5-mini`. A stored old default moves
@@ -43,17 +43,11 @@
 - A time zone change is noticed and announced. Work hours follow local time,
   logged days keep their date, and a day in progress travels with you.
 
-### Quality
-
-- 660 behavioural checks pass on the release build.
-
-## 1.2.3 — 2026-12-01
-
 ### AI break planning
 
 - An opt-in morning plan asks the model once a workday to choose exercises for
   today's free gaps. Answers are checked against the exercise catalog and the
-  gaps before storage, and ignored in shadow mode until the rollout flag is on.
+  gaps before storage, and ignored in shadow mode until you let the plan choose.
 - "What should I do now" and "Pick something else" offer an on-demand suggestion
   in the popover, cached per gap and rate limited. Missing, stale, slow or
   invalid answers fall back to the rules.
@@ -139,7 +133,7 @@
 
 ### Quality
 
-- 490 behavioural checks pass on the release build, including corrupt-store
+- 660 behavioural checks pass on the release build, including corrupt-store
   recovery, partial call overlap, DST days, ISO week keys, retry handling,
   heatmap performance budgets, the plan parser, engine precedence, dataset
   privacy and the scripted transport limits.
