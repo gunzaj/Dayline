@@ -1,5 +1,52 @@
 # Changelog
 
+## Unreleased
+
+### The engine learns
+
+- Exercises you keep turning down are suggested last, and breaks are spaced
+  further apart in hours you usually skip as busy. Lunch and Garmin readings
+  still decide first. Settings → Breaks has the switch and lists every change.
+- A busy skip in a usually busy hour waits for the next hour instead of asking
+  again in 20 minutes.
+
+### Patterns
+
+- A Patterns tab in Summaries shows stress and Body Battery before and after
+  each kind of break, next to what happens around a skipped one.
+- Day-level patterns from your own data: meetings against mood and energy,
+  sleep against skipped breaks, lunch against energy, breaks against stress.
+
+### Meetings and calendar
+
+- When next week is over the limit, the Meetings tab lists what to decline,
+  answer or halve, and the open blocks worth protecting. Copy the list in one
+  click.
+- Optional lunch hold: one busy "Lunch" event a day in a calendar you pick.
+  Off by default, and the only thing Dayline writes to a calendar.
+
+### AI
+
+- "Let the plan choose the exercise" replaces the hidden rollout flag, with the
+  shadow-mode agreement rate beside it.
+- The reflection paragraph toggle now works. After a reflection, one request
+  adds a short paragraph to the journal entry, marked as AI and removable.
+- Defaults are `claude-opus-5-5` and `gpt-5-mini`. A stored old default moves
+  forward; a model you chose stays.
+- Requests match what current models accept: no sampling parameters for Claude
+  or OpenAI, room for the model's own reasoning, low effort for quick requests.
+
+### Automation, appearance, travel
+
+- `dayline://` links for breaks, focus, journal entries and screens.
+- Dark mode. Settings → General: System, Light or Dark.
+- A time zone change is noticed and announced. Work hours follow local time,
+  logged days keep their date, and a day in progress travels with you.
+
+### Quality
+
+- 660 behavioural checks pass on the release build.
+
 ## 1.2.3 — 2026-12-01
 
 ### AI break planning

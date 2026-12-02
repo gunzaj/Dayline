@@ -48,6 +48,11 @@ final class AppModel: ObservableObject {
     @Published var aiError: String?
     /// Break planning has its own busy flag and error field, so a slow plan
     /// never blocks, delays or shows up in the insight flow.
+    /// The entry a reflection paragraph is being written for, if any.
+    @Published private(set) var reflectionParagraphEntryID: String?
+    /// The last problem writing a lunch hold, shown in Settings → Calendar.
+    @Published private(set) var lunchHoldError: String?
+    @Published private(set) var lunchHoldCount = 0
     @Published private(set) var planBusy = false
     @Published private(set) var breakAdviceError: String?
     /// An on-demand exercise for the current gap, overriding the card.
@@ -76,6 +81,7 @@ final class AppModel: ObservableObject {
     var closeOnboarding: (() -> Void)?
     var onDecisionChanged: (() -> Void)?
     var onMeetingLoadChanged: (() -> Void)?
+    var onAppearanceChanged: (() -> Void)?
 
     let store: Store
     let calendarService = CalendarService()
@@ -140,6 +146,11 @@ final class AppModel: ObservableObject {
     private var healthSamplesByDay: [String: [HealthSample]] = [:]
     private var healthSampleSignature: Int = -1
     private var journalDayKeysCache: [String] = []
+    private var cachedHabits: BreakHabits?
+    private var cachedHabitsKey: String?
+    private var cachedEffects: BreakEffectReport?
+    private var cachedFindings: [Finding]?
+    private var learningCacheKey: String?
     private var journalDaySignature = -1
 
     init(store: Store = Store()) {
@@ -207,6 +218,10 @@ final class AppModel: ObservableObject {
         calendarService.onChange = { [weak self] in
             Task { @MainActor in self?.refreshCalendar(force: true) }
         }
+        NotificationCenter.default.addObserver(forName: .NSSystemTimeZoneDidChange,
+                                               object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.checkTimeZone() }
+        }
         registerHotKey()
         self.health = snapshotHealth()
         self.lastSyncedText = relativeSyncText()
@@ -264,6 +279,7 @@ final class AppModel: ObservableObject {
            now.timeIntervalSince(active.end) > Tuning.sleepGapSeconds {
             finishTalkSession(active)
         }
+        checkTimeZone()
         refreshCalendar(force: true)
         if Meetings.freezeCompletedWeeks(in: &state, now: now) { dirty = true }
         pruneDerivedHistory()
@@ -391,6 +407,7 @@ final class AppModel: ObservableObject {
         // A Mac that slept (or a debugger pause) must never turn the gap into
         // seated minutes. Anything over two minutes is treated as a reset.
         let rawDelta = max(0, now.timeIntervalSince(previous))
+        checkTimeZone()
         rolloverDayIfNeeded(previous: previous)
         autoStartIfNeeded()
         if idleMonitor.isLockedOrAsleep || rawDelta > Tuning.sleepGapSeconds {
@@ -451,6 +468,39 @@ final class AppModel: ObservableObject {
                 dirty = true
             }
         }
+    }
+
+    /// Notices that the Mac moved to another time zone, on the system's
+    /// notification, at launch and on the tick in case the notification was
+    /// missed while asleep. Work hours follow local time; what must not move
+    /// is the day a record belongs to, which `Travel.reconcile` protects.
+    func checkTimeZone() {
+        // Foundation caches the system zone; without this the process keeps
+        // the zone it launched in.
+        NSTimeZone.resetSystemTimeZone()
+        let zone = TimeZone.current
+        guard zone.identifier != state.lastTimeZoneID else { return }
+        let outcome = Travel.reconcile(state: &state, zoneID: zone.identifier, now: now)
+        dirty = true
+        guard case .changed = outcome else { return }
+        Fmt.useTimeZone(zone)
+        // Every cached plan, metric and prompt was computed for the old day
+        // boundaries, exactly as at midnight.
+        lastPromptedDue = nil
+        lastOverlayDue = nil
+        lastLunchReminderDay = nil
+        windDownPrompt = false
+        lunchReminder = false
+        breakAdvice = nil
+        adviceCache.removeAll()
+        invalidateMetricsCache()
+        save()
+        refreshCalendar(force: true)
+        recomputeDecision()
+        if let message = Travel.message(outcome, settings: state.settings, now: now) {
+            toast = message
+        }
+        DaylineLog.app.info("Time zone changed to \(zone.identifier, privacy: .public)")
     }
 
     private func rolloverDayIfNeeded(previous: Date) {
@@ -680,6 +730,7 @@ final class AppModel: ObservableObject {
         let plan = todayPlan
         var next = BreakEngine.decide(now: now, day: day, settings: state.settings, plan: plan,
                                       breakPlan: state.breakPlans[key],
+                                      habits: habits,
                                       health: health, media: media,
                                       activeBreak: session != nil || pendingConfirmation != nil,
                                       activeKind: session?.kind)
@@ -834,8 +885,9 @@ extension AppModel {
         day.endSource = nil
         day.start = now
         day.startSource = auto ? .auto : .manual
+        day.timeZoneID = TimeZone.current.identifier
         day.targets = state.settings.targets
-        day.nextBreakDue = now.adding(minutes: BreakEngine.interval(state.settings, health: health))
+        day.nextBreakDue = now.adding(minutes: BreakEngine.interval(state.settings, health: health, habits: habits, at: now))
         day.seatedSince = now
         updateDay(day)
         save()
@@ -888,7 +940,7 @@ extension AppModel {
         let length = max(5, minutes ?? state.settings.extendWorkMinutes)
         day.extendedUntil = now.adding(minutes: length)
         day.windDownPromptedAt = nil
-        day.nextBreakDue = now.adding(minutes: BreakEngine.interval(state.settings, health: health))
+        day.nextBreakDue = now.adding(minutes: BreakEngine.interval(state.settings, health: health, habits: habits, at: now))
         updateDay(day)
         windDownPrompt = false
         notifications.clearNotifications(prefix: "winddown-")
@@ -925,7 +977,7 @@ extension AppModel {
             day.seatedSince = now
             seatedRemainder = 0
             day.clearSnooze()
-            day.nextBreakDue = now.adding(minutes: BreakEngine.interval(state.settings, health: health))
+            day.nextBreakDue = now.adding(minutes: BreakEngine.interval(state.settings, health: health, habits: habits, at: now))
             state.offDays.removeAll { $0 == key }
             toast = "Day back on."
         }
@@ -1183,7 +1235,10 @@ extension AppModel {
         if reason == .ateAtDesk { day.lunchSkipped = true }
         day.clearSnooze()
         day.longBlockHandledAt = now
-        day.nextBreakDue = now.adding(minutes: reason == .busy ? 20 : 15)
+        let retry = state.settings.adaptToHabits
+            ? habits.retryMinutes(after: reason, now: now)
+            : (reason == .busy ? 20 : 15)
+        day.nextBreakDue = now.adding(minutes: retry)
         updateDay(day)
         dismissOverlay()
         closePopover?()
@@ -1487,7 +1542,7 @@ extension AppModel {
                 day.lastBreakKind = eventKind
                 day.longBlockHandledAt = now
                 day.clearSnooze()
-                day.nextBreakDue = now.adding(minutes: BreakEngine.interval(state.settings, health: health))
+                day.nextBreakDue = now.adding(minutes: BreakEngine.interval(state.settings, health: health, habits: habits, at: now))
             }
             updateDay(day, markDirty: true)
             if eventKind == .lunch && eventKey == todayKey()
@@ -1783,17 +1838,21 @@ extension AppModel {
     func saveReflection(dayKey: String, selection: MoodSelection, answers: [PromptAnswer],
                         addToJournal: Bool) {
         let at = dayKey == todayKey() ? now : (DayKey.date(from: dayKey) ?? now).adding(minutes: 17 * 60)
+        // The reflection belongs to the day it is about, whatever zone the
+        // Mac is in when it is written.
         let checkIn = CheckIn(at: at, energy: selection.energy, mood: selection.mood,
-                              word: selection.word, source: .reflection)
+                              word: selection.word, source: .reflection, dayKey: dayKey)
         state.checkIns.append(checkIn)
         let text = answers.map { $0.answer.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }.joined(separator: "\n\n")
         let kept = answers.filter { !$0.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        var reflectionEntryID: String?
         if addToJournal {
             let entry = JournalEntry(at: at, kind: .reflection, text: text,
                                      promptAnswers: kept, checkInID: checkIn.id,
-                                     context: entryContext(at: at))
+                                     context: entryContext(at: at), dayKey: dayKey)
             state.journal.append(entry)
+            reflectionEntryID = entry.id
         }
         if dayKey == todayKey(), var day = state.day(dayKey), day.end == nil {
             day.end = now
@@ -1805,6 +1864,56 @@ extension AppModel {
         invalidateMetricsCache()
         save()
         toast = "Reflection saved."
+        if let reflectionEntryID {
+            writeReflectionParagraph(entryID: reflectionEntryID, dayKey: dayKey)
+        }
+    }
+
+    /// The optional paragraph that reads the day back. It belongs to the
+    /// journal entry, so a reflection kept out of the journal gets none. It has
+    /// its own busy flag: a slow or failed paragraph never blocks an insight,
+    /// and a failure is only a toast because the reflection itself is saved.
+    func writeReflectionParagraph(entryID: String, dayKey: String, manual: Bool = false) {
+        guard manual || state.settings.ai.reflectionParagraph else { return }
+        guard !state.settings.showDemoData, reflectionParagraphEntryID == nil else { return }
+        let client = AIClient()
+        let ai = state.settings.ai
+        if ai.provider != .custom, (client.apiKey(for: ai.provider) ?? "").isEmpty {
+            if manual { toast = "Add an API key in Settings → AI." }
+            return
+        }
+        reflectionParagraphEntryID = entryID
+        let snapshot = state
+        let epoch = planEpoch
+        Task {
+            let result: Result<String, Error>
+            do {
+                result = .success(try await client.reflectionParagraph(state: snapshot, dayKey: dayKey))
+            } catch {
+                result = .failure(error)
+            }
+            await MainActor.run {
+                reflectionParagraphEntryID = nil
+                // The state was replaced (restore, sample data) while waiting.
+                guard epoch == planEpoch else { return }
+                switch result {
+                case .success(let paragraph):
+                    guard let index = state.journal.firstIndex(where: { $0.id == entryID }) else { return }
+                    state.journal[index].aiParagraph = paragraph
+                    save()
+                    toast = "A reflection paragraph was added to the journal."
+                case .failure(let error):
+                    let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                    toast = "No reflection paragraph: \(message)"
+                }
+            }
+        }
+    }
+
+    func removeReflectionParagraph(entryID: String) {
+        guard let index = state.journal.firstIndex(where: { $0.id == entryID }) else { return }
+        state.journal[index].aiParagraph = nil
+        save()
     }
 
     func reflectionPrompts(dayKey: String) -> [String] {
@@ -1855,6 +1964,76 @@ extension AppModel {
     }
 }
 
+// MARK: - Automation
+
+extension AppModel {
+    /// Carries out a `dayline://` link. Every case goes through the same
+    /// function a button would call, so the same guards and toasts apply.
+    func perform(_ command: DaylineCommand) {
+        switch command {
+        case .startBreak(let kind, let minutes):
+            guard session == nil else {
+                toast = "A session is already running."
+                return
+            }
+            if let kind {
+                guard let exercise = activityChoices.first(where: { $0.kind == kind }) else {
+                    toast = "\(kind.title) is not available. Check Settings → Equipment."
+                    return
+                }
+                if let minutes {
+                    startActivity(id: exercise.id, minutes: minutes)
+                } else {
+                    startBreak(kind: kind)
+                }
+            } else {
+                startBreakNow()
+            }
+        case .snooze:
+            snoozeBreak()
+        case .skip(let reason):
+            skipBreak(reason: reason)
+        case .startLunch:
+            guard session == nil else {
+                toast = "A session is already running."
+                return
+            }
+            startLunchNow()
+        case .focus(let minutes):
+            setFocus(minutes: minutes)
+        case .endFocus:
+            clearFocus()
+        case .startDay:
+            if today?.start == nil || today?.end != nil { startDay() }
+        case .endDay:
+            if today?.start != nil, today?.end == nil { endDay() }
+        case .journal(let text):
+            if let text {
+                addJournalEntry(text: text, tags: ["shortcut"])
+                toast = "Journal entry saved."
+            } else {
+                openJournal()
+            }
+        case .checkIn:
+            openCheckIn()
+        case .reflect:
+            openReflection()
+        case .open(let destination):
+            switch destination {
+            case .overview: mainSection = .overview; requestWindow?(.main)
+            case .plan: openPlan()
+            case .activities: mainSection = .activities; requestWindow?(.main)
+            case .journal: openJournal()
+            case .summaries: openSummaries()
+            case .patterns: openSummaries(tab: .patterns)
+            case .meetings: requestWindow?(.meetings)
+            case .settings: openSettings()
+            case .calendarSettings: openSettings(tab: .calendar)
+            }
+        }
+    }
+}
+
 // MARK: - Focus
 
 extension AppModel {
@@ -1897,6 +2076,46 @@ extension AppModel {
             await calendarService.requestAccess()
             await MainActor.run { refreshCalendar(force: true) }
         }
+    }
+
+    /// Keeps one "Lunch" event a day in the chosen calendar, when the user
+    /// switched that on. Runs after every calendar read; `LunchHold.changes`
+    /// returns nothing once the calendar matches, so the store-change
+    /// notification from our own write does not start a loop.
+    private func syncLunchHolds(knownThrough: Date) {
+        let settings = state.settings
+        guard calendarService.authorized, !settings.showDemoData else { return }
+        guard settings.lunchHoldEnabled, !settings.lunchHoldCalendarID.isEmpty else {
+            lunchHoldCount = 0
+            return
+        }
+        let today = DayKey.startOfDay(now)
+        let horizon = today.adding(days: LunchHold.horizonDays)
+        let existing = calendarService.lunchHolds(from: today, to: horizon)
+        let changes = LunchHold.changes(eventsByDay: state.calendarSnapshots, existing: existing,
+                                        settings: settings,
+                                        offDays: Set(state.offDays).union(settings.offDays),
+                                        now: now, knownThrough: knownThrough)
+        guard !changes.isEmpty else {
+            lunchHoldCount = existing.count
+            lunchHoldError = nil
+            return
+        }
+        lunchHoldError = calendarService.apply(changes, calendarID: settings.lunchHoldCalendarID)
+        lunchHoldCount = calendarService.lunchHolds(from: today, to: horizon).count
+        DaylineLog.app.info("Lunch holds: applied \(changes.count) change(s)")
+    }
+
+    /// Removes the holds still ahead. Past ones stay as a record of the day.
+    private func removeLunchHolds() {
+        guard calendarService.authorized else { return }
+        let today = DayKey.startOfDay(now)
+        let existing = calendarService.lunchHolds(from: today,
+                                                  to: today.adding(days: LunchHold.horizonDays + 14))
+        let changes = LunchHold.changes(eventsByDay: [:], existing: existing, settings: state.settings,
+                                        offDays: [], now: now, enabled: false)
+        lunchHoldError = calendarService.apply(changes, calendarID: state.settings.lunchHoldCalendarID)
+        lunchHoldCount = 0
     }
 
     func refreshCalendar(force: Bool) {
@@ -1977,6 +2196,7 @@ extension AppModel {
                 }
                 self.recomputeDecision()
                 self.rebuildMeetingAnalysis()
+                if events != nil { self.syncLunchHolds(knownThrough: end) }
                 if self.calendarRefreshPending {
                     self.calendarRefreshPending = false
                     self.refreshCalendar(force: true)
@@ -2612,7 +2832,7 @@ extension AppModel {
         let choice = BreakEngine.chooseExercise(now: now, day: adjusted,
                                                 settings: state.settings, health: health,
                                                 gapMinutes: decision.gapMinutes ?? gap.minutes,
-                                                lunchDue: false)
+                                                lunchDue: false, habits: habits)
         let alternative = choice.exercise.flatMap { $0.id == current.id ? nil : $0 }
         if let alternative {
             breakAdvice = BreakAdvice(exercise: alternative, why: nil,
@@ -2742,6 +2962,18 @@ extension AppModel {
             state.meetingWeeks.removeAll()
             // Apply the new selection now instead of waiting for the tick.
             refreshCalendar(force: true)
+        }
+        if previous.lunchHoldEnabled != state.settings.lunchHoldEnabled
+            || previous.lunchHoldCalendarID != state.settings.lunchHoldCalendarID {
+            // Holds in the old calendar go first, so switching calendars or
+            // switching off never leaves a stray "Lunch" behind.
+            if previous.lunchHoldEnabled {
+                removeLunchHolds()
+            }
+            refreshCalendar(force: true)
+        }
+        if previous.appearance != state.settings.appearance {
+            onAppearanceChanged?()
         }
         if previous.micIgnoreBundleIDs != state.settings.micIgnoreBundleIDs {
             SettingsRef.ignoreBundleIDs = state.settings.micIgnoreBundleIDs
@@ -3061,6 +3293,50 @@ extension AppModel {
         healthSampleSignature = -1
         journalDayKeysCache.removeAll(keepingCapacity: true)
         journalDaySignature = -1
+        cachedHabits = nil
+        cachedEffects = nil
+        cachedFindings = nil
+    }
+
+    // MARK: Learning
+
+    /// What the last four weeks of taken and skipped breaks say. The engine
+    /// reads this on every tick, so it is rebuilt only when a break is added
+    /// or the day changes.
+    var habits: BreakHabits {
+        let key = "\(todayKey())|\(state.breaks.count)"
+        if let cachedHabits, cachedHabitsKey == key { return cachedHabits }
+        let learned = BreakHabits.learn(breaks: state.breaks, now: now)
+        cachedHabits = learned
+        cachedHabitsKey = key
+        return learned
+    }
+
+    private func refreshLearningKey() {
+        let key = "\(todayKey())|\(state.breaks.count)|\(state.healthSamples.count)|\(state.checkIns.count)"
+        if key != learningCacheKey {
+            learningCacheKey = key
+            cachedEffects = nil
+            cachedFindings = nil
+        }
+    }
+
+    /// Stress and Body Battery before and after each kind of break.
+    var breakEffects: BreakEffectReport {
+        refreshLearningKey()
+        if let cachedEffects { return cachedEffects }
+        let report = BreakEffects.report(state: state, now: now)
+        cachedEffects = report
+        return report
+    }
+
+    /// Day-level patterns across meetings, sleep, breaks, lunch and mood.
+    var findings: [Finding] {
+        refreshLearningKey()
+        if let cachedFindings { return cachedFindings }
+        let found = Correlations.findings(state: state, now: now)
+        cachedFindings = found
+        return found
     }
 
     /// The intraday health points for one day. Reflection and Summaries both
@@ -3088,8 +3364,8 @@ extension AppModel {
             &+ Int(state.journal.last?.at.timeIntervalSince1970 ?? 0)
         if signature != journalDaySignature {
             journalDaySignature = signature
-            let journalDays = state.journal.map { DayKey.make($0.at) }
-            let checkInDays = state.checkIns.map { DayKey.make($0.at) }
+            let journalDays = state.journal.map(\.dayKey)
+            let checkInDays = state.checkIns.map(\.dayKey)
             journalDayKeysCache = Array(Set(journalDays + checkInDays)).sorted(by: >)
         }
         return journalDayKeysCache

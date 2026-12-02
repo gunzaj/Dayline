@@ -52,6 +52,7 @@ struct SummariesView: View {
                     case .day: dayView
                     case .week: weekView
                     case .year: yearView
+                    case .patterns: PatternsView()
                     }
                 }
                 .id(model.summaryTab)
@@ -81,7 +82,7 @@ struct SummariesView: View {
             Spacer()
             SegmentedPicker(options: SummaryTab.allCases.map { ($0, $0.rawValue) },
                             selection: $model.summaryTab)
-                .frame(width: 320)
+                .frame(width: 400)
             Button("Journal") { model.openJournal() }
                 .buttonStyle(LinkButtonStyle())
         }
@@ -111,6 +112,13 @@ struct SummariesView: View {
                     Text(daySubtitle(metrics))
                         .font(.system(size: 11.5))
                         .foregroundStyle(DL.muted)
+                    // A day lived in another zone keeps its date, but its
+                    // clock times are drawn in the zone the Mac is in now.
+                    if let zone = day?.timeZoneID, zone != TimeZone.current.identifier {
+                        Text("Recorded in \(zone.replacingOccurrences(of: "_", with: " ")). Times below are shown in your current time zone.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(DL.warn)
+                    }
                 }
                 Button { shiftDay(1) } label: { Image(systemName: "chevron.right") }
                     .buttonStyle(.plain)

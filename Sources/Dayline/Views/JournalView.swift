@@ -306,10 +306,53 @@ struct JournalView: View {
                     }
                 }
             }
+            if entry.kind == .reflection {
+                reflectionParagraph(entry)
+            }
             contextLine(entry.context)
         }
         .padding(14)
         .daylineCard()
+    }
+
+    /// The model's paragraph, visibly separate from the person's own words.
+    @ViewBuilder
+    private func reflectionParagraph(_ entry: JournalEntry) -> some View {
+        if let paragraph = entry.aiParagraph, !paragraph.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 5) {
+                    Image(systemName: "sparkles").font(.system(size: 9.5, weight: .semibold))
+                    Text("AI reflection").font(.system(size: 11, weight: .semibold))
+                    Spacer()
+                    Button("Remove") { model.removeReflectionParagraph(entryID: entry.id) }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11))
+                        .foregroundStyle(DL.muted)
+                }
+                .foregroundStyle(DL.accentText)
+                Text(paragraph)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(DL.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.accentSoft))
+        } else if model.reflectionParagraphEntryID == entry.id {
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text("Writing a reflection paragraph…")
+                    .font(.system(size: 11))
+                    .foregroundStyle(DL.muted)
+            }
+        } else if model.settings.ai.reflectionParagraph, model.reflectionParagraphEntryID == nil {
+            Button("Write an AI reflection for this day") {
+                model.writeReflectionParagraph(entryID: entry.id, dayKey: entry.dayKey,
+                                               manual: true)
+            }
+            .buttonStyle(LinkButtonStyle())
+        }
     }
 
     private func checkInCard(_ checkIn: CheckIn) -> some View {
@@ -364,7 +407,7 @@ struct JournalView: View {
                     .font(.system(size: 12, weight: .semibold))
                 ForEach(searchResults) { entry in
                     Button {
-                        ui.selectedDay = DayKey.make(entry.at)
+                        ui.selectedDay = entry.dayKey
                         ui.search = ""
                     } label: {
                         VStack(alignment: .leading, spacing: 3) {

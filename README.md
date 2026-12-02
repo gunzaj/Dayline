@@ -5,8 +5,8 @@ through them, and keeps a private journal of how the work felt. It lives in the
 menu bar for quick actions and has a desktop window with the overview, your
 activities, the journal and all summaries.
 
-No account. Calendar and Garmin are read-only. Everything except an optional AI
-insight stays on the Mac.
+No account. Garmin is read-only. The calendar is read-only unless you switch on
+the lunch hold. Everything except optional AI requests stays on the Mac.
 
 ## What it does
 
@@ -19,6 +19,9 @@ insight stays on the Mac.
   lunch away from the desk. Every session starts and ends with your explicit
   confirmation; a suggestion never counts on its own. Standing and walking
   share one moved-minutes bucket, so a session is never counted twice.
+- **Learns from you.** Exercises you keep turning down are suggested last, and
+  breaks are spaced further apart in hours you usually skip as busy. Four weeks
+  of history, computed locally, with a switch and a plain list of what changed.
 - **Your equipment.** Switch the built-in equipment on or off, remove what you
   do not own, and add your own with a name and a session length.
 - **Editable activities.** Change the time, exercise, length or outcome of
@@ -28,15 +31,29 @@ insight stays on the Mac.
 - **Summaries.** Day, week and year. Standing, breaks, lunch, longest seated
   stretch, meetings, stress, Body Battery, goals and streaks. A 52×5
   heatmap of workdays with switchable metrics.
+- **Patterns.** Stress before and after each kind of break, set against what
+  happens when you skip one. Plus day-level patterns: meetings against mood,
+  sleep against skipped breaks, lunch against energy. No AI involved.
 - **Meetings.** Its own sidebar tab: accepted, tentative and unanswered meetings,
   occupied hours, week-over-week load, next week, weekly history, conflicts,
   exceptions and detected calls. Only meetings with other participants count;
   an invitation drops out once declined, and ad-hoc calls are tracked separately.
+  When next week is over your limit, it lists which meetings to decline, answer
+  or halve, and the open blocks left to protect.
+- **Lunch hold, optional.** Keeps one busy "Lunch" event a day in a calendar
+  you pick, so colleagues stop booking over it. Off by default. It is the only
+  thing Dayline writes to a calendar.
 - **Garmin, optional.** Stress, Body Battery, sleep and HRV tune the intensity
   of the day. Read-only, through a bundled Python helper.
-- **AI insights, optional.** Bring your own Anthropic, OpenAI or
-  OpenAI-compatible key. Only the aggregates you allow leave the Mac. Keys live
-  in the Keychain.
+- **AI, optional.** Bring your own Anthropic, OpenAI or OpenAI-compatible key
+  for weekly insights, your own questions, a morning break plan and a short
+  paragraph after each reflection. Only the aggregates you allow leave the Mac.
+  Keys live in the Keychain.
+- **Automation.** `dayline://` links start a break, set focus, save a journal
+  entry or open a screen, from Shortcuts, Raycast, a Stream Deck or `open`.
+- **Light and dark.** Follows macOS, or pick one.
+- **Travel.** Work hours follow the Mac's time zone. Logged days keep the date
+  you lived them.
 
 ## Build
 
@@ -44,7 +61,7 @@ Requires macOS 14+ and the Swift toolchain. This project builds with the
 Command Line Tools alone; no Xcode project, no external Swift packages.
 
 ```sh
-make test     # swift build + 352 behavioural checks + release build
+make test     # swift build + 660 behavioural checks + release build
 make build    # dist/Dayline.app, ad-hoc signed
 make install  # copy to /Applications and launch
 make dmg      # dist/Dayline-<version>-<arch>.dmg, drag to Applications
@@ -91,11 +108,27 @@ the macOS Keychain. MFA is supported.
   the main thread, a daily backup, and quarantine plus recovery for corrupt
   files. Settings → General has a health check and a diagnostics export.
 - Secrets: Keychain only. Never in the JSON.
-- Calendar: EventKit, read-only, selected calendars only.
+- Calendar: EventKit, selected calendars only. Read-only until you switch on
+  the lunch hold, which creates and moves its own "Lunch" events and touches
+  nothing else.
 - Journal export: one Markdown file per day plus a JSON dump, to a folder you
   pick.
 - AI: off until you add a key. Calendar titles and journal text are separate
   toggles and default to off for titles.
+- Patterns, break effects and the adaptive engine run on the Mac. Nothing is
+  sent.
+
+## Automation
+
+```sh
+open "dayline://break/breathe?minutes=3"
+open "dayline://focus?minutes=60"
+open "dayline://journal?text=Shipped%20it"
+```
+
+Settings → General lists every link. In the Shortcuts app, use the Open URLs
+action. Native Shortcuts actions need App Intents metadata, which only an Xcode
+build produces, so this build has none.
 
 ## Layout
 
@@ -109,7 +142,8 @@ docs/DECISIONS.md       why the app is shaped this way
 
 ## Design
 
-The interface follows the v4 prototype: warm paper background, Sun Orange accent
+Light mode follows the v4 prototype. Dark mode keeps the same hues on warm
+near-black. Light: warm paper background, Sun Orange accent
 (`#F27D16`), sage green for progress, amber for a due break, blue for calm/focus, red for an overlay
 that has escalated. Rounded type for headings, system sans for body, monospaced
 digits for times and metrics.

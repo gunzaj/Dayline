@@ -154,8 +154,8 @@ public enum Summarizer {
         public init(state: AppState) {
             days = Dictionary(state.days.map { ($0.dayKey, $0) }, uniquingKeysWith: { _, last in last })
             breaks = Dictionary(grouping: state.breaks, by: \.dayKey)
-            checkIns = Dictionary(grouping: state.checkIns) { DayKey.make($0.at) }
-            journal = Dictionary(grouping: state.journal) { DayKey.make($0.at) }
+            checkIns = Dictionary(grouping: state.checkIns, by: \.dayKey)
+            journal = Dictionary(grouping: state.journal, by: \.dayKey)
             health = Dictionary(grouping: state.healthSamples) { DayKey.make($0.at) }
             daily = Dictionary(state.healthDaily.map { ($0.dayKey, $0) }, uniquingKeysWith: { _, last in last })
             offDays = Set(state.offDays)

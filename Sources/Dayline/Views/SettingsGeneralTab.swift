@@ -37,14 +37,47 @@ extension SettingsView {
             DlCard {
                 VStack(alignment: .leading, spacing: 0) {
                     Eyebrow(text: "Appearance").padding(.bottom, 4)
-                    SettingRow("Theme", subtitle: "Dayline is light mode only.") {
-                        Text("Light")
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(DL.muted)
+                    SettingRow("Theme", subtitle: "System follows macOS, including its automatic switch at sunset.") {
+                        SegmentedPicker(options: AppearanceMode.allCases.map { ($0, $0.title) },
+                                        selection: bind(\.appearance))
+                            .frame(width: 240)
                     }
                     ToggleRow(title: "Breathing sound",
                               subtitle: "A soft tone at each phase of box breathing.",
                               isOn: bind(\.breathingSound))
+                }
+            }
+
+            DlCard {
+                VStack(alignment: .leading, spacing: 6) {
+                    Eyebrow(text: "Shortcuts and automation")
+                    Text("Dayline answers dayline:// links. Use them from the Shortcuts app with the Open URLs action, from Raycast, Alfred or a Stream Deck, or from Terminal with open. Click a link to copy it.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(DL.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    ForEach(DaylineCommand.examples, id: \.url) { example in
+                        Button {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(example.url, forType: .string)
+                            model.toast = "Copied \(example.url)"
+                        } label: {
+                            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                Text(example.url)
+                                    .font(.system(size: 11.5, design: .monospaced))
+                                    .foregroundStyle(DL.accentText)
+                                    .lineLimit(1)
+                                    .frame(width: 270, alignment: .leading)
+                                Text(example.does)
+                                    .font(.system(size: 11.5))
+                                    .foregroundStyle(DL.muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 0)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Copy link: \(example.does)")
+                    }
                 }
             }
 

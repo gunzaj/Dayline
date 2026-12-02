@@ -57,7 +57,9 @@ struct SettingsView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "lock")
                             .font(.system(size: 10, weight: .semibold))
-                        Text("Dayline keeps everything on this Mac. Calendar events and Garmin readings are read-only; nothing is written back.")
+                        Text(model.settings.lunchHoldEnabled
+                             ? "Dayline keeps everything on this Mac. Garmin is read-only. The only thing written to your calendar is the lunch hold you switched on."
+                             : "Dayline keeps everything on this Mac. Calendar events and Garmin readings are read-only; nothing is written back.")
                             .font(.system(size: 12))
                     }
                     .foregroundStyle(DL.muted)
@@ -292,6 +294,10 @@ struct SettingsView: View {
                 }
             }
 
+            NoticeCard(title: "Hours follow this Mac's time zone",
+                       message: "Now \(TimeZone.current.identifier.replacingOccurrences(of: "_", with: " ")). When you travel, work hours, lunch and the wind-down move to local time, and Dayline tells you when it notices. Days you have already logged stay on the date you lived them.",
+                       tint: DL.calm, background: DL.calmSoft)
+
             DlCard {
                 VStack(alignment: .leading, spacing: 0) {
                     Eyebrow(text: "Day boundaries")
@@ -330,6 +336,34 @@ struct SettingsView: View {
                             Text("\(model.settings.moveIntervalMax + model.settings.escalationOverlayAfter) min")
                                 .font(.system(size: 12, design: .monospaced))
                                 .foregroundStyle(DL.muted)
+                        }
+                    }
+                }
+            }
+
+            DlCard {
+                VStack(alignment: .leading, spacing: 0) {
+                    Eyebrow(text: "Learning").padding(.bottom, 4)
+                    ToggleRow(title: "Adapt to what you take and skip",
+                              subtitle: "Exercises you keep turning down are suggested last, and breaks are spaced further apart in hours you usually skip as busy. Uses the last four weeks, on this Mac only.",
+                              isOn: bind(\.adaptToHabits))
+                    if model.settings.adaptToHabits {
+                        let notes = model.habits.notes()
+                        if notes.isEmpty {
+                            Text("Nothing to adapt yet. Dayline needs at least \(BreakHabits.minimumSamples) answers for an exercise or an hour before it changes anything.")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(DL.muted)
+                                .padding(.top, 6)
+                        } else {
+                            VStack(alignment: .leading, spacing: 4) {
+                                ForEach(notes, id: \.self) { note in
+                                    Text(note)
+                                        .font(.system(size: 11.5))
+                                        .foregroundStyle(DL.ink)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            .padding(.top, 6)
                         }
                     }
                 }
@@ -635,10 +669,14 @@ struct SettingsView: View {
                     HStack {
                         Eyebrow(text: "Access")
                         Spacer()
-                        Chip(text: model.calendarService.authorized ? "Read-only access" : (model.calendarService.accessDenied ? "Denied" : "Not requested"),
+                        Chip(text: model.calendarService.authorized
+                                ? (model.settings.lunchHoldEnabled ? "Reads, writes lunch only" : "Read-only access")
+                                : (model.calendarService.accessDenied ? "Denied" : "Not requested"),
                              style: model.calendarService.authorized ? .calm : (model.calendarService.accessDenied ? .crit : .warn))
                     }
-                    Text("Dayline reads event times, titles, attendee counts and your response to find gaps and count meetings. It never creates, edits or deletes an event.")
+                    Text(model.settings.lunchHoldEnabled
+                         ? "Dayline reads event times, titles, attendee counts and your response to find gaps and count meetings. It creates and moves its own Lunch events and never touches anyone else's."
+                         : "Dayline reads event times, titles, attendee counts and your response to find gaps and count meetings. It never creates, edits or deletes an event.")
                         .font(.system(size: 11.5))
                         .foregroundStyle(DL.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -720,6 +758,8 @@ struct SettingsView: View {
                 }
             }
 
+            lunchHoldCard
+
             DlCard {
                 VStack(alignment: .leading, spacing: 0) {
                     Eyebrow(text: "Meeting rules").padding(.bottom, 4)
@@ -776,6 +816,47 @@ struct SettingsView: View {
 
     /// Resolve a rule by its stable id inside the mutation, so a row whose
     /// index moved cannot edit or delete a different rule.
+    /// The one setting that makes Dayline write to a calendar. It says so.
+    private var lunchHoldCard: some View {
+        let writable = model.calendarService.calendars.filter(\.writable)
+        let chosen = writable.first { $0.id == model.settings.lunchHoldCalendarID }
+        return DlCard {
+            VStack(alignment: .leading, spacing: 0) {
+                Eyebrow(text: "Lunch hold").padding(.bottom, 4)
+                ToggleRow(title: "Hold lunch in my calendar",
+                          subtitle: "Keeps one busy \"Lunch\" event a day for the next two weeks, in the best free slot of your lunch window, so colleagues see the time as taken. It moves when a meeting lands on it and is removed when you switch this off. This is the only thing Dayline ever writes to a calendar.",
+                          isOn: bind(\.lunchHoldEnabled))
+                    .disabled(!model.calendarService.authorized)
+                if model.settings.lunchHoldEnabled {
+                    SettingRow("Calendar", subtitle: "Where the Lunch events are created. Pick your work calendar so others can see them.") {
+                        Menu(chosen?.title ?? "Choose a calendar") {
+                            ForEach(writable) { calendar in
+                                Button("\(calendar.title) · \(calendar.source)") {
+                                    model.updateSettings { $0.lunchHoldCalendarID = calendar.id }
+                                }
+                            }
+                        }
+                        .frame(width: 220)
+                    }
+                    Text(lunchHoldStatus(chosen: chosen != nil))
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(model.lunchHoldError == nil ? DL.muted : DL.crit)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 8)
+                }
+            }
+        }
+    }
+
+    private func lunchHoldStatus(chosen: Bool) -> String {
+        if !model.calendarService.authorized { return "Calendar access is needed first." }
+        if !chosen { return "No calendar chosen yet, so nothing is written." }
+        if let error = model.lunchHoldError { return "Could not write a lunch hold: \(error)" }
+        return model.lunchHoldCount == 0
+            ? "No holds yet. They appear after the next calendar refresh, on days with a free \(model.settings.lunchTargetMinutes)-minute slot in the lunch window."
+            : "\(Fmt.count(model.lunchHoldCount, "lunch hold")) in the next two weeks."
+    }
+
     private func updateStandingRule(_ id: String, _ mutate: @escaping (inout StandingRule) -> Void) {
         model.updateSettings { settings in
             guard let index = settings.standingRules.firstIndex(where: { $0.id == id }) else { return }
@@ -1111,6 +1192,18 @@ struct SettingsView: View {
                               isOn: bind(\.ai.onDemandBreakAdvice))
                         .disabled(!model.settings.ai.breakPlanning)
                         .opacity(model.settings.ai.breakPlanning ? 1 : 0.5)
+                    ToggleRow(title: "Let the plan choose the exercise",
+                              subtitle: "Off is shadow mode: the plan is shown but the rules still choose. On, a planned exercise replaces the rules' pick. Lunch, high stress, low Body Battery and poor sleep still decide first.",
+                              isOn: bind(\.ai.applyBreakPlan))
+                        .disabled(!model.settings.ai.breakPlanning)
+                        .opacity(model.settings.ai.breakPlanning ? 1 : 0.5)
+                    if model.settings.ai.breakPlanning {
+                        Text(ShadowAgreement(plans: Array(model.state.breakPlans.values)).summary)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(DL.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 8)
+                    }
                     Text(model.breakPlanStatusText)
                         .font(.system(size: 10.5))
                         .foregroundStyle(model.state.lastBreakPlanAttempt?.outcome.isFailure == true
@@ -1142,7 +1235,7 @@ struct SettingsView: View {
                               subtitle: "One automatic summary at the end of the week.",
                               isOn: bind(\.ai.weeklyInsights))
                     ToggleRow(title: "Reflection paragraph",
-                              subtitle: "Offer a written paragraph when the day closes.",
+                              subtitle: "After you save an end-of-day reflection, one request writes a short paragraph about that day into the journal entry. It sends that day's aggregates, and your words only if Journal text is on.",
                               isOn: bind(\.ai.reflectionParagraph))
                 }
             }

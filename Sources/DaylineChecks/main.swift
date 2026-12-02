@@ -1405,7 +1405,7 @@ check(!bpSharedDataset.contains("SECRET CHECKIN NOTE"),
 
 // 20. The client end to end: a scripted provider answer is validated, and the
 // request carries the plan's token cap, timeout and model. A custom endpoint
-// needs no Keychain entry, so the checks never touch one.
+// needs no key, and the stub key lookup keeps the checks out of the Keychain.
 final class BreakPlanTransport: HTTPTransport, @unchecked Sendable {
     private let lock = NSLock()
     private var stored: [URLRequest] = []
@@ -1437,7 +1437,7 @@ nonisolated(unsafe) var bpClientError = ""
 let bpPlanDone = DispatchSemaphore(value: 0)
 Task {
     do {
-        bpClientPlan = try await AIClient(transport: bpPlanTransport)
+        bpClientPlan = try await AIClient(transport: bpPlanTransport, keyLookup: { _ in nil })
             .planBreaks(state: bpClientState, now: bpNow, plan: bpPlan,
                         health: HealthSnapshot())
     } catch {
@@ -1468,7 +1468,7 @@ nonisolated(unsafe) var bpAdviceError = ""
 let bpAdviceDone = DispatchSemaphore(value: 0)
 Task {
     do {
-        bpClientAdvice = try await AIClient(transport: bpAdviceTransport)
+        bpClientAdvice = try await AIClient(transport: bpAdviceTransport, keyLookup: { _ in nil })
             .adviseBreak(state: bpClientState, now: at(bpDay, 9, 30), plan: bpPlan,
                          health: HealthSnapshot(), excluding: ["squats-10"])
     } catch {
@@ -2153,6 +2153,563 @@ let parked = (try? FileManager.default.contentsOfDirectory(atPath: restoreDirect
     .filter { $0.hasPrefix("state.pre-restore-") } ?? []
 check(!parked.isEmpty, "a restore keeps the file it replaced")
 try? FileManager.default.removeItem(at: restoreDirectory)
+
+// MARK: - Learning: habits
+
+func habitSkip(_ kind: BreakKind, _ key: String, _ hour: Int, _ reason: SkipReason) -> BreakEvent {
+    BreakEvent(dayKey: key, exerciseID: kind.rawValue, kind: kind, plannedAt: at(key, hour, 5),
+               endedAt: at(key, hour, 6), outcome: .skipped, skipReason: reason)
+}
+
+func habitDone(_ kind: BreakKind, _ key: String, _ hour: Int, minutes: Int = 2,
+               manual: Bool = false) -> BreakEvent {
+    BreakEvent(dayKey: key, exerciseID: kind.rawValue, kind: kind, plannedAt: at(key, hour),
+               startedAt: at(key, hour), endedAt: at(key, hour, minutes), outcome: .done,
+               minutes: minutes, isManual: manual)
+}
+
+let habitNow = at("2026-11-27", 9, 30)
+let habitDays = ["2026-11-16", "2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20", "2026-11-23"]
+var habitBreaks = habitDays.map { habitSkip(.squats, $0, 10, .notFeelingIt) }
+habitBreaks.append(habitDone(.squats, "2026-11-24", 10))
+habitBreaks += habitDays.prefix(5).map { habitSkip(.gripSets, $0, 14, .busy) }
+habitBreaks.append(habitDone(.gripSets, "2026-11-24", 14))
+let habits = BreakHabits.learn(breaks: habitBreaks, now: habitNow, calendar: cal)
+
+check(habits.isAvoided(.squats), "an exercise turned down six times in seven is avoided")
+check(!habits.isAvoided(.gripSets), "a busy skip is not a verdict on the exercise")
+check(habits.isBusyHour(14), "an hour skipped as busy five times in six is a busy hour")
+check(!habits.isBusyHour(10), "declined breaks do not make an hour busy")
+equal(habits.ordered([.squats, .gripSets, .standUpStretch]), [.gripSets, .standUpStretch, .squats],
+      "avoided exercises move to the back and nothing is dropped")
+equal(habits.notes().count, 2, "one sentence per adaptation")
+
+let habitChoice = BreakEngine.chooseExercise(now: habitNow, day: makeDay(), settings: settings,
+                                             health: HealthSnapshot(), gapMinutes: 30,
+                                             lunchDue: false, habits: habits)
+equal(habitChoice.exercise?.kind, .gripSets, "the engine offers the next exercise instead of the avoided one")
+var habitsOff = settings
+habitsOff.adaptToHabits = false
+equal(BreakEngine.chooseExercise(now: habitNow, day: makeDay(), settings: habitsOff,
+                                 health: HealthSnapshot(), gapMinutes: 30, lunchDue: false,
+                                 habits: habits).exercise?.kind,
+      .squats, "with adaptation off the ladder is unchanged")
+equal(BreakEngine.chooseExercise(now: habitNow, day: makeDay(), settings: settings,
+                                 health: HealthSnapshot(stress: 90), gapMinutes: 30, lunchDue: false,
+                                 habits: BreakHabits(kinds: [.boxBreathing: .init(taken: 0, declined: 9)])).exercise?.kind,
+      .boxBreathing, "high stress still picks breathing, however often it was declined")
+var onlySquats = settings
+onlySquats.disabledExerciseIDs = ExerciseLibrary.all.map(\.id).filter { $0 != "squats-10" }
+equal(BreakEngine.chooseExercise(now: habitNow, day: makeDay(), settings: onlySquats,
+                                 health: HealthSnapshot(), gapMinutes: 30, lunchDue: false,
+                                 habits: habits).exercise?.kind,
+      .squats, "an avoided exercise is still offered when it is the only one")
+
+let calmHealth = HealthSnapshot(stress: 20, bodyBattery: 50)
+equal(BreakEngine.interval(settings, health: calmHealth, habits: habits, at: at("2026-11-27", 14, 20), calendar: cal),
+      settings.moveIntervalMax, "a busy hour stretches the interval to its upper end")
+equal(BreakEngine.interval(settings, health: calmHealth, habits: habits, at: at("2026-11-27", 10, 20), calendar: cal),
+      (settings.moveIntervalMin + settings.moveIntervalMax) / 2, "other hours keep the usual interval")
+equal(BreakEngine.interval(settings, health: HealthSnapshot(stress: 95), habits: habits,
+                           at: at("2026-11-27", 14, 20), calendar: cal),
+      settings.moveIntervalMin, "very high stress outranks a busy hour")
+equal(BreakEngine.interval(habitsOff, health: calmHealth, habits: habits, at: at("2026-11-27", 14, 20), calendar: cal),
+      (settings.moveIntervalMin + settings.moveIntervalMax) / 2, "adaptation off ignores busy hours")
+
+equal(habits.retryMinutes(after: .busy, now: at("2026-11-27", 14, 10), calendar: cal), 45,
+      "a busy skip in a busy hour waits, capped at 45 minutes")
+equal(habits.retryMinutes(after: .busy, now: at("2026-11-27", 14, 50), calendar: cal), 20,
+      "late in a busy hour the wait is never under 20 minutes")
+equal(habits.retryMinutes(after: .busy, now: at("2026-11-27", 10, 10), calendar: cal), 20,
+      "a busy skip elsewhere retries in 20 minutes")
+equal(habits.retryMinutes(after: .notFeelingIt, now: at("2026-11-27", 14, 10), calendar: cal), 15,
+      "a declined break retries in 15 minutes")
+
+let staleHabits = BreakHabits.learn(
+    breaks: (1...8).map { habitSkip(.squats, "2026-09-0\($0)", 10, .notFeelingIt) },
+    now: habitNow, calendar: cal)
+check(staleHabits.isEmpty, "skips older than four weeks are forgotten")
+let ignoredHabits = BreakHabits.learn(
+    breaks: habitDays.map { habitDone(.squats, $0, 10, manual: true) }
+        + habitDays.map { habitSkip(.lunch, $0, 12, .ateAtDesk) },
+    now: habitNow, calendar: cal)
+check(ignoredHabits.isEmpty, "manual sessions and lunch at the desk teach nothing")
+
+var habitDue = makeDay()
+habitDue.nextBreakDue = at("2026-11-27", 10)
+let habitPlan = Planner.plan(events: [], date: at("2026-11-27", 10, 1), settings: settings, calendar: cal)
+equal(BreakEngine.decide(now: at("2026-11-27", 10, 1), day: habitDue, settings: settings,
+                         plan: habitPlan, habits: habits, health: HealthSnapshot(), media: .clear,
+                         activeBreak: false, calendar: cal).exercise?.kind,
+      .gripSets, "decide passes habits through to the choice")
+
+// MARK: - Learning: break effects
+
+func stressSample(_ key: String, _ hour: Int, _ minute: Int, _ stress: Int, battery: Int? = nil) -> HealthSample {
+    HealthSample(at: at(key, hour, minute), stress: stress, bodyBattery: battery)
+}
+
+var effectBreaks: [BreakEvent] = []
+var effectSamples: [HealthSample] = []
+for key in ["2026-11-23", "2026-11-24", "2026-11-25"] {
+    // Breathing at 10:00: 60 before, 40 after.
+    effectBreaks.append(habitDone(.boxBreathing, key, 10, minutes: 3))
+    effectSamples += [stressSample(key, 9, 45, 62, battery: 50), stressSample(key, 9, 55, 58, battery: 50),
+                      stressSample(key, 10, 15, 40, battery: 52), stressSample(key, 10, 30, 40, battery: 52)]
+    // Squats at 13:00: 50 before, 55 after.
+    effectBreaks.append(habitDone(.squats, key, 13))
+    effectSamples += [stressSample(key, 12, 50, 50), stressSample(key, 13, 20, 55)]
+    // A skipped break at 15:05: 60 before, 57 after.
+    effectBreaks.append(habitSkip(.standUpStretch, key, 15, .busy))
+    effectSamples += [stressSample(key, 14, 55, 60), stressSample(key, 15, 25, 57)]
+}
+// Two sessions only, and one with an unmeasured reading.
+effectBreaks.append(habitDone(.gripSets, "2026-11-23", 16))
+effectBreaks.append(habitDone(.gripSets, "2026-11-24", 16))
+effectSamples += [stressSample("2026-11-23", 15, 50, 30), stressSample("2026-11-23", 16, 20, 10),
+                  stressSample("2026-11-24", 15, 50, -1), stressSample("2026-11-24", 16, 20, 10)]
+
+let effectReport = BreakEffects.report(breaks: effectBreaks, samples: effectSamples,
+                                       now: at("2026-11-27", 9), calendar: cal)
+equal(effectReport.effects.map(\.id), ["boxBreathing", "squats"],
+      "effects need three sessions and list the largest stress drop first")
+equal(effectReport.effects.first.map { Int($0.stressDelta.rounded()) }, -20, "breathing drops stress by 20")
+equal(effectReport.effects.first?.batteryDelta, 2, "Body Battery change is averaged when both sides have it")
+check(effectReport.effects.last?.batteryDelta == nil, "no Body Battery change without readings")
+equal(effectReport.skipped.map { Int($0.stressDelta.rounded()) }, -3, "skipped breaks give the baseline")
+check(effectReport.headline?.contains("by 20 points") == true, "the headline names the drop")
+check(effectReport.headline?.contains("skipped break it moves by -3") == true, "the headline carries the baseline")
+check(BreakEffects.report(breaks: effectBreaks, samples: [], now: at("2026-11-27", 9), calendar: cal).isEmpty,
+      "no Garmin samples, no effects")
+check(BreakEffects.report(breaks: effectBreaks, samples: effectSamples,
+                          now: at("2027-06-01", 9), calendar: cal).isEmpty,
+      "sessions older than the window are left out")
+equal(BreakEffects.signed(4.6), "+5", "positive changes carry a plus sign")
+
+// MARK: - Learning: correlations
+
+var patternState = AppState(settings: settings)
+let patternKeys = ["2026-11-09", "2026-11-10", "2026-11-11", "2026-11-12", "2026-11-13", "2026-11-16",
+                   "2026-11-17", "2026-11-18", "2026-11-19", "2026-11-20", "2026-11-23", "2026-11-24"]
+for (offset, key) in patternKeys.enumerated() {
+    let heavy = offset % 2 == 0
+    var workDay = makeDay(key)
+    workDay.end = at(key, 17, 30)
+    patternState.days.append(workDay)
+    patternState.calendarSnapshots[key] = heavy
+        ? [meetingEvent("am-\(key)", key, 9, 12), meetingEvent("pm-\(key)", key, 14, 16)]
+        : []
+    patternState.checkIns.append(CheckIn(at: at(key, 17), energy: heavy ? 2 : 3, mood: heavy ? 1 : 4,
+                                         word: heavy ? "Drained" : "Calm", source: .reflection))
+    patternState.healthDaily.append(DailyHealth(dayKey: key, sleepScore: 80))
+}
+let patternFindings = Correlations.findings(state: patternState, now: at("2026-11-27", 9), calendar: cal)
+let meetingMood = patternFindings.first { $0.id == "meetings-mood" }
+check(meetingMood != nil, "six heavy and six light days give a meeting and mood pattern")
+equal(patternFindings.first?.id, "meetings-mood", "the widest gap is listed first")
+equal(meetingMood?.daysA, 6, "heavy days are counted")
+check(meetingMood?.text.contains("1.0 of 4, against 4.0") == true, "the sentence carries both averages")
+check(patternFindings.contains { $0.id == "meetings-energy" }, "energy follows the same split")
+check(!patternFindings.contains { $0.id == "sleep-mood" }, "one-sided splits are not reported")
+check(Correlations.findings(state: patternState, now: at("2026-11-12", 9), calendar: cal).isEmpty,
+      "fewer than five days a side says nothing")
+var flatState = patternState
+flatState.checkIns = patternKeys.map { CheckIn(at: at($0, 17), energy: 3, mood: 3, word: "Calm", source: .reflection) }
+check(Correlations.findings(state: flatState, now: at("2026-11-27", 9), calendar: cal).isEmpty,
+      "no gap, no pattern")
+
+// MARK: - Break plan rollout
+
+var shadowA = BreakPlan(dayKey: "2026-11-24", createdAt: at("2026-11-24", 9), provider: "p", model: "m",
+                        settingsFingerprint: "")
+shadowA.shadowPicks = 4
+shadowA.shadowMatches = 3
+var shadowB = shadowA
+shadowB.dayKey = "2026-11-25"
+shadowB.shadowPicks = 4
+shadowB.shadowMatches = 1
+let shadowIdle = BreakPlan(dayKey: "2026-11-26", createdAt: at("2026-11-26", 9), provider: "p",
+                           model: "m", settingsFingerprint: "")
+let agreement = ShadowAgreement(plans: [shadowA, shadowB, shadowIdle])
+equal(agreement.picks, 8, "shadow picks add up across days")
+equal(agreement.matches, 4, "shadow matches add up across days")
+equal(agreement.days, 2, "a day without a comparison is not counted")
+equal(agreement.percent, 50, "agreement is a percentage of compared breaks")
+check(agreement.summary.contains("4 of 8 breaks over 2 days (50%)"), "the summary states the evidence")
+check(ShadowAgreement(plans: [shadowIdle]).percent == nil, "no comparison, no percentage")
+check(!AISettings().applyBreakPlan, "the plan stays in shadow mode until switched on")
+
+// MARK: - Reflection paragraph
+
+equal(AIPrompt.cleanParagraph("\"You had four hours of calls.\nThe afternoon was quieter.\"\n"),
+      "You had four hours of calls. The afternoon was quieter.",
+      "a paragraph loses its quotes and line breaks")
+equal(AIPrompt.cleanParagraph("## Reflection\n**You** stood for `90` minutes today."),
+      "You stood for 90 minutes today.", "headings and markdown markers are stripped")
+check(AIPrompt.cleanParagraph("  \n ") == nil, "an empty answer is no paragraph")
+check(AIPrompt.cleanParagraph("OK.") == nil, "a fragment is no paragraph")
+let longParagraph = String(repeating: "This sentence is exactly forty chars ok. ", count: 40)
+let clippedParagraph = AIPrompt.cleanParagraph(longParagraph, limit: 200) ?? ""
+check(clippedParagraph.count <= 200 && clippedParagraph.hasSuffix("."),
+      "a long answer stops at the last full sentence inside the limit")
+
+var paragraphState = AppState(settings: settings)
+var paragraphDay = makeDay("2026-11-26")
+paragraphDay.end = at("2026-11-26", 17, 30)
+paragraphState.days = [paragraphDay]
+paragraphState.journal = [
+    JournalEntry(at: at("2026-11-26", 17), kind: .reflection, text: "SECRET-WORDS"),
+    JournalEntry(at: at("2026-11-25", 17), kind: .reflection, text: "OTHER-DAY"),
+]
+paragraphState.calendarSnapshots["2026-11-26"] = [meetingEvent("p", "2026-11-26", 10, 11, title: "SECRET-TITLE")]
+let quietMessage = AIPrompt.reflectionUserMessage(state: paragraphState, dayKey: "2026-11-26")
+check(quietMessage.contains("2026-11-26"), "the reflection request covers the reflected day")
+check(!quietMessage.contains("2026-11-25"), "and no other day")
+check(!quietMessage.contains("SECRET-WORDS") && !quietMessage.contains("SECRET-TITLE"),
+      "journal text and titles stay home unless their toggles are on")
+paragraphState.settings.ai.shareJournalText = true
+check(AIPrompt.reflectionUserMessage(state: paragraphState, dayKey: "2026-11-26").contains("SECRET-WORDS"),
+      "journal text is included once allowed")
+check(!AIPrompt.reflectionUserMessage(state: paragraphState, dayKey: "2026-11-26").contains("OTHER-DAY"),
+      "another day's journal is never included")
+
+var paragraphEntry = JournalEntry(at: at("2026-11-26", 17), kind: .reflection, text: "mine",
+                                  aiParagraph: "MODEL-PARAGRAPH")
+let paragraphRoundTrip = try? JSONDecoder().decode(JournalEntry.self,
+                                                   from: JSONEncoder().encode(paragraphEntry))
+equal(paragraphRoundTrip?.aiParagraph, "MODEL-PARAGRAPH", "the paragraph survives a save")
+paragraphState.journal = [paragraphEntry]
+check(!AIPrompt.reflectionUserMessage(state: paragraphState, dayKey: "2026-11-26").contains("MODEL-PARAGRAPH"),
+      "the model's own paragraph is never sent back")
+paragraphEntry.aiParagraph = nil
+check(jsonObject(paragraphEntry)["aiParagraph"] == nil, "an entry without a paragraph stores no key")
+
+// MARK: - Current models and request shapes
+
+func requestBody(_ ai: AISettings, maxTokens: Int = 400, quick: Bool = false) -> [String: Any] {
+    guard let request = try? AIClient.buildRequest(settings: ai, apiKey: "k", system: "s", user: "u",
+                                                   maxTokens: maxTokens, quick: quick),
+          let body = request.httpBody,
+          let object = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { return [:] }
+    return object
+}
+
+equal(AISettings().effectiveModel, "claude-opus-5-5", "the default Claude model is current")
+let claudeBody = requestBody(AISettings())
+check(claudeBody["temperature"] == nil, "no sampling parameter goes to a current Claude model")
+equal(claudeBody["max_tokens"] as? Int, 400 + AIClient.thinkingHeadroom,
+      "a thinking model gets headroom above the visible answer")
+check(claudeBody["output_config"] == nil, "an insight runs at the model's default effort")
+equal((requestBody(AISettings(), quick: true)["output_config"] as? [String: String])?["effort"], "low",
+      "a quick request asks for low effort")
+var legacyAI = AISettings()
+legacyAI.model = "claude-haiku-4-5"
+equal(requestBody(legacyAI, quick: true)["max_tokens"] as? Int, 400, "an older Claude model keeps the plain cap")
+check(requestBody(legacyAI, quick: true)["output_config"] == nil, "and is never sent an effort it would reject")
+check(AIProvider.isLegacyAnthropicModel("claude-3-5-sonnet-latest")
+      && !AIProvider.isLegacyAnthropicModel("claude-sonnet-5-5")
+      && !AIProvider.isLegacyAnthropicModel("claude-opus-4-8"), "legacy detection follows the model family")
+
+var openAI = AISettings()
+openAI.provider = .openai
+openAI.model = AIProvider.openai.defaultModel
+let openAIBody = requestBody(openAI)
+check(openAIBody["max_tokens"] == nil && openAIBody["temperature"] == nil,
+      "OpenAI gets neither max_tokens nor a temperature")
+equal(openAIBody["max_completion_tokens"] as? Int, 400 + AIClient.thinkingHeadroom,
+      "OpenAI gets max_completion_tokens with reasoning headroom")
+var customAI = AISettings()
+customAI.provider = .custom
+customAI.baseURL = "http://localhost:11434/v1"
+customAI.customModel = "llama"
+let customBody = requestBody(customAI)
+equal(customBody["max_tokens"] as? Int, 400, "a custom endpoint keeps the classic shape")
+equal(customBody["temperature"] as? Double, 0.4, "a custom endpoint keeps its temperature")
+
+func decodeAI(_ json: String) -> AISettings? {
+    try? JSONDecoder().decode(AISettings.self, from: Data(json.utf8))
+}
+equal(decodeAI(#"{"provider":"anthropic","model":"claude-sonnet-4-5"}"#)?.model, "claude-opus-5-5",
+      "a stored retired default follows the default forward")
+equal(decodeAI(#"{"provider":"openai","model":"gpt-4o-mini"}"#)?.model, AIProvider.openai.defaultModel,
+      "the retired OpenAI default moves too")
+equal(decodeAI(#"{"provider":"anthropic","model":"claude-haiku-5-5"}"#)?.model, "claude-haiku-5-5",
+      "a model the user chose is left alone")
+
+// MARK: - Meeting trim
+
+func trimEvent(_ id: String, _ key: String, _ fromHour: Int, _ fromMinute: Int, minutes: Int,
+               attendees: Int = 4, response: MeetingResponse = .accepted,
+               recurring: Bool = false, title: String? = nil) -> CalendarEvent {
+    let start = at(key, fromHour, fromMinute)
+    return CalendarEvent(id: id, title: title ?? id, start: start, end: start.adding(minutes: minutes),
+                         attendeeCount: attendees, otherAttendeeCount: attendees - 1,
+                         myResponse: response, isRecurring: recurring)
+}
+
+var trimSettings = settings
+trimSettings.meetingWarningHours = 10
+trimSettings.meetingWarningLoadPercent = 100
+equal(Meetings.limitMinutes(settings: trimSettings), 600, "the stricter limit sets the target")
+let trimMonday = day("2026-11-30")
+// Five accepted 2 h blocks, small and one-off: 10 h, exactly on the limit.
+var trimEvents = ["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"].map {
+    trimEvent("core-\($0)", $0, 9, 0, minutes: 30, title: "Core")
+}
+trimEvents += (0..<5).map { index in
+    trimEvent("block-\(index)", ["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"][index],
+              13, 0, minutes: 90)
+}
+check(Meetings.trimPlan(weekStart: trimMonday, events: trimEvents, settings: trimSettings, calendar: cal) == nil,
+      "a week inside the limit gets no trim plan")
+trimEvents += [
+    trimEvent("unanswered", "2026-12-01", 10, 0, minutes: 45, response: .needsAction),
+    trimEvent("allhands", "2026-12-02", 10, 0, minutes: 45, attendees: 30, recurring: true),
+    trimEvent("small", "2026-12-03", 10, 0, minutes: 30),
+    trimEvent("declined", "2026-12-03", 15, 0, minutes: 120, response: .declined),
+    trimEvent("other-week", "2026-12-08", 10, 0, minutes: 120, response: .needsAction),
+]
+let trim = Meetings.trimPlan(weekStart: trimMonday, events: trimEvents, settings: trimSettings, calendar: cal)
+equal(trim?.overMinutes, 120, "the plan knows how far over the week is")
+equal(trim?.candidates.first?.id, "unanswered", "an unanswered invitation comes first")
+equal(trim?.candidates.first?.action, .answer, "and is one to answer")
+equal(trim?.candidates.dropFirst().first?.id, "allhands", "then the large recurring meeting")
+check(trim?.candidates.contains { $0.id == "small" || $0.id == "declined" || $0.id == "other-week" } == false,
+      "small accepted, declined and other weeks' meetings are never suggested")
+check(trim?.candidates.contains { $0.action == .shorten && $0.savedMinutes == 45 } == true,
+      "a long accepted meeting is one to halve, saving half its length")
+check(trim?.coversTheGap == true, "the suggestions cover the gap")
+check((trim?.savedMinutes ?? 0) < 120 + 90, "and stop once it is covered")
+check(trim?.summary.contains("brings it under") == true, "the summary says the gap is covered")
+check(trim?.text().contains("- Answer: unanswered (Tue") == true, "the copied list names action, meeting and day")
+
+let overlapTrim = Meetings.trimPlan(
+    weekStart: trimMonday,
+    events: trimEvents + [trimEvent("clash", "2026-11-30", 13, 0, minutes: 90)],
+    settings: trimSettings, calendar: cal)
+check(overlapTrim?.candidates.contains { $0.reasons.contains("it overlaps another meeting") } == false,
+      "dropping one side of a full overlap frees no time, so it is not suggested")
+
+let trimFocus = Meetings.focusBlocks(weekStart: trimMonday, events: trimEvents, settings: trimSettings,
+                                     calendar: cal)
+equal(trimFocus.count, 3, "at most three focus blocks are proposed")
+check(trimFocus.allSatisfy { $0.minutes >= 90 && $0.minutes <= 120 }, "each is 90 to 120 minutes")
+check(trimFocus == trimFocus.sorted { $0.start < $1.start }, "and they are listed in date order")
+check(trimFocus.allSatisfy { block in !trimEvents.contains { $0.blocksTime && $0.range.overlaps(block) } },
+      "no focus block sits on a meeting")
+
+// MARK: - Lunch hold
+
+let holdDay = "2026-11-30"
+let holdNow = at("2026-11-27", 16)
+let holdSlot = LunchHold.slot(events: [], date: day(holdDay), settings: settings, calendar: cal)
+equal(holdSlot?.start, at(holdDay, 12, 30), "an empty day holds lunch in the middle of the window")
+equal(holdSlot?.minutes, settings.lunchTargetMinutes, "the hold is the lunch target long")
+let holdAround = LunchHold.slot(
+    events: [meetingEvent("noon", holdDay, 12, 14)], date: day(holdDay), settings: settings, calendar: cal)
+equal(holdAround?.start, at(holdDay, 11, 30), "a meeting over the middle pushes the hold into the free part")
+check(LunchHold.slot(events: [meetingEvent("all", holdDay, 11, 14)], date: day(holdDay),
+                     settings: settings, calendar: cal) == nil,
+      "no free slot in the window, no hold")
+check(LunchHold.slot(events: [], date: day("2026-11-28"), settings: settings, calendar: cal) == nil,
+      "no hold on a day that is not worked")
+check(LunchHold.isHold(url: LunchHold.marker, notes: nil)
+      && LunchHold.isHold(url: nil, notes: LunchHold.note)
+      && !LunchHold.isHold(url: "https://example.com", notes: "Lunch with Ana"),
+      "a hold is recognised by its marker in the URL or the notes, and nothing else is")
+
+func holdChanges(_ existing: [LunchHold.Existing] = [], events: [String: [CalendarEvent]] = [:],
+                 offDays: Set<String> = [], now: Date = holdNow, enabled: Bool = true,
+                 through: Date? = nil) -> [LunchHold.Change] {
+    LunchHold.changes(eventsByDay: events, existing: existing, settings: settings, offDays: offDays,
+                      now: now, enabled: enabled, knownThrough: through, calendar: cal)
+}
+
+let firstHolds = holdChanges()
+equal(firstHolds.count, 9, "the nine workdays left in the next two weeks get one hold each")
+check(firstHolds.allSatisfy { if case .create = $0 { return true } else { return false } },
+      "with nothing in the calendar every change is a create")
+check(!firstHolds.contains(.create(TimeRange(start: at("2026-11-27", 12, 30), end: at("2026-11-27", 13)))),
+      "today's lunch window is over, so today gets no hold")
+let appliedHolds: [LunchHold.Existing] = firstHolds.enumerated().compactMap { index, change in
+    if case .create(let range) = change { return LunchHold.Existing(id: "h\(index)", range: range) }
+    return nil
+}
+check(holdChanges(appliedHolds).isEmpty, "once applied, a second pass changes nothing")
+equal(holdChanges(through: day("2026-12-02")).count, 2,
+      "days whose meetings have not been read get no hold")
+
+let mondayHold = LunchHold.Existing(id: "mon", range: TimeRange(start: at(holdDay, 12, 30), end: at(holdDay, 13)))
+equal(holdChanges([mondayHold], events: [holdDay: [meetingEvent("noon", holdDay, 12, 14)]],
+                  through: day("2026-12-01")),
+      [.move(id: "mon", to: TimeRange(start: at(holdDay, 11, 30), end: at(holdDay, 12)))],
+      "a meeting booked over the hold moves it to the free part of the window")
+equal(holdChanges([mondayHold], events: [holdDay: [meetingEvent("all", holdDay, 11, 14)]],
+                  through: day("2026-12-01")),
+      [.remove(id: "mon")], "a window with no room left removes the hold")
+let draggedHold = LunchHold.Existing(id: "mon", range: TimeRange(start: at(holdDay, 13), end: at(holdDay, 13, 45)))
+check(holdChanges([draggedHold], through: day("2026-12-01")).isEmpty,
+      "a hold the user dragged to another free slot stays where they put it")
+equal(holdChanges([mondayHold], offDays: [holdDay], through: day("2026-12-01")), [.remove(id: "mon")],
+      "a day marked off loses its hold")
+let duplicateHold = LunchHold.Existing(id: "dup", range: TimeRange(start: at(holdDay, 13, 15), end: at(holdDay, 13, 45)))
+equal(holdChanges([mondayHold, duplicateHold], through: day("2026-12-01")), [.remove(id: "dup")],
+      "a second hold on one day is removed")
+let startedHold = LunchHold.Existing(id: "now", range: TimeRange(start: at("2026-11-27", 12, 30), end: at("2026-11-27", 13)))
+check(holdChanges([startedHold], events: ["2026-11-27": [meetingEvent("late", "2026-11-27", 12, 14)]],
+                  now: at("2026-11-27", 12, 40), through: day("2026-11-28")).isEmpty,
+      "a hold that has started is never moved or removed")
+let pastHold = LunchHold.Existing(id: "past", range: TimeRange(start: at("2026-11-26", 12, 30), end: at("2026-11-26", 13)))
+equal(holdChanges([pastHold, mondayHold], enabled: false), [.remove(id: "mon")],
+      "switching off removes the holds ahead and leaves past days alone")
+check(!AppSettings().lunchHoldEnabled && AppSettings().lunchHoldCalendarID.isEmpty,
+      "the hold is off and has no calendar until the user chooses")
+
+// MARK: - Automation links
+
+func command(_ string: String) -> DaylineCommand? {
+    URL(string: string).flatMap { DaylineCommand(url: $0) }
+}
+
+equal(command("dayline://break"), .startBreak(kind: nil, minutes: nil), "a bare break link starts what is ready")
+equal(command("dayline://break/breathe?minutes=3"), .startBreak(kind: .boxBreathing, minutes: 3),
+      "a named break with a length")
+equal(command("dayline://break?kind=walking-pad"), .startBreak(kind: .walkingPad, minutes: nil),
+      "the kind can be a query item, with or without a dash")
+equal(command("DAYLINE://Break/Squats"), .startBreak(kind: .squats, minutes: nil), "links are case-insensitive")
+check(command("dayline://break/juggling") == nil, "an unknown break is rejected, not replaced")
+check(command("dayline://break/lunch") == nil, "lunch is not a break kind; it has its own link")
+equal(command("dayline://break/stand?minutes=9999"), .startBreak(kind: .standingBlock, minutes: 240),
+      "a length is capped")
+equal(command("dayline://break/stand?minutes=-5"), .startBreak(kind: .standingBlock, minutes: nil),
+      "a nonsense length is ignored")
+equal(command("dayline://snooze"), .snooze, "snooze")
+equal(command("dayline://skip"), .skip(.busy), "skip defaults to busy")
+equal(command("dayline://skip/alreadyMoved"), .skip(.alreadyMoved), "skip with a reason")
+check(command("dayline://skip/unconfirmed") == nil && command("dayline://skip/ateAtDesk") == nil,
+      "only the reasons a person can choose are accepted")
+equal(command("dayline://lunch"), .startLunch, "lunch")
+equal(command("dayline://focus"), .focus(minutes: 60), "focus defaults to an hour")
+equal(command("dayline://focus?minutes=25"), .focus(minutes: 25), "focus with a length")
+equal(command("dayline://focus/off"), .endFocus, "focus off")
+equal(command("dayline://start-day"), .startDay, "start day")
+equal(command("dayline://end-day"), .endDay, "end day")
+equal(command("dayline://journal"), .journal(text: nil), "journal opens")
+equal(command("dayline://journal?text=Shipped%20it"), .journal(text: "Shipped it"), "journal text is decoded")
+equal(command("dayline://journal?text=%20%20"), .journal(text: nil), "blank text is just the journal")
+if case .journal(let longText)? = command("dayline://journal?text=" + String(repeating: "a", count: 9000)) {
+    equal(longText?.count, DaylineCommand.journalTextLimit, "journal text from a link is capped")
+} else {
+    check(false, "a long journal link still parses")
+}
+equal(command("dayline://checkin"), .checkIn, "check-in")
+equal(command("dayline://reflect"), .reflect, "reflect")
+equal(command("dayline://open/patterns"), .open(.patterns), "open a screen")
+check(command("dayline://open/nowhere") == nil && command("dayline://open") == nil, "open needs a known screen")
+equal(command(LunchHold.marker), .open(.calendarSettings), "a lunch hold's link leads to its setting")
+check(command("https://example.com/break") == nil, "another scheme is not a command")
+check(command("dayline://delete-everything") == nil && command("dayline://") == nil,
+      "unknown and empty links do nothing")
+check(DaylineCommand.examples.allSatisfy { command($0.url) != nil }, "every documented link parses")
+
+// MARK: - Appearance
+
+check(AppSettings().appearance == .system, "appearance follows macOS until changed")
+equal((try? JSONDecoder().decode(AppSettings.self, from: Data(#"{"appearance":"dark"}"#.utf8)))?.appearance,
+      .dark, "a chosen appearance is restored")
+equal((try? JSONDecoder().decode(AppSettings.self, from: Data(#"{"appearance":"sepia"}"#.utf8)))?.appearance,
+      .system, "an unknown appearance falls back to the system")
+
+// MARK: - Travel and time zones
+
+var tokyo = Calendar(identifier: .gregorian)
+tokyo.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+var honolulu = Calendar(identifier: .gregorian)
+honolulu.timeZone = TimeZone(identifier: "Pacific/Honolulu")!
+
+// An evening entry written at home keeps its day after flying east.
+let eveningEntry = JournalEntry(at: at("2026-11-26", 20), kind: .reflection, text: "home")
+let eveningCheckIn = CheckIn(at: at("2026-11-26", 20), energy: 3, mood: 3, word: "Calm", source: .reflection)
+equal(eveningEntry.dayKey, "2026-11-26", "a journal entry records the day it was written on")
+equal(DayKey.make(eveningEntry.at, calendar: tokyo), "2026-11-27",
+      "the same instant is already tomorrow in Tokyo")
+var travelState = AppState(settings: settings)
+travelState.journal = [eveningEntry]
+travelState.checkIns = [eveningCheckIn]
+equal(travelState.journal(on: "2026-11-26").count, 1, "the entry is found on the day it was lived")
+equal(Summarizer.Index(state: travelState).checkIns["2026-11-26"]?.count, 1,
+      "summaries group by the recorded day, not by the current zone")
+let travelRoundTrip = try? JSONDecoder().decode(JournalEntry.self, from: JSONEncoder().encode(eveningEntry))
+equal(travelRoundTrip?.dayKey, "2026-11-26", "the recorded day survives a save")
+var legacyEntry = jsonObject(eveningEntry)
+legacyEntry.removeValue(forKey: "dayKey")
+let legacyDecoded = (try? JSONSerialization.data(withJSONObject: legacyEntry))
+    .flatMap { try? isoDecoder.decode(JournalEntry.self, from: $0) }
+equal(legacyDecoded?.dayKey, "2026-11-26", "an older record takes its day from its time once, on load")
+equal(JournalEntry(at: at("2026-11-27", 9), kind: .reflection, text: "about yesterday",
+                   dayKey: "2026-11-26").dayKey,
+      "2026-11-26", "a reflection can name the day it is about")
+
+var zoneState = AppState(settings: settings)
+equal(Travel.reconcile(state: &zoneState, zoneID: "Europe/Prague", now: at("2026-11-27", 9), calendar: cal),
+      .firstSeen, "the first zone seen is only recorded")
+equal(Travel.reconcile(state: &zoneState, zoneID: "Europe/Prague", now: at("2026-11-27", 10), calendar: cal),
+      .unchanged, "the same zone again changes nothing")
+
+// East: the running day's date is now in the past. Nothing to repair.
+var eastState = AppState(settings: settings)
+eastState.lastTimeZoneID = "Europe/Prague"
+eastState.days = [makeDay("2026-11-27")]
+equal(Travel.reconcile(state: &eastState, zoneID: "Asia/Tokyo", now: at("2026-11-27", 18), calendar: tokyo),
+      .changed(from: "Europe/Prague", to: "Asia/Tokyo", movedDay: nil),
+      "flying east leaves the day where it was lived")
+equal(eastState.days.map(\.dayKey), ["2026-11-27"], "and its record keeps its date")
+equal(eastState.lastTimeZoneID, "Asia/Tokyo", "the new zone is remembered")
+
+// West across the date line: today's work is filed under a date that has not come yet.
+var westState = AppState(settings: settings)
+westState.lastTimeZoneID = "Asia/Tokyo"
+var westDay = makeDay("2026-11-27", startHour: 0)   // 09:00 Tokyo is 00:00 UTC
+westDay.seatedMinutes = 40
+westState.days = [westDay]
+westState.breaks = [habitDone(.standingBlock, "2026-11-27", 1, minutes: 30)]
+westState.checkIns = [CheckIn(at: at("2026-11-27", 0, 5), energy: 3, mood: 3, word: "Calm",
+                              source: .morning, dayKey: "2026-11-27")]
+let westNow = at("2026-11-27", 3)                    // 17:00 on the 26th in Honolulu
+equal(DayKey.make(westNow, calendar: honolulu), "2026-11-26", "in Honolulu it is still yesterday")
+equal(Travel.reconcile(state: &westState, zoneID: "Pacific/Honolulu", now: westNow, calendar: honolulu),
+      .changed(from: "Asia/Tokyo", to: "Pacific/Honolulu", movedDay: "2026-11-27"),
+      "a day ahead of the clock is carried to the local date")
+equal(westState.days.map(\.dayKey), ["2026-11-26"], "the workday now sits on the local date")
+check(westState.days.first?.isRunning == true, "and it is still running")
+equal(westState.days.first?.seatedMinutes, 40, "with its seated clock")
+equal(westState.days.first?.standingMinutes, 30, "and its standing minutes")
+equal(westState.breaks.first?.dayKey, "2026-11-26", "its activities move with it")
+equal(westState.checkIns.first?.dayKey, "2026-11-26", "and so do its check-ins")
+
+// The same move when the local date already has a finished record: one day, joined.
+var joinState = AppState(settings: settings)
+joinState.lastTimeZoneID = "Asia/Tokyo"
+var earlier = WorkDay(dayKey: "2026-11-26", date: day("2026-11-26"), targets: settings.targets)
+earlier.start = at("2026-11-26", 20)
+earlier.end = at("2026-11-26", 22)
+earlier.longestSeatedMinutes = 90
+joinState.days = [earlier, westDay]
+joinState.breaks = [habitDone(.standingBlock, "2026-11-26", 21, minutes: 20),
+                    habitDone(.standingBlock, "2026-11-27", 1, minutes: 30)]
+_ = Travel.reconcile(state: &joinState, zoneID: "Pacific/Honolulu", now: westNow, calendar: honolulu)
+equal(joinState.days.count, 1, "two records for one local date become one")
+equal(joinState.days.first?.start, at("2026-11-26", 20), "the earlier start wins")
+check(joinState.days.first?.isRunning == true, "the joined day is open again")
+equal(joinState.days.first?.standingMinutes, 50, "and its totals are rebuilt from both sets of activities")
+equal(joinState.days.first?.longestSeatedMinutes, 90, "the longest seated stretch is the longer of the two")
+
+let travelMessage = Travel.message(.changed(from: "Europe/Prague", to: "America/New_York", movedDay: nil),
+                                   settings: settings, now: at("2026-11-27", 12), calendar: cal)
+check(travelMessage?.hasPrefix("Time zone changed to New York. Work hours now run") == true,
+      "the toast names the place and the local hours")
+check(Travel.message(.unchanged, settings: settings, now: at("2026-11-27", 12), calendar: cal) == nil,
+      "no message without a change")
 
 // MARK: - Result
 

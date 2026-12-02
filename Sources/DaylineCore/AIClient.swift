@@ -341,6 +341,65 @@ public enum AIPrompt {
         """
     }
 
+    // MARK: Reflection paragraph
+
+    public static func reflectionSystem() -> String {
+        return """
+        You are the reflective voice inside Dayline, a personal workday coach. The person has just \
+        closed their workday and written an end-of-day reflection. You get that one day's numbers \
+        and, if they allow it, what they wrote.
+
+        Write one paragraph of 3 to 5 sentences, addressed to them as "you", that reads the day back: \
+        what the day was like, how what they reported fits or contrasts with the numbers, and one \
+        thing worth carrying into tomorrow.
+
+        Rules:
+        - Only use what is in the data. Do not invent events, feelings or causes.
+        - No praise, no moralising, no medical advice, no productivity clichés.
+        - Plain language. No emojis, no headings, no lists, no markdown, no quotation marks around the paragraph.
+        - Answer with the paragraph only.
+        """
+    }
+
+    /// The same one-line-per-day dataset as an insight, for a single day, so
+    /// the journal and calendar-title toggles apply here unchanged.
+    public static func reflectionUserMessage(state: AppState, dayKey: String) -> String {
+        let date = DayKey.date(from: dayKey) ?? Date()
+        let period = InsightPeriod(start: date, end: date, label: "Day " + dayKey)
+        return """
+        Here is my day.
+
+        \(dataset(state: state, period: period))
+
+        Write the paragraph described in the system prompt.
+        """
+    }
+
+    /// Models add quotes, a label or line breaks however firmly they are told
+    /// not to. One paragraph, bounded, or nothing.
+    public static func cleanParagraph(_ raw: String, limit: Int = 900) -> String? {
+        var text = raw.replacingOccurrences(of: "\r", with: "\n")
+            .split(separator: "\n", omittingEmptySubsequences: true)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") && !$0.hasPrefix("```") }
+            .joined(separator: " ")
+        for marker in ["**", "__", "`"] {
+            text = text.replacingOccurrences(of: marker, with: "")
+        }
+        text = text.trimmingCharacters(in: CharacterSet(charactersIn: "\"“”'‘’ \t"))
+        guard text.count >= 20 else { return nil }
+        if text.count > limit {
+            let clipped = String(text.prefix(limit))
+            // Stop at the last full sentence inside the limit.
+            if let end = clipped.lastIndex(where: { ".!?".contains($0) }) {
+                text = String(clipped[...end])
+            } else {
+                text = clipped + "…"
+            }
+        }
+        return text
+    }
+
     // MARK: Break planning
 
     public static func breakSystem() -> String {
@@ -541,19 +600,26 @@ public enum AIPrompt {
 
 public final class AIClient: Sendable {
     private let transport: HTTPTransport
+    private let keyLookup: @Sendable (AIProvider) -> String?
 
-    public init(transport: HTTPTransport = URLSessionTransport()) {
+    /// `keyLookup` defaults to the Keychain. The checks pass a stub: their
+    /// binary changes with every build, so macOS would ask for the login
+    /// keychain password on each run if they read the real item.
+    public init(transport: HTTPTransport = URLSessionTransport(),
+                keyLookup: @escaping @Sendable (AIProvider) -> String? = { Keychain.get($0.keychainAccount) }) {
         self.transport = transport
+        self.keyLookup = keyLookup
     }
 
     public func apiKey(for provider: AIProvider) -> String? {
-        Keychain.get(provider.keychainAccount)
+        keyLookup(provider)
     }
 
     public func testConnection(settings: AISettings, apiKey: String) async throws -> String {
         let request = try Self.buildRequest(settings: settings, apiKey: apiKey,
                                             system: "You are a connection test.",
-                                            user: "Reply with exactly: OK")
+                                            user: "Reply with exactly: OK",
+                                            maxTokens: 64, quick: true)
         let (data, http) = try await sendWithRetry(request)
         try Self.checkHTTP(http, data: data)
         let text = try Self.extractText(provider: settings.provider, data: data)
@@ -577,6 +643,24 @@ public final class AIClient: Sendable {
         return try Self.parseInsight(text, period: period, settings: settings)
     }
 
+    /// One paragraph reading a closed day back to the person who lived it.
+    public func reflectionParagraph(state: AppState, dayKey: String) async throws -> String {
+        let settings = state.settings.ai
+        let key = apiKey(for: settings.provider) ?? ""
+        if key.isEmpty, settings.provider != .custom {
+            throw AIError.missingKey
+        }
+        let request = try Self.buildRequest(settings: settings, apiKey: key,
+                                            system: AIPrompt.reflectionSystem(),
+                                            user: AIPrompt.reflectionUserMessage(state: state, dayKey: dayKey),
+                                            maxTokens: 400, timeout: 60)
+        let (data, http) = try await sendWithRetry(request)
+        try Self.checkHTTP(http, data: data)
+        let text = try Self.extractText(provider: settings.provider, data: data)
+        guard let paragraph = AIPrompt.cleanParagraph(text) else { throw AIError.empty }
+        return paragraph
+    }
+
     /// Asks for today's break plan and validates it. An answer with no usable
     /// item comes back as a plan with an empty `items` array; the caller records
     /// that as `.empty` rather than retrying.
@@ -592,7 +676,7 @@ public final class AIClient: Sendable {
                                             user: AIPrompt.breakUserMessage(state: state, now: now,
                                                                             plan: plan, health: health),
                                             maxTokens: 1400, timeout: 90,
-                                            model: settings.effectivePlanningModel)
+                                            model: settings.effectivePlanningModel, quick: true)
         let (data, http) = try await sendWithRetry(request)
         try Self.checkHTTP(http, data: data)
         let text = try Self.extractText(provider: settings.provider, data: data)
@@ -617,7 +701,7 @@ public final class AIClient: Sendable {
                                                                             focus: focus,
                                                                             excluding: excluding),
                                             maxTokens: 600, timeout: 20,
-                                            model: settings.effectivePlanningModel)
+                                            model: settings.effectivePlanningModel, quick: true)
         let (data, http) = try await transport.send(request)
         try Self.checkHTTP(http, data: data)
         let text = try Self.extractText(provider: settings.provider, data: data)
@@ -732,7 +816,8 @@ public final class AIClient: Sendable {
     public static func buildRequest(settings: AISettings, apiKey: String,
                                     system: String, user: String,
                                     maxTokens: Int = 1400, timeout: TimeInterval = 90,
-                                    model: String? = nil) throws -> URLRequest {
+                                    model: String? = nil,
+                                    quick: Bool = false) throws -> URLRequest {
         guard let url = endpoint(for: settings) else { throw AIError.badURL }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -745,17 +830,45 @@ public final class AIClient: Sendable {
         case .anthropic:
             request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
             request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
-            payload = [
+            // Current Claude models reject sampling parameters, so none is
+            // sent. They also think before answering, and that thinking is
+            // billed against `max_tokens`: without headroom a 400-token answer
+            // would be cut off before its first word.
+            var body: [String: Any] = [
                 "model": chosenModel,
-                "max_tokens": maxTokens,
-                "temperature": 0.4,
                 "system": system,
                 "messages": [["role": "user", "content": user]],
             ]
-        case .openai, .custom:
+            if AIProvider.isLegacyAnthropicModel(chosenModel) {
+                body["max_tokens"] = maxTokens
+            } else {
+                body["max_tokens"] = maxTokens + Self.thinkingHeadroom
+                // A ranking or a connection test does not need deep thought,
+                // and the on-demand answer has a 20-second timeout.
+                if quick { body["output_config"] = ["effort": "low"] }
+            }
+            payload = body
+        case .openai:
             if !apiKey.isEmpty {
                 request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
             }
+            // OpenAI's reasoning models accept neither `max_tokens` nor a
+            // custom temperature; `max_completion_tokens` works on all of
+            // their chat models and also has to cover the reasoning.
+            payload = [
+                "model": chosenModel,
+                "max_completion_tokens": maxTokens + Self.thinkingHeadroom,
+                "messages": [
+                    ["role": "system", "content": system],
+                    ["role": "user", "content": user],
+                ],
+            ]
+        case .custom:
+            if !apiKey.isEmpty {
+                request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+            }
+            // Local and third-party servers implement the original Chat
+            // Completions shape most reliably.
             payload = [
                 "model": chosenModel,
                 "temperature": 0.4,
@@ -769,6 +882,9 @@ public final class AIClient: Sendable {
         request.httpBody = try JSONSerialization.data(withJSONObject: payload, options: [])
         return request
     }
+
+    /// Room for a model's own reasoning on top of the visible answer.
+    public static let thinkingHeadroom = 6000
 
     public static func checkHTTP(_ http: HTTPURLResponse, data: Data) throws {
         guard (200..<300).contains(http.statusCode) else {

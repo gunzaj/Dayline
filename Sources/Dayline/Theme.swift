@@ -3,70 +3,99 @@ import SwiftUI
 
 // MARK: - Hex helper
 
+extension NSColor {
+    convenience init(hex: UInt32, alpha: CGFloat = 1.0) {
+        self.init(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255.0,
+                  green: CGFloat((hex >> 8) & 0xFF) / 255.0,
+                  blue: CGFloat(hex & 0xFF) / 255.0,
+                  alpha: alpha)
+    }
+
+    /// One colour with a light and a dark value. AppKit resolves it against
+    /// the appearance of whatever is drawing, so a window pinned to Light and
+    /// a popover following the system each get the right one.
+    static func dayline(light: UInt32, dark: UInt32) -> NSColor {
+        NSColor(name: nil) { appearance in
+            let isDark = appearance.bestMatch(from: [.aqua, .darkAqua, .vibrantLight, .vibrantDark])
+                .map { $0 == .darkAqua || $0 == .vibrantDark } ?? false
+            return NSColor(hex: isDark ? dark : light)
+        }
+    }
+}
+
 extension Color {
-    /// Creates a color from a 6-digit hex value, e.g. Color(hex: 0xF27D16).
+    /// Creates a fixed color from a 6-digit hex value, e.g. Color(hex: 0xF27D16).
     init(hex: UInt32, opacity: Double = 1.0) {
         let r = Double((hex >> 16) & 0xFF) / 255.0
         let g = Double((hex >> 8) & 0xFF) / 255.0
         let b = Double(hex & 0xFF) / 255.0
         self.init(.sRGB, red: r, green: g, blue: b, opacity: opacity)
     }
+
+    /// A token that follows the window's appearance.
+    init(light: UInt32, dark: UInt32) {
+        self.init(nsColor: .dayline(light: light, dark: dark))
+    }
 }
 
 // MARK: - Dayline color tokens
 
+// Light is warm paper; dark is the same paper in a dim room: warm near-black
+// surfaces, the same hues lifted far enough to read on them. Every view takes
+// its colours from here, so nothing else has to know which mode it is in.
 extension Color {
     // Surfaces
-    static let bgCanvas            = Color(hex: 0xFAF9F6)
-    static let bgSidebar           = Color(hex: 0xF4F2EC)
-    static let bgTitlebar          = Color(hex: 0xF7F5F0)
-    static let bgCard              = Color(hex: 0xFFFFFF)
-    static let bgInput             = Color(hex: 0xFAF9F6)
-    static let borderHairline      = Color(hex: 0xE8E5DE)
-    static let borderStrong        = Color(hex: 0xD8D3C8)
+    static let bgCanvas            = Color(light: 0xFAF9F6, dark: 0x1A1917)
+    static let bgSidebar           = Color(light: 0xF4F2EC, dark: 0x151412)
+    static let bgTitlebar          = Color(light: 0xF7F5F0, dark: 0x1E1D1A)
+    static let bgCard              = Color(light: 0xFFFFFF, dark: 0x24221F)
+    static let bgInput             = Color(light: 0xFAF9F6, dark: 0x1C1B18)
+    static let borderHairline      = Color(light: 0xE8E5DE, dark: 0x35322D)
+    static let borderStrong        = Color(light: 0xD8D3C8, dark: 0x4A463F)
 
     // Text
-    static let textPrimary         = Color(hex: 0x14213D)
-    static let textSecondary       = Color(hex: 0x5C677D)
-    static let textMuted           = Color(hex: 0x66707F)
+    static let textPrimary         = Color(light: 0x14213D, dark: 0xF2EFE8)
+    static let textSecondary       = Color(light: 0x5C677D, dark: 0xA9A397)
+    static let textMuted           = Color(light: 0x66707F, dark: 0x9A9488)
     static let textOnAccent        = Color(hex: 0xFFFFFF)
-    static let textCallout         = Color(hex: 0x4A5568)
+    static let textCallout         = Color(light: 0x4A5568, dark: 0xC9C3B8)
 
     // Primary action: Sun Orange. `accentAction` carries white labels at AA
-    // contrast; `accentPrimary` stays for fills, progress and due markers.
-    static let accentPrimary       = Color(hex: 0xF27D16)
-    static let accentPrimaryHover  = Color(hex: 0xD96B0B)
+    // contrast in both modes; `accentPrimary` stays for fills, progress and
+    // due markers, and `accentText` is the orange that reads as text.
+    static let accentPrimary       = Color(light: 0xF27D16, dark: 0xF58A2A)
+    static let accentPrimaryHover  = Color(light: 0xD96B0B, dark: 0xFF9A3D)
     static let accentAction        = Color(hex: 0xB85C00)
-    static let accentActionHover   = Color(hex: 0xA85000)
-    static let accentText          = Color(hex: 0xA85000)
-    static let accentPrimaryTint   = Color(hex: 0xFFF3E6)
-    static let accentPrimaryBorder = Color(hex: 0xFAD7B3)
+    static let accentActionHover   = Color(light: 0xA85000, dark: 0xCB6A08)
+    static let accentText          = Color(light: 0xA85000, dark: 0xFFA95C)
+    static let accentPrimaryTint   = Color(light: 0xFFF3E6, dark: 0x3A2814)
+    static let accentPrimaryBorder = Color(light: 0xFAD7B3, dark: 0x6B4520)
 
     // Positive / active / calm: Sage Emerald
-    static let semanticCalm        = Color(hex: 0x2E8B6E)
-    static let semanticCalmHover   = Color(hex: 0x247158)
-    static let semanticCalmTint    = Color(hex: 0xEAF6F1)
-    static let semanticCalmText    = Color(hex: 0x1F6B53)
-    static let semanticCalmBorder  = Color(hex: 0xC5E5D9)
+    static let semanticCalm        = Color(light: 0x2E8B6E, dark: 0x3DAA88)
+    static let semanticCalmHover   = Color(light: 0x247158, dark: 0x4FBF9B)
+    static let semanticCalmTint    = Color(light: 0xEAF6F1, dark: 0x16302A)
+    static let semanticCalmText    = Color(light: 0x1F6B53, dark: 0x7FD6B8)
+    static let semanticCalmBorder  = Color(light: 0xC5E5D9, dark: 0x285A4C)
 
     // Caution / snooze / info: Warm Amber
-    static let semanticWarm        = Color(hex: 0xE09F3E)
-    static let semanticWarmText    = Color(hex: 0x8F5A0B)
-    static let semanticWarmTint    = Color(hex: 0xFDF6E7)
-    static let semanticWarmBorder  = Color(hex: 0xECDAB4)
+    static let semanticWarm        = Color(light: 0xE09F3E, dark: 0xE8AE55)
+    static let semanticWarmText    = Color(light: 0x8F5A0B, dark: 0xF0C272)
+    static let semanticWarmTint    = Color(light: 0xFDF6E7, dark: 0x352A14)
+    static let semanticWarmBorder  = Color(light: 0xECDAB4, dark: 0x6A5424)
 
     // Destructive / skip / high stress: Muted Terracotta
-    static let semanticAlert       = Color(hex: 0xC85A4A)
-    static let semanticAlertHover  = Color(hex: 0xB04A3B)
-    static let semanticAlertTint   = Color(hex: 0xFBECE9)
-    static let semanticAlertBorder = Color(hex: 0xEFC6BF)
+    static let semanticAlert       = Color(light: 0xC85A4A, dark: 0xE07A6A)
+    static let semanticAlertHover  = Color(light: 0xB04A3B, dark: 0xEE8E7F)
+    static let semanticAlertTint   = Color(light: 0xFBECE9, dark: 0x3A1F1B)
+    static let semanticAlertBorder = Color(light: 0xEFC6BF, dark: 0x6E352D)
 
     // Neutral / drained: Slate Blue
-    static let semanticCool        = Color(hex: 0x5B7FA6)
-    static let semanticCoolTint    = Color(hex: 0xEEF3F8)
+    static let semanticCool        = Color(light: 0x5B7FA6, dark: 0x7FA3CC)
+    static let semanticCoolTint    = Color(light: 0xEEF3F8, dark: 0x1D2A38)
 
     // Charts
-    static let chartMeetingBand    = Color(hex: 0xEFECE5)
+    static let chartMeetingBand    = Color(light: 0xEFECE5, dark: 0x2C2A26)
     static let chartStress         = Color.semanticAlert
     static let chartBodyBattery    = Color.semanticCalm
     static let chartBreakMarker    = Color.accentPrimary
@@ -75,15 +104,15 @@ extension Color {
 // MARK: - AppKit bridge
 
 extension NSColor {
-    static let daylineCanvas   = NSColor(Color.bgCanvas)
-    static let daylineSidebar  = NSColor(Color.bgSidebar)
-    static let daylineCard     = NSColor(Color.bgCard)
-    static let daylineHairline = NSColor(Color.borderHairline)
-    static let daylineAccent   = NSColor(Color.accentPrimary)
-    static let daylineCalm     = NSColor(Color.semanticCalm)
-    static let daylineWarm     = NSColor(Color.semanticWarm)
-    static let daylineAlert    = NSColor(Color.semanticAlert)
-    static let daylineInk      = NSColor(Color.textPrimary)
+    static let daylineCanvas   = NSColor.dayline(light: 0xFAF9F6, dark: 0x1A1917)
+    static let daylineSidebar  = NSColor.dayline(light: 0xF4F2EC, dark: 0x151412)
+    static let daylineCard     = NSColor.dayline(light: 0xFFFFFF, dark: 0x24221F)
+    static let daylineHairline = NSColor.dayline(light: 0xE8E5DE, dark: 0x35322D)
+    static let daylineAccent   = NSColor.dayline(light: 0xF27D16, dark: 0xF58A2A)
+    static let daylineCalm     = NSColor.dayline(light: 0x2E8B6E, dark: 0x3DAA88)
+    static let daylineWarm     = NSColor.dayline(light: 0xE09F3E, dark: 0xE8AE55)
+    static let daylineAlert    = NSColor.dayline(light: 0xC85A4A, dark: 0xE07A6A)
+    static let daylineInk      = NSColor.dayline(light: 0x14213D, dark: 0xF2EFE8)
 }
 
 // MARK: - Mood & Energy grid
@@ -91,10 +120,15 @@ extension NSColor {
 enum MoodGrid {
     /// Rows top to bottom = energy 4 (high) to 1 (low).
     /// Columns left to right = mood 1 (unpleasant) to 4 (pleasant).
+    /// The corners keep their colour in both modes. The four tiles around the
+    /// centre are pale on paper; in dark mode a pale tile would be the
+    /// brightest thing on screen, so they become the same hue, dimmed.
     static let colors: [[Color]] = [
         [Color(hex: 0xC85A4A), Color(hex: 0xDC8275), Color(hex: 0xF6A254), Color(hex: 0xF27D16)], // energy 4
-        [Color(hex: 0xDC8275), Color(hex: 0xF2C9C3), Color(hex: 0xFCE0C2), Color(hex: 0xF6A254)], // energy 3
-        [Color(hex: 0x83A2C2), Color(hex: 0xD2DFEC), Color(hex: 0xC7E5DA), Color(hex: 0x5EA890)], // energy 2
+        [Color(hex: 0xDC8275), Color(light: 0xF2C9C3, dark: 0x7A4038),
+         Color(light: 0xFCE0C2, dark: 0x82592A), Color(hex: 0xF6A254)],                            // energy 3
+        [Color(hex: 0x83A2C2), Color(light: 0xD2DFEC, dark: 0x384F69),
+         Color(light: 0xC7E5DA, dark: 0x2F5A4D), Color(hex: 0x5EA890)],                            // energy 2
         [Color(hex: 0x5B7FA6), Color(hex: 0x83A2C2), Color(hex: 0x5EA890), Color(hex: 0x2E8B6E)], // energy 1
     ]
 
@@ -207,8 +241,9 @@ struct CategoryPill: View {
 extension View {
     /// Apply once at the root of every window, popover and overlay.
     func daylineTheme() -> some View {
+        // No colour scheme is forced here. The window's own appearance decides,
+        // and every token above resolves against it.
         self
-            .preferredColorScheme(.light)
             .tint(Color.semanticCalm)
             .foregroundStyle(Color.textPrimary)
             .background(Color.bgCanvas)

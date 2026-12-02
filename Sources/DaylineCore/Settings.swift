@@ -61,10 +61,30 @@ public enum AIProvider: String, Codable, CaseIterable, Identifiable, Sendable {
 
     public var defaultModel: String {
         switch self {
-        case .anthropic: return "claude-sonnet-4-5"
-        case .openai: return "gpt-4o-mini"
+        case .anthropic: return "claude-opus-5-5"
+        case .openai: return "gpt-5-mini"
         case .custom: return ""
         }
+    }
+
+    /// Defaults shipped by earlier builds. A stored model equal to one of
+    /// these was never chosen by the user, so it follows the default forward.
+    public var retiredDefaultModels: [String] {
+        switch self {
+        case .anthropic: return ["claude-sonnet-4-5"]
+        case .openai: return ["gpt-4o-mini"]
+        case .custom: return []
+        }
+    }
+
+    /// Anthropic models from before adaptive thinking and `effort`. They get
+    /// the plain request; everything newer thinks before it answers.
+    public static func isLegacyAnthropicModel(_ model: String) -> Bool {
+        let id = model.lowercased()
+        let prefixes = ["claude-2", "claude-instant", "claude-3", "claude-sonnet-4-0", "claude-opus-4-0",
+                        "claude-sonnet-4-2025", "claude-opus-4-2025", "claude-opus-4-1",
+                        "claude-sonnet-4-5", "claude-haiku-4-5"]
+        return prefixes.contains { id.hasPrefix($0) }
     }
 
     public var keychainAccount: String { "ai." + rawValue + ".key" }
@@ -83,8 +103,8 @@ public struct AISettings: Codable, Equatable, Sendable {
     public var breakPlanning: Bool = false
     /// The popover's on-demand button. Gated by `breakPlanning`.
     public var onDemandBreakAdvice: Bool = true
-    /// Rollout flag with no UI: shadow mode requests and shows plans but the
-    /// engine keeps choosing its own exercise.
+    /// Off is shadow mode: plans are requested and shown, but the engine keeps
+    /// choosing its own exercise. Settings → AI switches it on.
     public var applyBreakPlan: Bool = false
     /// Empty means "same as `model`". A short ranking task can use a smaller
     /// model than the weekly insight.
@@ -187,6 +207,21 @@ public struct HotkeySetting: Codable, Equatable, Sendable {
     }
 }
 
+/// Which look the windows take. The menu bar item always follows the menu bar.
+public enum AppearanceMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case system, light, dark
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .system: return "System"
+        case .light: return "Light"
+        case .dark: return "Dark"
+        }
+    }
+}
+
 // MARK: - Settings
 
 public struct AppSettings: Codable, Equatable, Sendable {
@@ -229,6 +264,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var extendWorkMinutes: Int = 30
     /// How long before the lunch window the reminder appears.
     public var lunchReminderMinutes: Int = 10
+    /// Let the last four weeks of taken and skipped breaks reorder exercises
+    /// and space out breaks in hours that are usually skipped as busy.
+    public var adaptToHabits: Bool = true
 
     // Equipment and exercises
     public var equipment: [Equipment] = Equipment.defaults
@@ -242,6 +280,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// marker, because an empty list would silently turn everything back on.
     public var selectedCalendarIDs: [String] = []
     public var calendarAccessRequested: Bool = false
+    /// Keep a busy "Lunch" event in the calendar so others see the time as
+    /// taken. Off by default: it is the only thing Dayline writes anywhere.
+    public var lunchHoldEnabled: Bool = false
+    /// The calendar the holds are written to. Empty means none chosen yet,
+    /// and nothing is written.
+    public var lunchHoldCalendarID: String = ""
 
     /// A calendar identifier that cannot exist, used for an explicit "none".
     public static let noCalendarsID = "\u{0000}none"
@@ -280,6 +324,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var sounds: Bool = true
     public var showDemoData: Bool = false
     public var breathingSound: Bool = true
+    public var appearance: AppearanceMode = .system
     public var hasCompletedOnboarding: Bool = false
     public var breakHotkey: HotkeySetting = .breakDefault
 
@@ -442,13 +487,14 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case escalationNotificationAfter, escalationOverlayAfter, snoozeLimit, snoozeMinutes
         case micIgnoreBundleIDs, openMicCapMinutes, pauseOnMedia, focusLengths
         case compactSessions, standingLeadMinutes, extendWorkMinutes, lunchReminderMinutes
+        case adaptToHabits
         case equipment, customEquipment, disabledExerciseIDs, exerciseCustomizations
-        case selectedCalendarIDs, calendarAccessRequested
+        case selectedCalendarIDs, calendarAccessRequested, lunchHoldEnabled, lunchHoldCalendarID
         case longMeetingMinutes, backToBackMinutes, standingRules, ignoreAllDay
         case meetingWarningHours, meetingWarningLoadPercent
         case meetingCountDetectedCalls, meetingMinimumCallMinutes
         case checkInMorning, checkInAfterLunch, checkInEndOfDay, prompts, hotkey, lastExportFolder
-        case ai, garmin, launchAtLogin, sounds, showDemoData, breathingSound
+        case ai, garmin, launchAtLogin, sounds, showDemoData, breathingSound, appearance
         case hasCompletedOnboarding, breakHotkey
     }
 
@@ -509,6 +555,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         standingLeadMinutes = (try? c.decode(Int.self, forKey: .standingLeadMinutes)) ?? d.standingLeadMinutes
         extendWorkMinutes = (try? c.decode(Int.self, forKey: .extendWorkMinutes)) ?? d.extendWorkMinutes
         lunchReminderMinutes = (try? c.decode(Int.self, forKey: .lunchReminderMinutes)) ?? d.lunchReminderMinutes
+        adaptToHabits = (try? c.decode(Bool.self, forKey: .adaptToHabits)) ?? d.adaptToHabits
         equipment = lossy(Equipment.self, .equipment, fallback: d.equipment)
         customEquipment = lossy(CustomEquipment.self, .customEquipment, fallback: d.customEquipment)
         disabledExerciseIDs = lossy(String.self, .disabledExerciseIDs, fallback: d.disabledExerciseIDs)
@@ -526,6 +573,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
             selectedCalendarIDs = cleanCalendars
         }
         calendarAccessRequested = (try? c.decode(Bool.self, forKey: .calendarAccessRequested)) ?? d.calendarAccessRequested
+        lunchHoldEnabled = (try? c.decode(Bool.self, forKey: .lunchHoldEnabled)) ?? d.lunchHoldEnabled
+        lunchHoldCalendarID = (try? c.decode(String.self, forKey: .lunchHoldCalendarID)) ?? d.lunchHoldCalendarID
         longMeetingMinutes = (try? c.decode(Int.self, forKey: .longMeetingMinutes)) ?? d.longMeetingMinutes
         backToBackMinutes = (try? c.decode(Int.self, forKey: .backToBackMinutes)) ?? d.backToBackMinutes
         standingRules = lossy(StandingRule.self, .standingRules, fallback: d.standingRules)
@@ -546,6 +595,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         sounds = (try? c.decode(Bool.self, forKey: .sounds)) ?? d.sounds
         showDemoData = (try? c.decode(Bool.self, forKey: .showDemoData)) ?? d.showDemoData
         breathingSound = (try? c.decode(Bool.self, forKey: .breathingSound)) ?? d.breathingSound
+        appearance = (try? c.decode(AppearanceMode.self, forKey: .appearance)) ?? d.appearance
         hasCompletedOnboarding = (try? c.decode(Bool.self, forKey: .hasCompletedOnboarding)) ?? d.hasCompletedOnboarding
         breakHotkey = (try? c.decode(HotkeySetting.self, forKey: .breakHotkey)) ?? d.breakHotkey
     }
@@ -558,6 +608,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         var s = d
         s.provider = (try? c.decode(AIProvider.self, forKey: DynamicKey("provider"))) ?? d.provider
         s.model = (try? c.decode(String.self, forKey: DynamicKey("model"))) ?? d.model
+        if s.provider.retiredDefaultModels.contains(s.model) {
+            s.model = s.provider.defaultModel
+        }
         s.baseURL = (try? c.decode(String.self, forKey: DynamicKey("baseURL"))) ?? d.baseURL
         s.shareJournalText = (try? c.decode(Bool.self, forKey: DynamicKey("shareJournalText"))) ?? d.shareJournalText
         s.shareCalendarTitles = (try? c.decode(Bool.self, forKey: DynamicKey("shareCalendarTitles"))) ?? d.shareCalendarTitles

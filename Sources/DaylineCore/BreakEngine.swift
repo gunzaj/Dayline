@@ -129,12 +129,20 @@ public struct BreakDecision: Equatable, Sendable {
 
 public enum BreakEngine {
 
-    public static func interval(_ settings: AppSettings, health: HealthSnapshot) -> Int {
+    /// `habits` and `at` are optional context: in an hour the user usually
+    /// skips as busy, the interval stretches to its upper end. A measurement
+    /// that asks for more movement still wins.
+    public static func interval(_ settings: AppSettings, health: HealthSnapshot,
+                                habits: BreakHabits = .none, at date: Date? = nil,
+                                calendar: Calendar = .current) -> Int {
         let lo = max(20, min(settings.moveIntervalMin, settings.moveIntervalMax))
         let hi = max(lo, settings.moveIntervalMax)
         if let stress = health.stress, stress >= settings.garmin.stressHigh + 15 { return lo }
         if let battery = health.bodyBattery, battery < settings.garmin.batteryLow { return lo }
         if let sleep = health.sleepScore, settings.garmin.useSleepAndHRV, sleep < 65 { return lo }
+        if settings.adaptToHabits, let date, habits.isBusyHour(at: date, calendar: calendar) {
+            return hi
+        }
         if let sleep = health.sleepScore, settings.garmin.useSleepAndHRV, sleep >= 85,
            let battery = health.bodyBattery, battery >= 60 {
             return hi
@@ -147,6 +155,7 @@ public enum BreakEngine {
                               settings: AppSettings,
                               plan: DayPlan?,
                               breakPlan: BreakPlan? = nil,
+                              habits: BreakHabits = .none,
                               health: HealthSnapshot,
                               media: MediaState,
                               activeBreak: Bool,
@@ -312,7 +321,8 @@ public enum BreakEngine {
             }
         }
 
-        let seatedInterval = interval(settings, health: health)
+        let seatedInterval = interval(settings, health: health, habits: habits, at: now,
+                                      calendar: calendar)
 
         var dueAt: Date?
         var reason: BreakReason = .none
@@ -423,7 +433,7 @@ public enum BreakEngine {
                                                    settings: settings, now: now)
         let choice = chooseExercise(now: now, day: day, settings: settings, health: health,
                                     gapMinutes: gapMinutes, lunchDue: lunchDue,
-                                    planPreference: planPreference)
+                                    planPreference: planPreference, habits: habits)
         decision.exercise = choice.exercise
         decision.kind = choice.exercise?.kind
         decision.isPlanned = choice.planItem != nil
@@ -464,7 +474,11 @@ public enum BreakEngine {
     public static func chooseExercise(now: Date, day: WorkDay, settings: AppSettings,
                                       health: HealthSnapshot, gapMinutes: Int,
                                       lunchDue: Bool,
-                                      planPreference: BreakPlanItem? = nil) -> Choice {
+                                      planPreference: BreakPlanItem? = nil,
+                                      habits: BreakHabits = .none) -> Choice {
+        // Habits only reorder the choices that are a matter of taste. Lunch,
+        // stress and the standing target are decided by what was measured.
+        let habits = settings.adaptToHabits ? habits : .none
         let candidates = ExerciseLibrary.available(settings: settings)
         let gap = max(0, gapMinutes)
         let lastKind = day.lastBreakKind
@@ -521,7 +535,7 @@ public enum BreakEngine {
             if gap >= 5, let ex = pick([.matMobility], minGap: 5) {
                 return Choice(exercise: ex, reason: lowReason, microBreak: false)
             }
-            if let ex = pick([.standUpStretch, .boxBreathing], minGap: 2) {
+            if let ex = pick(habits.ordered([.standUpStretch, .boxBreathing]), minGap: 2) {
                 return Choice(exercise: ex, reason: lowReason, microBreak: false)
             }
         }
@@ -537,7 +551,7 @@ public enum BreakEngine {
            let ex = pick([.standingBlock], minGap: 30) {
             return Choice(exercise: ex, reason: .standingBehind, microBreak: false)
         }
-        let normal: [BreakKind] = [.squats, .gripSets, .balanceBoard, .custom, .standUpStretch, .boxBreathing]
+        let normal = habits.ordered([.squats, .gripSets, .balanceBoard, .custom, .standUpStretch, .boxBreathing])
         if let ex = pick(normal, minGap: 2) {
             return Choice(exercise: ex, reason: .seated(day.seatedMinutes), microBreak: gap < 5)
         }

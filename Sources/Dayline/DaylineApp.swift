@@ -36,9 +36,9 @@ struct DaylineApp {
         }
         let delegate = AppDelegate()
         app.delegate = delegate
-        // Dayline is light mode only, but that is set per window and popover,
-        // not on the app: an app-wide aqua appearance also reaches the status
-        // item and paints it black on a dark menu bar.
+        // Light, dark or system is set per window and popover, never on the
+        // app: an app-wide appearance also reaches the status item and paints
+        // it for the wrong menu bar.
         app.run()
         SingleInstance.release()
     }
@@ -94,6 +94,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
                 self?.handleShow(show)
             }
+        }
+    }
+
+    /// `dayline://` links from Shortcuts, Raycast, a Stream Deck or `open`.
+    /// Nothing runs before onboarding is finished, and an unknown link is
+    /// ignored rather than guessed at.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard model.onboardingStep == nil else { return }
+        for url in urls {
+            guard let command = DaylineCommand(url: url) else {
+                model.toast = "Dayline did not recognise that link."
+                continue
+            }
+            model.perform(command)
         }
     }
 
@@ -221,7 +235,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         popover.behavior = .transient
         popover.animates = true
         popover.delegate = self
-        popover.appearance = NSAppearance(named: .aqua)
+        popover.appearance = preferredAppearance
         let host = NSHostingController(rootView: PopoverView().environmentObject(model).daylineTheme())
         host.view.frame = NSRect(x: 0, y: 0, width: 392, height: 640)
         popover.contentSize = NSSize(width: 392, height: 640)
@@ -512,6 +526,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         model.onDecisionChanged = { [weak self] in
             self?.updateStatusItem()
         }
+        model.onAppearanceChanged = { [weak self] in
+            self?.applyAppearance()
+        }
         model.onMeetingLoadChanged = { [weak self] in
             self?.updateStatusItem()
         }
@@ -549,6 +566,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         case "summaries": show(.summaries)
         case "year": model.summaryTab = .year; show(.summaries)
         case "week": model.summaryTab = .week; show(.summaries)
+        case "patterns": model.summaryTab = .patterns; show(.summaries)
         case "meetings": show(.meetings)
         case "plan": show(.plan)
         case "main": show(.main)
@@ -587,6 +605,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                 try? data.write(to: URL(fileURLWithPath: path))
             }
         }
+    }
+
+    // MARK: - Appearance
+
+    /// nil follows macOS. The appearance goes on each window and the popover,
+    /// never on `NSApp`: an app-wide appearance reaches the status item too
+    /// and draws it for the wrong menu bar.
+    private var preferredAppearance: NSAppearance? {
+        switch model.settings.appearance {
+        case .system: return nil
+        case .light: return NSAppearance(named: .aqua)
+        case .dark: return NSAppearance(named: .darkAqua)
+        }
+    }
+
+    private func applyAppearance() {
+        let appearance = preferredAppearance
+        popover.appearance = appearance
+        for window in windows.values { window.appearance = appearance }
+        for window in overlayWindows { window.appearance = appearance }
     }
 
     // MARK: - Windows
@@ -663,7 +701,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         window.identifier = NSUserInterfaceItemIdentifier("dayline." + route.rawValue)
         window.minSize = NSSize(width: 480, height: 420)
         window.isReleasedWhenClosed = false
-        window.appearance = NSAppearance(named: .aqua)
+        window.appearance = preferredAppearance
         window.backgroundColor = NSColor.daylineCanvas
         window.titlebarAppearsTransparent = false
         return window
@@ -738,7 +776,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                                        backing: .buffered, defer: false)
             window.isOpaque = false
             window.isReleasedWhenClosed = false
-            window.appearance = NSAppearance(named: .aqua)
+            window.appearance = preferredAppearance
             window.backgroundColor = .clear
             window.level = .screenSaver
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]

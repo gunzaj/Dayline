@@ -321,6 +321,8 @@ struct CalendarInfo: Identifiable, Hashable {
     var title: String
     var source: String
     var color: NSColor
+    /// False for subscribed and birthday calendars, which cannot hold a lunch.
+    var writable = true
 }
 
 @MainActor
@@ -395,9 +397,77 @@ final class CalendarService: ObservableObject {
     private func loadCalendars() {
         calendars = store.calendars(for: .event).map { cal in
             CalendarInfo(id: cal.calendarIdentifier, title: cal.title,
-                         source: cal.source.title, color: cal.color)
+                         source: cal.source.title, color: cal.color,
+                         writable: cal.allowsContentModifications)
         }.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
         lastCalendarLoad = Date()
+    }
+
+    // MARK: Lunch holds
+
+    /// The one place Dayline writes to a calendar. Every event touched here
+    /// carries the hold marker; anything else is never modified or deleted.
+    private func holdEvents(from start: Date, to end: Date) -> [EKEvent] {
+        let predicate = store.predicateForEvents(withStart: start, end: end, calendars: nil)
+        return store.events(matching: predicate).filter {
+            LunchHold.isHold(url: $0.url?.absoluteString, notes: $0.notes)
+        }
+    }
+
+    func lunchHolds(from start: Date, to end: Date) -> [LunchHold.Existing] {
+        guard authorized else { return [] }
+        return holdEvents(from: start, to: end).compactMap { event in
+            guard let id = event.eventIdentifier, let from = event.startDate, let to = event.endDate else {
+                return nil
+            }
+            return LunchHold.Existing(id: id, range: TimeRange(start: from, end: to))
+        }
+    }
+
+    /// Returns a message when something could not be written.
+    func apply(_ changes: [LunchHold.Change], calendarID: String) -> String? {
+        guard authorized, !changes.isEmpty else { return nil }
+        var failure: String?
+        for change in changes {
+            do {
+                switch change {
+                case .create(let range):
+                    guard let calendar = store.calendar(withIdentifier: calendarID),
+                          calendar.allowsContentModifications else {
+                        failure = "The calendar chosen for lunch holds is gone or read-only."
+                        continue
+                    }
+                    let event = EKEvent(eventStore: store)
+                    event.calendar = calendar
+                    event.title = LunchHold.title
+                    event.startDate = range.start
+                    event.endDate = range.end
+                    event.availability = .busy
+                    event.url = URL(string: LunchHold.marker)
+                    event.notes = LunchHold.note
+                    try store.save(event, span: .thisEvent, commit: false)
+                case .move(let id, let range):
+                    guard let event = store.event(withIdentifier: id),
+                          LunchHold.isHold(url: event.url?.absoluteString, notes: event.notes) else { continue }
+                    event.startDate = range.start
+                    event.endDate = range.end
+                    try store.save(event, span: .thisEvent, commit: false)
+                case .remove(let id):
+                    guard let event = store.event(withIdentifier: id),
+                          LunchHold.isHold(url: event.url?.absoluteString, notes: event.notes) else { continue }
+                    try store.remove(event, span: .thisEvent, commit: false)
+                }
+            } catch {
+                failure = error.localizedDescription
+            }
+        }
+        do {
+            try store.commit()
+        } catch {
+            store.reset()
+            failure = error.localizedDescription
+        }
+        return failure
     }
 
     /// One store for every background fetch. Building a new `EKEventStore`
@@ -434,6 +504,9 @@ final class CalendarService: ObservableObject {
         let events = store.events(matching: predicate)
         return events.compactMap { event -> CalendarEvent? in
             guard let startDate = event.startDate, let endDate = event.endDate else { return nil }
+            // Dayline's own lunch hold is not a meeting. Read back as one, it
+            // would fill the very gap it was created to protect.
+            if LunchHold.isHold(url: event.url?.absoluteString, notes: event.notes) { return nil }
             let myAttendee = event.attendees?.first { $0.isCurrentUser }
             let declined = myAttendee?.participantStatus == .declined
             let otherAttendees = event.attendees?.filter { !$0.isCurrentUser }.count
