@@ -210,7 +210,11 @@ shows a short alert and exits instead of racing the first.
 First launch shows a three-step onboarding: what the app does and what leaves
 the Mac, calendar and notification permission, then defaults. It can be
 reopened from Settings. The app is light mode only (`NSAppearance.aqua`), so
-there is no appearance setting to get wrong. A dark palette is deliberately
+there is no appearance setting to get wrong. The appearance is set on each
+window and the popover, never on `NSApp`: an app-wide aqua appearance reaches
+the status item too and draws it black on a dark menu bar. The menu bar icon is
+coloured rather than a template, with a brighter tint on a dark menu bar and a
+deeper one on a light menu bar. A dark palette is deliberately
 deferred rather than approximated: it needs dynamic tokens, a second heatmap
 ramp and a dark mood grid, not a colour-scheme flip.
 
