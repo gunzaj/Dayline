@@ -30,6 +30,19 @@
     <string>14.0</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.healthcare-fitness</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>com.gunther.dayline.command</string>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>dayline</string>
+            </array>
+        </dict>
+    </array>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSSupportsAutomaticTermination</key>
@@ -39,8 +52,8 @@
     <key>NSHumanReadableCopyright</key>
     <string>Dayline. Local-first workday coach.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
-    <string>Dayline reads your calendar to find free gaps between meetings and time breaks around them. It never creates or edits events.</string>
+    <string>Dayline reads your calendar to find free gaps between meetings and time breaks around them. It writes nothing unless you switch on the lunch hold, which keeps one Lunch event a day.</string>
     <key>NSCalendarsUsageDescription</key>
-    <string>Dayline reads your calendar to find free gaps between meetings and time breaks around them. It never creates or edits events.</string>
+    <string>Dayline reads your calendar to find free gaps between meetings and time breaks around them. It writes nothing unless you switch on the lunch hold, which keeps one Lunch event a day.</string>
 </dict>
 </plist>

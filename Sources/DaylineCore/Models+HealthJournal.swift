@@ -151,9 +151,15 @@ public struct CheckIn: Codable, Identifiable, Hashable, Sendable {
     public var word: String
     public var note: String
     public var source: CheckInSource
+    /// The local day this was recorded on, fixed when it is written. Deriving
+    /// it from `at` would move an evening check-in to the next day as soon as
+    /// the Mac travels east.
+    public var dayKey: String
 
     public init(id: String = IDGen.make("checkin"), at: Date, energy: Int, mood: Int,
-                word: String, note: String = "", source: CheckInSource) {
+                word: String, note: String = "", source: CheckInSource,
+                dayKey: String? = nil) {
+        self.dayKey = dayKey ?? DayKey.make(at)
         self.id = id
         self.at = at
         self.energy = max(1, min(4, energy))
@@ -175,6 +181,9 @@ public struct CheckIn: Codable, Identifiable, Hashable, Sendable {
         word = (try? c.decode(String.self, forKey: .word)) ?? ""
         note = (try? c.decode(String.self, forKey: .note)) ?? ""
         source = (try? c.decode(CheckInSource.self, forKey: .source)) ?? .morning
+        // Records from before the key was stored take the zone they are first
+        // loaded in, and keep it from then on.
+        dayKey = (try? c.decode(String.self, forKey: .dayKey)) ?? DayKey.make(at)
     }
 }
 
@@ -250,10 +259,18 @@ public struct JournalEntry: Codable, Identifiable, Hashable, Sendable {
     public var checkInID: String?
     public var context: EntryContext
     public var tags: [String]
+    /// The model's paragraph about the day, for a reflection, when the user
+    /// switched that on. Written by the model, never sent back to it.
+    public var aiParagraph: String?
+    /// The local day this was written on, fixed at write time. See `CheckIn`.
+    public var dayKey: String
 
     public init(id: String = IDGen.make("entry"), at: Date, kind: JournalKind, text: String,
                 promptAnswers: [PromptAnswer] = [], checkInID: String? = nil,
-                context: EntryContext = EntryContext(), tags: [String] = []) {
+                context: EntryContext = EntryContext(), tags: [String] = [],
+                aiParagraph: String? = nil, dayKey: String? = nil) {
+        self.aiParagraph = aiParagraph
+        self.dayKey = dayKey ?? DayKey.make(at)
         self.id = id
         self.at = at
         self.kind = kind
@@ -274,5 +291,7 @@ public struct JournalEntry: Codable, Identifiable, Hashable, Sendable {
         checkInID = try? c.decode(String.self, forKey: .checkInID)
         context = (try? c.decode(EntryContext.self, forKey: .context)) ?? EntryContext()
         tags = (try? c.decode([String].self, forKey: .tags)) ?? []
+        aiParagraph = try? c.decode(String.self, forKey: .aiParagraph)
+        dayKey = (try? c.decode(String.self, forKey: .dayKey)) ?? DayKey.make(at)
     }
 }

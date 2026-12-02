@@ -62,8 +62,8 @@ public enum DemoData {
         let seededKeys = Set(workingDays.map { DayKey.make($0, calendar: calendar) })
         state.days.removeAll { seededKeys.contains($0.dayKey) }
         state.breaks.removeAll { seededKeys.contains($0.dayKey) }
-        state.checkIns.removeAll { seededKeys.contains(DayKey.make($0.at, calendar: calendar)) }
-        state.journal.removeAll { seededKeys.contains(DayKey.make($0.at, calendar: calendar)) }
+        state.checkIns.removeAll { seededKeys.contains($0.dayKey) }
+        state.journal.removeAll { seededKeys.contains($0.dayKey) }
         state.healthDaily.removeAll { seededKeys.contains($0.dayKey) }
         state.healthSamples.removeAll { seededKeys.contains(DayKey.make($0.at, calendar: calendar)) }
         state.calendarSnapshots = state.calendarSnapshots.filter { !seededKeys.contains($0.key) }

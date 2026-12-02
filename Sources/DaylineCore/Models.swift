@@ -706,6 +706,9 @@ public struct WorkDay: Codable, Identifiable, Hashable, Sendable {
     public var extendedUntil: Date?
     /// The exercise of the last finished break, so the next pick can differ.
     public var lastExerciseID: String?
+    /// The time zone the day was started in, so a day lived elsewhere can
+    /// say so when its times are shown in the current zone.
+    public var timeZoneID: String?
 
     public init(dayKey: String, date: Date, targets: DayTargets = DayTargets()) {
         self.id = "day-" + dayKey
@@ -740,6 +743,7 @@ public struct WorkDay: Codable, Identifiable, Hashable, Sendable {
         self.focusMinutes = nil
         self.extendedUntil = nil
         self.lastExerciseID = nil
+        self.timeZoneID = nil
         _ = date
     }
 
@@ -777,6 +781,7 @@ public struct WorkDay: Codable, Identifiable, Hashable, Sendable {
         focusMinutes = try? c.decode(Int.self, forKey: .focusMinutes)
         extendedUntil = try? c.decode(Date.self, forKey: .extendedUntil)
         lastExerciseID = try? c.decode(String.self, forKey: .lastExerciseID)
+        timeZoneID = try? c.decode(String.self, forKey: .timeZoneID)
     }
 
     public var isRunning: Bool { start != nil && end == nil }
@@ -1170,6 +1175,32 @@ public struct BreakPlan: Codable, Equatable, Sendable {
     }
 }
 
+/// How often the rules and the stored plans picked the same exercise while the
+/// plan was only shadowing. This is the evidence for switching it on.
+public struct ShadowAgreement: Equatable, Sendable {
+    public var picks: Int
+    public var matches: Int
+    public var days: Int
+
+    public init(plans: [BreakPlan]) {
+        let compared = plans.filter { $0.shadowPicks > 0 }
+        picks = compared.reduce(0) { $0 + $1.shadowPicks }
+        matches = compared.reduce(0) { $0 + min($1.shadowPicks, $1.shadowMatches) }
+        days = compared.count
+    }
+
+    public var percent: Int? {
+        picks > 0 ? Int((100.0 * Double(matches) / Double(picks)).rounded()) : nil
+    }
+
+    public var summary: String {
+        guard let percent else {
+            return "No comparison yet. Leave the plan in shadow mode for a few days to see how often it differs from the rules."
+        }
+        return "In shadow mode the rules picked the plan's exercise for \(matches) of \(Fmt.count(picks, "break")) over \(Fmt.count(days, "day")) (\(percent)%). The rest is where the plan would have changed your day."
+    }
+}
+
 /// On-demand requests made on one day, persisted so the five-minute and
 /// ten-a-day limits survive a relaunch.
 public struct BreakAdviceUsage: Codable, Equatable, Sendable {
@@ -1551,6 +1582,8 @@ public struct AppState: Codable, Sendable {
     /// Today's on-demand requests, for the rate limit.
     public var breakAdviceUsage: BreakAdviceUsage?
     public var lastBackupAt: Date?
+    /// The system time zone when the app last looked, to notice travel.
+    public var lastTimeZoneID: String?
     /// Records that could not be decoded from the file this state came from.
     /// Not persisted. Store uses it to keep a copy before the next save.
     public private(set) var loadDropCount: Int
@@ -1584,6 +1617,7 @@ public struct AppState: Codable, Sendable {
         self.lastBreakPlanAttempt = nil
         self.breakAdviceUsage = nil
         self.lastBackupAt = nil
+        self.lastTimeZoneID = nil
         self.loadDropCount = 0
     }
 
@@ -1594,7 +1628,7 @@ public struct AppState: Codable, Sendable {
         case meetingHistoryBackfilledAt
         case lastGarminSync, lastDeviceSync, lastGarminWarnings
         case lastWeeklyInsightAt, lastWeeklyInsightWeek, lastBreakPlanAttempt
-        case breakPlans, breakAdviceUsage, lastBackupAt
+        case breakPlans, breakAdviceUsage, lastBackupAt, lastTimeZoneID
     }
 
     public init(from decoder: Decoder) throws {
@@ -1658,6 +1692,7 @@ public struct AppState: Codable, Sendable {
         lastWeeklyInsightAt = try? c.decode(Date.self, forKey: .lastWeeklyInsightAt)
         lastWeeklyInsightWeek = try? c.decode(String.self, forKey: .lastWeeklyInsightWeek)
         lastBackupAt = try? c.decode(Date.self, forKey: .lastBackupAt)
+        lastTimeZoneID = try? c.decode(String.self, forKey: .lastTimeZoneID)
         // Schema 4 introduced onboarding. Any older state file was written by
         // a release that had no onboarding, so its owner is already set up —
         // even if they only changed settings and never started a day.
@@ -1709,11 +1744,11 @@ public struct AppState: Codable, Sendable {
     }
 
     public func checkIns(on dayKey: String) -> [CheckIn] {
-        checkIns.filter { DayKey.make($0.at) == dayKey }.sorted { $0.at < $1.at }
+        checkIns.filter { $0.dayKey == dayKey }.sorted { $0.at < $1.at }
     }
 
     public func journal(on dayKey: String) -> [JournalEntry] {
-        journal.filter { DayKey.make($0.at) == dayKey }.sorted { $0.at < $1.at }
+        journal.filter { $0.dayKey == dayKey }.sorted { $0.at < $1.at }
     }
 
     public func healthSample(at date: Date) -> HealthSample? {

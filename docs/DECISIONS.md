@@ -17,7 +17,7 @@ macro plugin. Consequences:
   `@Model` all fail to compile (`external macro implementation ... not found`).
   The app uses `ObservableObject`/`@Published` and one small `ObservableObject`
   per screen instead of `@State`.
-- There is no XCTest, so `Sources/DaylineChecks` is a plain executable with 352
+- There is no XCTest, so `Sources/DaylineChecks` is a plain executable with 660
   assertions. `make test` runs it. A GitHub Actions workflow runs the same
   target on macOS.
 - There is no `.xcodeproj`. `scripts/build.sh` compiles with SwiftPM, copies the
@@ -209,14 +209,18 @@ shows a short alert and exits instead of racing the first.
 
 First launch shows a three-step onboarding: what the app does and what leaves
 the Mac, calendar and notification permission, then defaults. It can be
-reopened from Settings. The app is light mode only (`NSAppearance.aqua`), so
-there is no appearance setting to get wrong. The appearance is set on each
-window and the popover, never on `NSApp`: an app-wide aqua appearance reaches
-the status item too and draws it black on a dark menu bar. The menu bar icon is
-coloured rather than a template, with a brighter tint on a dark menu bar and a
-deeper one on a light menu bar. A dark palette is deliberately
-deferred rather than approximated: it needs dynamic tokens, a second heatmap
-ramp and a dark mood grid, not a colour-scheme flip.
+reopened from Settings. Appearance is System, Light or Dark, as the spec asked.
+It is set on each window and the popover, never on `NSApp`: an app-wide
+appearance reaches the status item too and draws it for the wrong menu bar. The
+menu bar icon is coloured rather than a template, with a brighter tint on a
+dark menu bar and a deeper one on a light menu bar.
+
+Dark mode was cheap because no view spells a colour. Every token in
+`Theme.swift` is one dynamic `NSColor` with a light and a dark value, resolved
+against the appearance of whatever draws it. The heatmap ramp is opacity over
+those tokens, so it needed nothing. The mood grid keeps its corners and dims
+the four pale tiles around the centre, which would otherwise be the brightest
+thing on a dark screen.
 
 Controls carry accessibility labels and the menu-bar item is named for
 VoiceOver. Every heatmap cell is a labelled button with its date and value, the
@@ -226,10 +230,88 @@ square announces each phase when VoiceOver is running. The status item still
 shows a text countdown, but every action is reachable from the menu for
 keyboard and assistive use.
 
+## Learning from the record
+
+Three analyses in `Learning.swift`, all pure and all local.
+
+`BreakHabits` reads four weeks of taken and skipped breaks. "Not feeling it" is
+a verdict on the exercise; "Busy" is a verdict on the moment, so it counts
+against the hour and not the exercise. An exercise declined in 60% of at least
+five judged offers moves to the back of the ladder. It is never removed, and it
+is still offered when nothing else fits. An hour skipped as busy half the time
+stretches the interval to its upper end, and a busy skip there waits for the
+next hour. Lunch, high stress, low Body Battery and poor sleep are measurements
+and still decide first. Settings shows each adaptation as a sentence, because
+an engine that changes its mind silently is one you stop trusting.
+
+`BreakEffects` compares stress in the 25 minutes before a session with the
+window 5 to 35 minutes after it. Stress falls on its own after a peak, and
+breathing is offered when stress is high, so a raw drop would flatter every
+break. The same measurement around skipped breaks is shown as the baseline to
+beat.
+
+`Correlations` splits the last 90 days in two, such as 4+ hours of meetings or
+fewer, and compares mood, energy, skips or stress. A split needs five days on
+each side and a real gap before it becomes a sentence. The copy says "goes
+with", never "causes".
+
+## Meeting trim
+
+A warning without a next step is noise. When next week crosses the limit,
+`Meetings.trimPlan` ranks the meetings by how cheap they are to give up:
+unanswered, tentative, double-booked, large, recurring, long. It stops once the
+gap is covered. Saved time is the change in the union of intervals, so
+declining one side of a full overlap counts as nothing and is not suggested.
+Dayline does not decline anything. The list is for the person to act on.
+
+## The lunch hold writes to the calendar
+
+Protecting lunch inside Dayline does not stop a colleague booking over it. The
+hold is the one exception to read-only: opt-in, one calendar the user picks,
+one busy "Lunch" event per worked day for two weeks.
+
+- Dayline only touches events carrying its marker. The marker is in the URL
+  and repeated in the notes, because some servers drop the URL and an
+  unrecognised hold would be duplicated every sync.
+- Holds are filtered out when the calendar is read. Read back as a meeting, a
+  hold would fill the gap it exists to protect.
+- `LunchHold.changes` is pure and idempotent. Applying its result and calling
+  it again returns nothing, which is what stops our own write from triggering
+  another through the store-change notification.
+- A hold the user dragged to another free slot stays there. A hold that has
+  started is never moved. Days whose meetings have not been read get no hold.
+- Switching off removes the holds ahead and leaves past ones as a record.
+
+## Automation
+
+`dayline://` links, parsed by `DaylineCommand` and carried out by the same
+functions the buttons call. The parser is strict: an unknown verb, break or
+screen is rejected, never guessed. No link deletes or exports anything, and
+journal text from a link is capped at 4,000 characters, because any page can
+ask macOS to open a URL. App Intents were the first choice and are not possible
+here: their metadata comes from Xcode's build step.
+
+## Travel
+
+Work hours, lunch and the wind-down follow the Mac's time zone. That is the
+right default for a person who travels and keeps local hours. Two things must
+not follow it:
+
+- The day a record belongs to. Check-ins and journal entries now store their
+  `dayKey` when written. Deriving it from the timestamp moved an evening
+  reflection to the next day after a flight east.
+- A workday the new zone's date would orphan. Flying west far enough for the
+  date to step back leaves today's work filed under tomorrow. `Travel.reconcile`
+  carries it to the local date, joining it with a record already there.
+
+Clock times of a day lived elsewhere are drawn in the current zone, and the day
+view says so. Health samples are still bucketed by the current zone.
+
 ## What is intentionally not here
 
 - No cloud sync, accounts or telemetry.
-- No event creation or editing.
+- No event creation or editing, except the opt-in lunch hold.
+- No home-zone work hours while travelling. Hours are always local.
 - No notification permission prompt until the first break would be due.
 - No attempt to count steps from the Mac; Garmin steps are used when present,
   otherwise movement minutes stand in.

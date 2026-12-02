@@ -43,6 +43,13 @@ struct MeetingsView: View {
                     meetingNextCard(analysis)
                 }
 
+                if analysis.warning != nil,
+                   let trim = Meetings.trimPlan(weekStart: analysis.next.weekStart,
+                                                events: model.state.calendarSnapshots.values.flatMap { $0 },
+                                                settings: settings) {
+                    meetingTrimCard(trim)
+                }
+
                 meetingDaysCard(current)
 
                 meetingHistoryCard(analysis.history, limitMinutes: limitMinutes)
@@ -183,6 +190,69 @@ struct MeetingsView: View {
             .fill(warning == nil ? DL.panel : DL.warnSoft))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
             .strokeBorder(warning == nil ? DL.line : DL.warn.opacity(0.55), lineWidth: 1))
+    }
+
+    /// What to do about an overloaded week: the meetings that are cheapest to
+    /// give up, and the open blocks left to protect. Dayline changes nothing
+    /// in the calendar here; the list is for you to act on.
+    private func meetingTrimCard(_ trim: TrimPlan) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Eyebrow(text: "Where to get the time back")
+                Spacer()
+                Button("Copy list") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(trim.text(), forType: .string)
+                    model.toast = "Copied the list for next week."
+                }
+                .buttonStyle(LinkButtonStyle())
+            }
+            Text(trim.summary)
+                .font(.system(size: 12.5, weight: .medium))
+                .fixedSize(horizontal: false, vertical: true)
+            ForEach(trim.candidates) { candidate in
+                HStack(alignment: .top, spacing: 10) {
+                    Chip(text: candidate.action.label,
+                         style: candidate.action == .shorten ? .plain : .warn)
+                        .frame(width: 96, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(candidate.title.isEmpty ? "Untitled meeting" : candidate.title)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .lineLimit(1)
+                        Text("\(Fmt.weekdayShort.string(from: candidate.start)) \(Fmt.time.string(from: candidate.start))–\(Fmt.time.string(from: candidate.end)) · \(candidate.reasons.joined(separator: ", "))")
+                            .font(.system(size: 11))
+                            .foregroundStyle(DL.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer()
+                    Text("−\(Fmt.compactDuration(candidate.savedMinutes))")
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundStyle(DL.calmText)
+                }
+                .padding(.vertical, 4)
+                .overlay(alignment: .top) { Rectangle().fill(DL.line).frame(height: 1) }
+                .accessibilityElement(children: .combine)
+            }
+            if !trim.focusBlocks.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Eyebrow(text: "Open blocks worth protecting")
+                    HStack(spacing: 6) {
+                        ForEach(trim.focusBlocks, id: \.start) { block in
+                            Chip(text: "\(Fmt.weekdayShort.string(from: block.start)) \(Fmt.time.string(from: block.start))–\(Fmt.time.string(from: block.end))",
+                                 style: .calm, symbol: "lock")
+                        }
+                    }
+                }
+                .padding(.top, 4)
+            }
+            Text("Dayline does not decline or book anything. Answer these in your calendar.")
+                .font(.system(size: 10.5))
+                .foregroundStyle(DL.muted)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
     }
 
     private func meetingDaysCard(_ week: MeetingWeekStats) -> some View {

@@ -332,8 +332,8 @@ public final class Store: @unchecked Sendable {
             return nil
         }
         var written = 0
-        let days = Set(state.journal.map { DayKey.make($0.at) })
-            .union(state.checkIns.map { DayKey.make($0.at) })
+        let days = Set(state.journal.map(\.dayKey))
+            .union(state.checkIns.map(\.dayKey))
             .sorted()
         for dayKey in days {
             let text = JournalExport.markdown(dayKey: dayKey, state: state)
@@ -435,6 +435,11 @@ public enum JournalExport {
             for answer in entry.promptAnswers where !answer.answer.isEmpty {
                 out.append("**\(answer.prompt)**")
                 out.append(answer.answer)
+                out.append("")
+            }
+            if let paragraph = entry.aiParagraph, !paragraph.isEmpty {
+                // Marked, so the model's words are never mistaken for yours.
+                out.append("> AI reflection: \(paragraph)")
                 out.append("")
             }
             var context: [String] = []

@@ -348,7 +348,7 @@ Add to `AISettings`, with decode fallbacks in its field-by-field decoder:
 ```swift
 public var breakPlanning: Bool = false          // off by default
 public var onDemandBreakAdvice: Bool = true     // gated by breakPlanning
-public var applyBreakPlan: Bool = false         // rollout flag, no UI
+public var applyBreakPlan: Bool = false         // shadow until switched on in Settings → AI
 public var planningModel: String = ""           // empty = same as model
 ```
 
@@ -507,6 +507,11 @@ Two phases, both behind `breakPlanning`.
 Make planning the default only if applied breaks are skipped no more often than
 rule-picked ones. When it ships, `applyBreakPlan` defaults to true and the flag
 is removed.
+
+Since the build after 1.2.3 the switch between the two phases is a toggle,
+"Let the plan choose the exercise" in Settings → AI. `ShadowAgreement` adds up
+`shadowPicks` and `shadowMatches` across the stored plans and shows the result
+beside it, so the decision to switch is made with the numbers in view.
 
 ## Open questions
 

@@ -36,6 +36,7 @@ enum SummaryTab: String, CaseIterable, Identifiable {
     case day = "Day"
     case week = "Week"
     case year = "Year"
+    case patterns = "Patterns"
     var id: String { rawValue }
 }
 
