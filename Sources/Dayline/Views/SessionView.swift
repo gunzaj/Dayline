@@ -201,6 +201,11 @@ struct SessionView: View {
                     .font(.system(size: 10))
                     .foregroundStyle(DL.muted)
                 Spacer()
+                if model.sessionBelongsToCurrentMeeting {
+                    Button("Meeting ended") { model.endMeetingNow() }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .accessibilityIdentifier("session.meetingEnded")
+                }
                 Button(endButtonLabel(session)) { model.endSession() }
                     .buttonStyle(PrimaryButtonStyle())
                     .accessibilityIdentifier("session.finish")

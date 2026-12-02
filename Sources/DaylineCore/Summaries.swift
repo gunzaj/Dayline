@@ -232,7 +232,7 @@ public enum Summarizer {
         // A stored key, even an empty list, is the answered record for that day.
         // Falling back to the cached WorkDay totals after a calendar was
         // deselected would keep showing meetings the user just excluded.
-        let derivedMeetings: (minutes: Int, longest: Int)? = state.calendarSnapshots[dayKey].map { events in
+        let derivedMeetings: (minutes: Int, longest: Int)? = state.calendarSnapshots[dayKey].map { _ in state.events(on: dayKey) }.map { events in
             (minutes: Meetings.minutes(events, in: state.settings.workRange(for: date)),
              longest: events.isEmpty ? 0 : Meetings.longestBackToBack(events))
         }

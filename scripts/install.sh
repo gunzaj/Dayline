@@ -11,6 +11,12 @@ TARGET="/Applications/Dayline.app"
 
 echo "==> installing to $TARGET"
 osascript -e 'tell application "Dayline" to quit' >/dev/null 2>&1 || true
+# Quitting is not instant. Launching while the old copy is still shutting
+# down hands the launch to that copy, and then nothing is left running.
+for _ in $(seq 1 50); do
+  pgrep -x Dayline >/dev/null 2>&1 || break
+  sleep 0.1
+done
 rm -rf "$TARGET"
 cp -R "$ROOT/dist/Dayline.app" "$TARGET"
 

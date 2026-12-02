@@ -2,6 +2,16 @@
 
 ## 1.2.3 — 2026-12-01
 
+### Pause or end anything, from anywhere
+
+- A running activity can be ended, paused or stopped without credit from the
+  popover and from the menu bar's right-click menu, not only from the session
+  window. Standing blocks in compact mode never opened that window.
+- "Meeting ended" for a meeting that finishes early: the meeting is cut at that
+  moment, breaks stop waiting for its calendar end, and a standing or walking
+  session started for the call ends with it, counting the time so far. Your
+  calendar is not changed.
+
 ### The engine learns
 
 - Exercises you keep turning down are suggested last, and breaks are spaced
@@ -133,7 +143,7 @@
 
 ### Quality
 
-- 660 behavioural checks pass on the release build, including corrupt-store
+- 667 behavioural checks pass on the release build, including corrupt-store
   recovery, partial call overlap, DST days, ISO week keys, retry handling,
   heatmap performance budgets, the plan parser, engine precedence, dataset
   privacy and the scripted transport limits.

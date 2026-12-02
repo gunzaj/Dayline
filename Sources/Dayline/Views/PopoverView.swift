@@ -45,13 +45,6 @@ struct PopoverView: View {
                         standingCallCard(suggestion)
                     }
                     upNext
-                    if model.today?.start != nil, model.today?.end == nil,
-                       model.session == nil, model.pendingConfirmation == nil {
-                        HStack {
-                            StartActivityMenu()
-                            Spacer()
-                        }
-                    }
                 }
                 .padding(14)
             }
@@ -266,6 +259,11 @@ struct PopoverView: View {
                 } ?? "Media in use. Escalation is paused until it stops.")
                     .font(.system(size: 12))
                     .foregroundStyle(DL.muted)
+                if model.endableMeeting != nil {
+                    Button("Meeting ended") { model.endMeetingNow() }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .help("The meeting finished early. Stop waiting for its calendar end.")
+                }
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -356,13 +354,40 @@ struct PopoverView: View {
                     .foregroundStyle(DL.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text("\(max(1, (model.sessionSecondsRemaining + 59) / 60)) min left")
+            Text(model.session?.isPaused == true
+                 ? "Paused · \(max(1, (model.sessionSecondsRemaining + 59) / 60)) min left"
+                 : "\(max(1, (model.sessionSecondsRemaining + 59) / 60)) min left")
                 .font(.system(size: 12))
                 .foregroundStyle(DL.muted)
-            Button("Open session") {
-                model.requestWindow?(.session)
+            // Every running activity can be paused or ended right here, not
+            // only from the session window.
+            HStack(spacing: 8) {
+                if model.sessionBelongsToCurrentMeeting {
+                    Button("Meeting ended") { model.endMeetingNow() }
+                        .buttonStyle(PrimaryButtonStyle())
+                        .help("Ends the meeting and this session now. The time so far is counted.")
+                    Button("End now") { model.endSession() }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .help("Ends only this session. The time so far is counted.")
+                } else {
+                    Button("End now") { model.endSession() }
+                        .buttonStyle(PrimaryButtonStyle())
+                        .help("Ends this session. The time so far is counted.")
+                }
+                if model.session?.isPaused == true {
+                    Button("Resume") { model.resumeSession() }
+                        .buttonStyle(SecondaryButtonStyle())
+                } else {
+                    Button("Pause") { model.pauseSession() }
+                        .buttonStyle(SecondaryButtonStyle())
+                }
             }
-            .buttonStyle(PrimaryButtonStyle())
+            HStack(spacing: 8) {
+                Button("Open session") { model.requestWindow?(.session) }
+                    .buttonStyle(SecondaryButtonStyle())
+                Button("Stop, no credit") { model.abandonSession() }
+                    .buttonStyle(DestructiveButtonStyle())
+            }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -772,10 +797,15 @@ struct PopoverView: View {
 
     // MARK: Actions
 
-    /// The two things you can do at any moment. Starting, ending and
-    /// summaries already live on the state card and in the footer.
+    /// Start an activity first, while the day is running and nothing else is
+    /// in progress, then the two things you can do at any moment. Starting
+    /// and ending the day and summaries live on the state card and footer.
     private var quickActions: some View {
         HStack(spacing: 8) {
+            if model.today?.start != nil, model.today?.end == nil,
+               model.session == nil, model.pendingConfirmation == nil {
+                StartActivityMenu()
+            }
             Button("Journal entry") { model.openJournal() }
                 .buttonStyle(SecondaryButtonStyle())
             Button("Check in") { model.openCheckIn() }

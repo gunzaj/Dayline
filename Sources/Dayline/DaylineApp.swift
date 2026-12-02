@@ -248,7 +248,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         open.target = self
         menu.addItem(open)
         menu.addItem(.separator())
-        if model.today?.end == nil, model.today?.start != nil {
+        // Whatever is running can be paused or ended from here.
+        if let session = model.session {
+            if model.sessionBelongsToCurrentMeeting {
+                addItem(to: menu, "Meeting ended, end \(session.exercise.displayTitle)", #selector(menuMeetingEnded))
+            }
+            addItem(to: menu, "End \(session.exercise.displayTitle) now", #selector(menuEndSession))
+            addItem(to: menu, session.isPaused ? "Resume" : "Pause",
+                    session.isPaused ? #selector(menuResumeSession) : #selector(menuPauseSession))
+            addItem(to: menu, "Stop, no credit", #selector(menuAbandonSession))
+            menu.addItem(.separator())
+        } else if model.endableMeeting != nil {
+            addItem(to: menu, "Meeting ended", #selector(menuMeetingEnded))
+            menu.addItem(.separator())
+        }
+        if model.session == nil, model.today?.end == nil, model.today?.start != nil {
             let brk = NSMenuItem(title: "Start a break", action: #selector(menuBreak), keyEquivalent: "")
             brk.target = self
             menu.addItem(brk)
@@ -291,6 +305,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         statusItem.menu = nil
     }
 
+    private func addItem(to menu: NSMenu, _ title: String, _ action: Selector) {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self
+        menu.addItem(item)
+    }
+
+    @objc private func menuEndSession() { model.endSession() }
+    @objc private func menuPauseSession() { model.pauseSession() }
+    @objc private func menuResumeSession() { model.resumeSession() }
+    @objc private func menuAbandonSession() { model.abandonSession() }
+    @objc private func menuMeetingEnded() { model.endMeetingNow() }
     @objc private func menuOpen() { show(.main) }
     @objc private func menuBreak() { model.startBreakNow() }
     @objc private func menuStartDay() { model.startDay() }
@@ -371,7 +396,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         button.title = title.isEmpty ? "" : " " + title
         button.contentTintColor = nil
         let baseTooltip = model.session.map {
-            "\($0.exercise.displayTitle) · \(max(0, Int(ceil(Double(model.sessionSecondsRemaining) / 60)))) min left. Click for the session window."
+            "\($0.exercise.displayTitle) · \(max(0, Int(ceil(Double(model.sessionSecondsRemaining) / 60)))) min left. Click to pause or end it."
         } ?? model.pendingConfirmation.map {
             "\($0.title) · \($0.minutes) min. Confirm to count it."
         } ?? (decision.isDue

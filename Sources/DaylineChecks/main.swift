@@ -1638,6 +1638,35 @@ sessionSnapshot.pausedAt = at("2026-11-27", 9, 2)
 equal(sessionSnapshot.secondsRemaining(at: at("2026-11-27", 9, 7)), 480, "pause stops the clock")
 sessionSnapshot.pausedAt = nil
 sessionSnapshot.pausedSeconds = 300
+// A meeting that ends early is cut at the moment the user says so.
+do {
+    let call = CalendarEvent(id: "early", title: "Weekly sync",
+                             start: at("2026-11-27", 10), end: at("2026-11-27", 11),
+                             attendeeCount: 4, otherAttendeeCount: 3)
+    var early = AppState(settings: baseSettings())
+    early.calendarSnapshots["2026-11-27"] = [call]
+    early.endMeeting("early", at: at("2026-11-27", 10, 35))
+    let cut = early.events(on: "2026-11-27")
+    equal(cut.first?.end, at("2026-11-27", 10, 35), "an ended meeting stops at the moment it was ended")
+    equal(early.calendarSnapshots["2026-11-27"]?.first?.end, at("2026-11-27", 11),
+          "the stored calendar keeps its own end")
+    let cutPlan = Planner.plan(events: cut, date: at("2026-11-27", 10, 40), settings: baseSettings())
+    check(cutPlan?.currentMeeting(at: at("2026-11-27", 10, 40)) == nil,
+          "no meeting is running after it was ended early")
+    check(cutPlan?.currentMeeting(at: at("2026-11-27", 10, 20)) != nil,
+          "the meeting still covers the time before it ended")
+    equal(MeetingEndings.apply([call], endings: ["early": at("2026-11-26", 10, 35)]).first?.end,
+          call.end, "an ending from another day leaves a recurring occurrence alone")
+    equal(MeetingEndings.apply([call], endings: ["early": at("2026-11-27", 11, 30)]).first?.end,
+          call.end, "an ending after the meeting changes nothing")
+    if let data = try? JSONEncoder().encode(early),
+       let back = try? JSONDecoder().decode(AppState.self, from: data) {
+        equal(back.endedMeetings["early"], at("2026-11-27", 10, 35), "early endings survive a round-trip")
+    } else {
+        check(false, "state with an early ending round-trips")
+    }
+}
+
 let reduced = SessionReducer.reduce(sessionSnapshot, .extend(minutes: 5), now: at("2026-11-27", 9, 7))
 equal(reduced.snapshot.endsAt, at("2026-11-27", 9, 15), "+5 min moves the end")
 let timeUp = SessionReducer.reduce(reduced.snapshot, .tick, now: at("2026-11-27", 9, 21))

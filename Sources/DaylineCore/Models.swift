@@ -1559,6 +1559,9 @@ public struct AppState: Codable, Sendable {
     public var offDays: [String]
     /// Standing calls the user explicitly dismissed with "Not this one".
     public var dismissedStandingEventIDs: [String]
+    /// Meetings the user said were over before the calendar did, by event ID.
+    /// The calendar keeps its own end; planning uses this one.
+    public var endedMeetings: [String: Date]
     /// Detected camera/mic calls, plus the one currently running.
     public var talkSessions: [TalkSession]
     public var activeTalkSession: TalkSession?
@@ -1602,6 +1605,7 @@ public struct AppState: Codable, Sendable {
         self.calendarSnapshots = [:]
         self.offDays = []
         self.dismissedStandingEventIDs = []
+        self.endedMeetings = [:]
         self.talkSessions = []
         self.activeTalkSession = nil
         self.liveSession = nil
@@ -1629,6 +1633,7 @@ public struct AppState: Codable, Sendable {
         case lastGarminSync, lastDeviceSync, lastGarminWarnings
         case lastWeeklyInsightAt, lastWeeklyInsightWeek, lastBreakPlanAttempt
         case breakPlans, breakAdviceUsage, lastBackupAt, lastTimeZoneID
+        case endedMeetings
     }
 
     public init(from decoder: Decoder) throws {
@@ -1679,6 +1684,7 @@ public struct AppState: Codable, Sendable {
         if let planMap {
             drops += planMap.values.filter { $0.value == nil }.count
         }
+        endedMeetings = (try? c.decode([String: Date].self, forKey: .endedMeetings)) ?? [:]
         lastBreakPlanAttempt = try? c.decode(BreakPlanAttempt.self, forKey: .lastBreakPlanAttempt)
         breakAdviceUsage = try? c.decode(BreakAdviceUsage.self, forKey: .breakAdviceUsage)
         loadDropCount = drops
@@ -1721,6 +1727,19 @@ public struct AppState: Codable, Sendable {
 
     public func day(_ dayKey: String) -> WorkDay? {
         days.first { $0.dayKey == dayKey }
+    }
+
+    /// A day's calendar with early endings applied. Planning, the engine and
+    /// the day's meeting minutes read this, never the raw snapshot.
+    public func events(on dayKey: String) -> [CalendarEvent] {
+        MeetingEndings.apply(calendarSnapshots[dayKey] ?? [], endings: endedMeetings)
+    }
+
+    /// Records that a meeting ended at `date`. Old endings are dropped so the
+    /// map stays small; a recurring ID only matches the occurrence it cut.
+    public mutating func endMeeting(_ eventID: String, at date: Date) {
+        endedMeetings = endedMeetings.filter { date.timeIntervalSince($0.value) < 3 * 86_400 }
+        endedMeetings[eventID] = date
     }
 
     public func isStandingEventDismissed(_ eventID: String) -> Bool {
