@@ -15,6 +15,9 @@
 - Lunch stays with the lunch rule: the plan never supplies it. A plan that a
   settings change made stale is requested again once. In shadow mode Settings
   shows how often the rules agreed with the plan.
+- Skipping a planned break moves on to the plan's next exercise instead of
+  offering the same one again. A suggestion asked for before a break is due
+  gives way to a stress, Body Battery, sleep or lunch rule when it comes due.
 
 ### Reliability and data safety
 

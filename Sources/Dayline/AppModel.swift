@@ -717,6 +717,12 @@ final class AppModel: ObservableObject {
             breakAdvice = nil
             return
         }
+        // Stress, Body Battery, sleep and lunch are measured now. A preview
+        // asked for before the break was due does not outrank them.
+        if !advice.requestedWhileDue, decision.isDue, decision.reason.outranksEarlierAdvice {
+            breakAdvice = nil
+            return
+        }
         decision.exercise = advice.exercise
         decision.kind = advice.exercise.kind
         decision.isPlanned = advice.isFromModel
@@ -1158,6 +1164,10 @@ extension AppModel {
             return
         }
         guard var day = today else { return }
+        // A skipped planned break keeps its plan item, so skip rates can be
+        // compared, and uses it up: the next break in the gap gets the next
+        // item rather than the exercise just turned down.
+        let skippedPlanItem = plannedAt == nil && decision.isDue ? decision.planItemID : nil
         let event = BreakEvent(dayKey: todayKey(),
                                exerciseID: (kind ?? decision.kind).map { $0.rawValue } ?? "skip",
                                kind: kind ?? decision.kind ?? .standUpStretch,
@@ -1166,8 +1176,10 @@ extension AppModel {
                                endedAt: now,
                                outcome: .skipped,
                                skipReason: reason,
-                               minutes: 0)
+                               minutes: 0,
+                               planItemID: skippedPlanItem)
         state.breaks.append(event)
+        if let skippedPlanItem { markPlanItemUsed(skippedPlanItem) }
         if reason == .ateAtDesk { day.lunchSkipped = true }
         day.clearSnooze()
         day.longBlockHandledAt = now
@@ -1391,6 +1403,10 @@ extension AppModel {
         switch undo.kind {
         case .skipped:
             state.breaks.removeAll { $0.id == event.id }
+            // The skip used up its plan item; undoing it offers the item again.
+            if let itemID = event.planItemID {
+                state.breakPlans[event.dayKey]?.usedItemIDs.removeAll { $0 == itemID }
+            }
             if var day = state.day(event.dayKey) {
                 BreakAccount.rebuild(day: &day, breaks: state.breaks(on: event.dayKey))
                 if event.dayKey == todayKey() {
@@ -2523,7 +2539,8 @@ extension AppModel {
         if let cached = cachedAdvice(gap: gap), !excluding.contains(cached.exerciseID),
            let exercise = availableExercise(cached.exerciseID) {
             breakAdvice = BreakAdvice(exercise: exercise, why: cached.why,
-                                      gapStart: gap.start, gapEnd: gap.end)
+                                      gapStart: gap.start, gapEnd: gap.end,
+                                      requestedWhileDue: decision.isDue)
             recomputeDecision()
             return
         }
@@ -2536,6 +2553,7 @@ extension AppModel {
         }
         let dayKey = todayKey()
         let lastExerciseID = today?.lastExerciseID ?? ""
+        let whileDue = decision.isDue
         let snapshot = state
         let moment = now
         let healthCopy = health
@@ -2561,7 +2579,8 @@ extension AppModel {
                         return
                     }
                     self.breakAdvice = BreakAdvice(exercise: exercise, why: item.why,
-                                                   gapStart: item.gapStart, gapEnd: item.gapEnd)
+                                                   gapStart: item.gapStart, gapEnd: item.gapEnd,
+                                                   requestedWhileDue: whileDue)
                     self.adviceCache[AdviceCacheKey(dayKey: dayKey, gapStart: item.gapStart,
                                                     gapEnd: item.gapEnd,
                                                     lastExerciseID: lastExerciseID)] = item
@@ -2597,7 +2616,8 @@ extension AppModel {
         let alternative = choice.exercise.flatMap { $0.id == current.id ? nil : $0 }
         if let alternative {
             breakAdvice = BreakAdvice(exercise: alternative, why: nil,
-                                      gapStart: gap.start, gapEnd: gap.end)
+                                      gapStart: gap.start, gapEnd: gap.end,
+                                      requestedWhileDue: decision.isDue)
             recomputeDecision()
         }
         // Only the turned-down exercise is excluded. The model may well agree

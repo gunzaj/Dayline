@@ -80,6 +80,16 @@ public enum BreakReason: Equatable, Sendable {
     case lowEnergy(Int)
     case lowSleep(Int)
     case none
+
+    /// True for the reasons a measurement or the lunch window set. A
+    /// suggestion asked for earlier, before the break was due, gives way to
+    /// these; one asked for on the due card is an explicit choice and stays.
+    public var outranksEarlierAdvice: Bool {
+        switch self {
+        case .stressHigh, .lowEnergy, .lowSleep, .lunchWindow: return true
+        case .seated, .afterLongBlock, .standingBehind, .none: return false
+        }
+    }
 }
 
 public struct BreakDecision: Equatable, Sendable {

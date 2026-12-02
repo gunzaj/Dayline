@@ -1619,6 +1619,14 @@ let bpUsageReloaded = try lossyDecoder.decode(AppState.self,
 equal(bpUsageReloaded.breakAdviceUsage?.count, 1, "the on-demand count survives a save and reload")
 check(bpOldState.breakAdviceUsage == nil, "an older state has no on-demand usage")
 
+// 29. Measured reasons outrank advice asked for before the break was due.
+check(BreakReason.stressHigh(80).outranksEarlierAdvice, "high stress outranks earlier advice")
+check(BreakReason.lowEnergy(15).outranksEarlierAdvice, "low Body Battery outranks earlier advice")
+check(BreakReason.lowSleep(50).outranksEarlierAdvice, "poor sleep outranks earlier advice")
+check(BreakReason.lunchWindow.outranksEarlierAdvice, "the lunch window outranks earlier advice")
+check(!BreakReason.seated(60).outranksEarlierAdvice, "the seated timer does not outrank advice")
+check(!BreakReason.standingBehind.outranksEarlierAdvice, "a standing deficit does not outrank advice")
+
 // MARK: - Sessions and credit
 
 let sessionStart = at("2026-11-27", 9)

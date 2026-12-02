@@ -48,6 +48,9 @@ struct BreakAdvice: Equatable {
     var why: String?
     var gapStart: Date
     var gapEnd: Date
+    /// Asked for on the due card, so it already answers what the engine
+    /// offered. Advice from before the break was due is only a preview.
+    var requestedWhileDue = false
 
     var isFromModel: Bool { why != nil }
 }

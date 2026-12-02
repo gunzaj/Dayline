@@ -135,6 +135,11 @@ arrives. Escalation keeps running on the original due time while the request
 is in flight. The turned-down exercise is left out of the catalog sent to the
 model and named in the request, so the answer cannot be the same pick.
 
+An answer asked for before the break is due is a preview: if a stress, Body
+Battery, sleep or lunch rule sets the break when it comes due, the rule wins
+and the answer is dropped. "Pick something else" is asked on the due card, so
+it stays.
+
 Answers are cached on `(dayKey, gap start, gap end, last exercise id)` so
 tapping twice does not bill twice. The cache clears when a break starts or the
 gap changes, and never serves an exercise the user just turned down.
@@ -304,6 +309,9 @@ the decision.
   `available.first`.
 - When a break starts with a `planItemID`, `AppModel` appends it to the plan's
   `usedItemIDs` and stores it on the `BreakEvent`.
+- When a due planned break is skipped, the skipped `BreakEvent` carries the
+  `planItemID` and the item counts as used, so the next break in the gap gets
+  the next item. Undoing the skip frees the item again. A snooze keeps it.
 - `breakLength` and the confirmation window are unchanged.
 
 ### Staleness
@@ -517,6 +525,9 @@ is removed.
 - On-demand limits are persisted.
 - "Pick something else" excludes only the turned-down exercise, in the request
   itself. The model may agree with the ladder's alternative.
+- A skipped planned break uses up its item and records `planItemID`, which the
+  phase 2 skip-rate comparison needs.
+- Advice taken before a break is due does not outrank a measurement rule.
 
 ## Decided in revision 2
 
