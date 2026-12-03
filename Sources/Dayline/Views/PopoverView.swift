@@ -256,9 +256,16 @@ struct PopoverView: View {
                     return Meetings.isMeetingCandidate(meeting)
                         ? "In a meeting until \(end). No overlay lands in a call."
                         : "Busy until \(end). No overlay lands during a calendar block."
+                } ?? model.media.ignorableMicrophoneApp.map {
+                    "\($0.name) has the microphone open. Escalation is paused until it stops."
                 } ?? "Media in use. Escalation is paused until it stops.")
                     .font(.system(size: 12))
                     .foregroundStyle(DL.muted)
+                if decision.waitingForMeeting == nil, let app = model.media.ignorableMicrophoneApp {
+                    Button("Don't pause for \(app.name)") { model.ignoreMicrophoneApp(app.bundleID) }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .help("For dictation and other apps that keep the microphone open. Undo it in Settings.")
+                }
                 if model.endableMeeting != nil {
                     Button("Meeting ended") { model.endMeetingNow() }
                         .buttonStyle(SecondaryButtonStyle())
@@ -588,7 +595,8 @@ struct PopoverView: View {
         let total = worked.reduce(0) { $0 + $1.movedMinutes }
         let previousTotal = previous.workedDays.reduce(0) { $0 + $1.movedMinutes }
         let best = worked.max { $0.movedMinutes < $1.movedMinutes }
-        let moods = worked.compactMap(\.moodWord)
+        // Every picked word counts; a day saved without one counts as its quadrant.
+        let moods = worked.flatMap { $0.moodWords.isEmpty ? [$0.moodWord].compactMap { $0 } : $0.moodWords }
         let mood = Dictionary(moods.map { ($0, 1) }, uniquingKeysWith: +)
             .max { $0.value < $1.value }?.key
         let standingStreak = week.streaks.first { $0.goal == .standing }

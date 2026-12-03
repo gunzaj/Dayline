@@ -13,11 +13,18 @@ public struct MediaState: Codable, Equatable, Sendable {
     public var callDetected: Bool
     public var callAppName: String?
     public var callBundleID: String?
+    /// The app holding the microphone when it is the reason for the pause, so
+    /// the popover can name it and offer to stop pausing for it.
+    public var microphoneBundleID: String?
+    public var microphoneAppName: String?
 
     public init(cameraInUse: Bool = false, microphoneInUse: Bool = false,
                 screenSharing: Bool = false, openMicrophoneMinutes: Int = 0,
                 microphoneIgnored: Bool = false, callDetected: Bool = false,
-                callAppName: String? = nil, callBundleID: String? = nil) {
+                callAppName: String? = nil, callBundleID: String? = nil,
+                microphoneBundleID: String? = nil, microphoneAppName: String? = nil) {
+        self.microphoneBundleID = microphoneBundleID
+        self.microphoneAppName = microphoneAppName
         self.cameraInUse = cameraInUse
         self.microphoneInUse = microphoneInUse
         self.screenSharing = screenSharing
@@ -33,6 +40,14 @@ public struct MediaState: Codable, Equatable, Sendable {
     public var isBlocking: Bool {
         if cameraInUse || screenSharing { return true }
         return microphoneInUse && !microphoneIgnored
+    }
+
+    /// The microphone alone is pausing, held by an app that is not a call.
+    /// Only then is it safe to offer "don't pause for this app".
+    public var ignorableMicrophoneApp: (bundleID: String, name: String)? {
+        guard microphoneInUse, !microphoneIgnored, !cameraInUse, !screenSharing, !callDetected,
+              let microphoneBundleID, !MeetingDetection.isCallApp(microphoneBundleID) else { return nil }
+        return (microphoneBundleID, microphoneAppName ?? microphoneBundleID)
     }
 
     public var summary: String? {
@@ -125,6 +140,77 @@ public struct BreakDecision: Equatable, Sendable {
 
 }
 
+// MARK: - Exercise record
+
+/// What the recent activity list says about each exercise: how often it was
+/// done today, when it was last done, and what was turned down today. The
+/// engine uses it to give every exercise a turn and to stop repeating one
+/// the user has already answered.
+public struct ExerciseHistory: Equatable, Sendable {
+    /// Sessions finished today, by exercise id.
+    public var doneToday: [String: Int]
+    /// The most recent finished session of each exercise in the window.
+    public var lastDone: [String: Date]
+    /// Skipped today as "Not feeling it" or "Already moved". Older skips
+    /// stored the kind instead of the exercise id, so both are kept.
+    public var turnedDown: Set<String>
+    /// The part of `turnedDown` skipped as "Already moved".
+    public var alreadyMoved: Set<String>
+
+    public init(doneToday: [String: Int] = [:], lastDone: [String: Date] = [:],
+                turnedDown: Set<String> = [], alreadyMoved: Set<String> = []) {
+        self.doneToday = doneToday
+        self.lastDone = lastDone
+        self.turnedDown = turnedDown
+        self.alreadyMoved = alreadyMoved
+    }
+
+    public static let none = ExerciseHistory()
+
+    /// How far back "last done" looks.
+    public static let windowDays = 14
+
+    /// `events` may hold any days; only today's skips and counts are read as
+    /// today's. A session added by hand counts: it was still done.
+    public init(events: [BreakEvent], todayKey: String) {
+        self.init()
+        for event in events {
+            switch event.outcome {
+            case .done:
+                guard event.minutes > 0 else { continue }
+                let when = event.endedAt ?? event.startedAt ?? event.plannedAt
+                if lastDone[event.exerciseID].map({ when > $0 }) ?? true {
+                    lastDone[event.exerciseID] = when
+                }
+                if event.dayKey == todayKey {
+                    doneToday[event.exerciseID, default: 0] += 1
+                }
+            case .skipped:
+                guard event.dayKey == todayKey else { continue }
+                switch event.skipReason {
+                case .alreadyMoved:
+                    turnedDown.insert(event.exerciseID)
+                    alreadyMoved.insert(event.exerciseID)
+                case .notFeelingIt:
+                    turnedDown.insert(event.exerciseID)
+                case .busy, .ateAtDesk, .unconfirmed, .none:
+                    continue
+                }
+            case .planned, .snoozed:
+                continue
+            }
+        }
+    }
+
+    private func names(_ exercise: ExerciseDef, in set: Set<String>) -> Bool {
+        set.contains(exercise.id)
+            || (exercise.kind != .custom && set.contains(exercise.kind.rawValue))
+    }
+
+    public func turnedDownToday(_ exercise: ExerciseDef) -> Bool { names(exercise, in: turnedDown) }
+    public func saidAlreadyMoved(_ exercise: ExerciseDef) -> Bool { names(exercise, in: alreadyMoved) }
+}
+
 // MARK: - Engine
 
 public enum BreakEngine {
@@ -156,6 +242,7 @@ public enum BreakEngine {
                               plan: DayPlan?,
                               breakPlan: BreakPlan? = nil,
                               habits: BreakHabits = .none,
+                              history: ExerciseHistory = .none,
                               health: HealthSnapshot,
                               media: MediaState,
                               activeBreak: Bool,
@@ -362,10 +449,14 @@ public enum BreakEngine {
 
         // Preview the planned exercise so the card can name it and "Start
         // early" starts it. At due time the health rules get another look.
+        // The plan steps past anything held back, so a walk planned in the
+        // morning does not block the gap once the moved goal is met.
+        let held = heldBack(day: day, settings: settings, health: health, history: history)
         func preview(for date: Date) {
             guard let item = BreakPlanBuilder.item(for: date, plan: planInUse,
                                                    gaps: plan?.freeGaps ?? [],
-                                                   settings: settings, now: now),
+                                                   settings: settings, now: now,
+                                                   excluding: held),
                   let exercise = ExerciseLibrary.available(settings: settings)
                     .first(where: { $0.id == item.exerciseID }) else { return }
             decision.exercise = exercise
@@ -430,10 +521,12 @@ public enum BreakEngine {
         // Choose what the break is.
         let planPreference = BreakPlanBuilder.item(for: now, plan: planInUse,
                                                    gaps: plan?.freeGaps ?? [],
-                                                   settings: settings, now: now)
+                                                   settings: settings, now: now,
+                                                   excluding: held)
         let choice = chooseExercise(now: now, day: day, settings: settings, health: health,
                                     gapMinutes: gapMinutes, lunchDue: lunchDue,
-                                    planPreference: planPreference, habits: habits)
+                                    planPreference: planPreference, habits: habits,
+                                    history: history)
         decision.exercise = choice.exercise
         decision.kind = choice.exercise?.kind
         decision.isPlanned = choice.planItem != nil
@@ -471,33 +564,78 @@ public enum BreakEngine {
         public var planItem: BreakPlanItem? = nil
     }
 
+    /// Exercises that are in the catalog but should not be offered right now:
+    /// turned down today, a standing or walking block once the moved-minutes
+    /// goal is met or after "already moved" on one, and hard sets on a
+    /// low-energy day. Held back, not removed: when nothing else fits, one of
+    /// these is still offered.
+    public static func heldBack(day: WorkDay, settings: AppSettings, health: HealthSnapshot,
+                                history: ExerciseHistory) -> Set<String> {
+        let candidates = ExerciseLibrary.available(settings: settings)
+        let movedBlocks = candidates.filter { isMovedBlock($0, settings: settings) }
+        let goalMet = day.standingMinutes >= day.targets.standingMinutes
+        let saidMoved = movedBlocks.contains { history.saidAlreadyMoved($0) }
+        let lowEnergy = lowEnergyReason(settings: settings, health: health) != nil
+        var held: Set<String> = []
+        for exercise in candidates where exercise.kind != .lunch {
+            if history.turnedDownToday(exercise) { held.insert(exercise.id) }
+            if lowEnergy && exercise.intensity >= 3 { held.insert(exercise.id) }
+        }
+        if goalMet || saidMoved { held.formUnion(movedBlocks.map(\.id)) }
+        return held
+    }
+
+    /// Standing, walking and long custom sessions that count in full as moved
+    /// time. They exist to reach the moved-minutes goal, so they stop being
+    /// suggested once it is reached.
+    static func isMovedBlock(_ exercise: ExerciseDef, settings: AppSettings) -> Bool {
+        switch exercise.kind {
+        case .standingBlock, .walkingPad:
+            return true
+        case .custom:
+            return settings.customEquipment.contains {
+                $0.exerciseID == exercise.id && $0.countsAsStanding && $0.minutes >= 10
+            }
+        default:
+            return false
+        }
+    }
+
+    /// Names the measurement that asks for a gentle break, so a missing Body
+    /// Battery reading is not reported as "Body Battery 0".
+    static func lowEnergyReason(settings: AppSettings, health: HealthSnapshot) -> BreakReason? {
+        if let battery = health.bodyBattery, battery < settings.garmin.batteryLow {
+            return .lowEnergy(battery)
+        }
+        if settings.garmin.useSleepAndHRV, let sleep = health.sleepScore, sleep < 65 {
+            return .lowSleep(sleep)
+        }
+        return nil
+    }
+
+    /// The order that decides between exercises the record cannot tell apart.
+    /// A low-energy day starts with easy movement; a normal day with the
+    /// short, stronger sets. Walking is offered as a break only on a
+    /// low-energy day; otherwise it comes from a call rule or the plan.
+    static func baseOrder(lowEnergy: Bool) -> [BreakKind] {
+        lowEnergy
+            ? [.walkingPad, .matMobility, .standUpStretch, .boxBreathing, .custom,
+               .balanceBoard, .gripSets, .squats]
+            : [.squats, .gripSets, .balanceBoard, .custom, .standUpStretch, .boxBreathing,
+               .matMobility]
+    }
+
     public static func chooseExercise(now: Date, day: WorkDay, settings: AppSettings,
                                       health: HealthSnapshot, gapMinutes: Int,
                                       lunchDue: Bool,
                                       planPreference: BreakPlanItem? = nil,
-                                      habits: BreakHabits = .none) -> Choice {
+                                      habits: BreakHabits = .none,
+                                      history: ExerciseHistory = .none) -> Choice {
         // Habits only reorder the choices that are a matter of taste. Lunch,
         // stress and the standing target are decided by what was measured.
         let habits = settings.adaptToHabits ? habits : .none
         let candidates = ExerciseLibrary.available(settings: settings)
         let gap = max(0, gapMinutes)
-        let lastKind = day.lastBreakKind
-
-        func pick(_ kinds: [BreakKind], minGap: Int) -> ExerciseDef? {
-            guard gap >= minGap else { return nil }
-            for kind in kinds {
-                let pool = candidates.filter { $0.kind == kind && $0.minutesLow <= max(gap, 2) }
-                guard !pool.isEmpty else { continue }
-                if kind == lastKind,
-                   candidates.contains(where: { $0.kind != lastKind && kinds.contains($0.kind) && $0.minutesLow <= max(gap, 2) }) {
-                    continue
-                }
-                // Among several of one kind, avoid the one just done.
-                let fresh = pool.filter { $0.id != day.lastExerciseID }
-                return (fresh.isEmpty ? pool : fresh).min { $0.minutesLow < $1.minutesLow }
-            }
-            return nil
-        }
 
         if lunchDue, gap >= settings.lunchTargetMinutes {
             if let lunch = candidates.first(where: { $0.kind == .lunch }) {
@@ -505,58 +643,64 @@ public enum BreakEngine {
             }
         }
 
-        let standingTarget = day.targets.standingMinutes
-        let moved = day.standingMinutes
-        let behind = moved < standingTarget / 2 && day.seatedMinutes > 90
-
         if let stress = health.stress, stress >= settings.garmin.stressHigh, gap >= 2 {
-            if let ex = pick([.boxBreathing], minGap: 2) {
+            let breathing = candidates.filter { $0.kind == .boxBreathing && $0.minutesLow <= gap }
+            if let ex = breathing.min(by: { $0.minutesLow < $1.minutesLow }) {
                 return Choice(exercise: ex, reason: .stressHigh(stress), microBreak: false)
             }
         }
-
-        let lowBattery = (health.bodyBattery ?? 100) < settings.garmin.batteryLow
-        let poorSleep = settings.garmin.useSleepAndHRV && (health.sleepScore ?? 100) < 65
 
         if gap < 2 {
             // Nothing fits in under two minutes.
             return Choice(exercise: nil, reason: .none, microBreak: false)
         }
 
-        if lowBattery || poorSleep {
-            // Name the measurement that actually triggered this, so a missing
-            // Body Battery reading is not reported as "Body Battery 0".
-            let lowReason: BreakReason = lowBattery
-                ? .lowEnergy(health.bodyBattery ?? 0)
-                : .lowSleep(health.sleepScore ?? 0)
-            if gap >= 15, let ex = pick([.walkingPad], minGap: 15) {
-                return Choice(exercise: ex, reason: lowReason, microBreak: false)
-            }
-            if gap >= 5, let ex = pick([.matMobility], minGap: 5) {
-                return Choice(exercise: ex, reason: lowReason, microBreak: false)
-            }
-            if let ex = pick(habits.ordered([.standUpStretch, .boxBreathing]), minGap: 2) {
-                return Choice(exercise: ex, reason: lowReason, microBreak: false)
-            }
-        }
+        let lowReason = lowEnergyReason(settings: settings, health: health)
+        let seated = BreakReason.seated(day.seatedMinutes)
+        let held = heldBack(day: day, settings: settings, health: health, history: history)
 
-        // Lunch is never a plan pick: the lunch rule above owns it.
+        // The plan's pick stands unless it is held back: a hard set on a
+        // low-energy day, something turned down today, or a walk after the
+        // moved goal is met. Lunch is never a plan pick: the lunch rule owns it.
         if let planPreference,
-           let ex = candidates.first(where: { $0.id == planPreference.exerciseID && $0.kind != .lunch }) {
-            return Choice(exercise: ex, reason: .seated(day.seatedMinutes),
+           let ex = candidates.first(where: { $0.id == planPreference.exerciseID && $0.kind != .lunch }),
+           !held.contains(ex.id) {
+            return Choice(exercise: ex, reason: lowReason ?? seated,
                           microBreak: gap < 5, planItem: planPreference)
         }
 
-        if behind, gap >= 30, settings.isEquipmentEnabled(.standingDesk),
-           let ex = pick([.standingBlock], minGap: 30) {
+        let behind = day.standingMinutes < day.targets.standingMinutes / 2 && day.seatedMinutes > 90
+        if lowReason == nil, behind, gap >= 30, settings.isEquipmentEnabled(.standingDesk),
+           let ex = candidates.first(where: {
+               $0.kind == .standingBlock && $0.minutesLow <= gap && !held.contains($0.id)
+           }) {
             return Choice(exercise: ex, reason: .standingBehind, microBreak: false)
         }
-        let normal = habits.ordered([.squats, .gripSets, .balanceBoard, .custom, .standUpStretch, .boxBreathing])
-        if let ex = pick(normal, minGap: 2) {
-            return Choice(exercise: ex, reason: .seated(day.seatedMinutes), microBreak: gap < 5)
+
+        // Everything that fits takes turns. The record decides first: what was
+        // done least today, then what was done longest ago, so an exercise
+        // that has never been done comes up instead of the same two repeating.
+        let order = baseOrder(lowEnergy: lowReason != nil)
+        func rank(_ ex: ExerciseDef) -> [Int] {
+            let repeated = ex.id == day.lastExerciseID ? 2
+                : (ex.kind == day.lastBreakKind && ex.kind != .custom ? 1 : 0)
+            return [held.contains(ex.id) ? 1 : 0,
+                    habits.isAvoided(ex.kind) ? 1 : 0,
+                    repeated,
+                    history.doneToday[ex.id] ?? 0,
+                    history.lastDone[ex.id].map { Int($0.timeIntervalSince1970) } ?? 0,
+                    order.firstIndex(of: ex.kind) ?? order.count,
+                    ex.minutesLow]
+        }
+        let pool = candidates.filter { order.contains($0.kind) && $0.minutesLow <= gap }
+        let ranked = pool.map { (rank($0), $0) }.sorted {
+            $0.0 == $1.0 ? $0.1.id < $1.1.id : $0.0.lexicographicallyPrecedes($1.0)
+        }
+        if let ex = ranked.first?.1 {
+            return Choice(exercise: ex, reason: lowReason ?? seated, microBreak: gap < 5)
         }
         if let ex = candidates.filter({ $0.kind != .lunch }).min(by: { $0.minutesLow < $1.minutesLow }) {
-            return Choice(exercise: ex, reason: .seated(day.seatedMinutes), microBreak: gap < 5)
+            return Choice(exercise: ex, reason: seated, microBreak: gap < 5)
         }
         return Choice(exercise: nil, reason: .none, microBreak: false)
     }

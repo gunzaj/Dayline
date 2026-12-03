@@ -12,6 +12,16 @@
   session started for the call ends with it, counting the time so far. Your
   calendar is not changed.
 
+### Always-on microphones
+
+- Dictation apps that keep the microphone open all day (Hex, Wispr Flow,
+  superwhisper, MacWhisper, VoiceInk, macOS Dictation) no longer pause
+  escalation. Before, a desk microphone held open for dictation looked like an
+  endless call and no break ever arrived.
+- When another app that is not a call holds the microphone, the popover names
+  it and offers "Don't pause for …". Settings → Breaks → Ignore microphones
+  lists the apps you added and removes them again.
+
 ### The engine learns
 
 - Exercises you keep turning down are suggested last, and breaks are spaced
@@ -19,6 +29,34 @@
   still decide first. Settings → Breaks has the switch and lists every change.
 - A busy skip in a usually busy hour waits for the next hour instead of asking
   again in 20 minutes.
+- Every exercise gets a turn. The pick is whatever fits the gap and was done
+  least today, then longest ago, so equipment you added yourself (a resistance
+  band, say) comes up instead of squats and grips alternating forever. Mat
+  mobility is part of the normal rotation too.
+- The walking pad and standing block stop being suggested once the moved-minutes
+  goal is met, and after you answer one with "Already moved". Before, a short
+  night or a low Body Battery suggested the walking pad at every break, however
+  much you had already walked.
+- An exercise skipped as "Not feeling it" or "Already moved" is not offered
+  again that day unless nothing else fits.
+- On a low-energy day the plan's gentle picks are kept and only its hard sets
+  are replaced. The model is also told what you did and turned down today.
+
+### Mood and energy
+
+- A check-in saves with one tap on the grid. The word is optional.
+- Every square has its own four words instead of six shared by the whole
+  quadrant; the rest of the quadrant is behind "More words". 64 words in all,
+  including every word from before.
+- Pick up to three words, for days that are Focused and Weary at once.
+- Type your own word. It is offered again in that quadrant, and the words you
+  use most come first. A typed word is never sent to an AI provider.
+- "What is driving it?": Sleep, Workload, People, Health, Exercise, Food, Home
+  or Weather, as many as apply. Patterns compares days that name a driver with
+  days that name a different one, and the drivers are part of the journal
+  export and the AI dataset.
+- Your last check-in is drawn as a dashed outline on the grid, so "better or
+  worse than this morning" has something to stand on.
 
 ### Patterns
 

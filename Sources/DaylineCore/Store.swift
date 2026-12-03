@@ -404,7 +404,8 @@ public enum JournalExport {
         if !checkIns.isEmpty {
             out.append("## Check-ins")
             for c in checkIns {
-                out.append("- **\(Fmt.time.string(from: c.at)) · \(c.word)** (energy \(c.energy)/4, mood \(c.mood)/4, \(c.quadrant.name))\(c.note.isEmpty ? "" : " — \(c.note)")")
+                let drivers = c.drivers.isEmpty ? "" : ", driven by \(c.drivers.map(\.label).joined(separator: ", "))"
+                out.append("- **\(Fmt.time.string(from: c.at)) · \(c.label)** (energy \(c.energy)/4, mood \(c.mood)/4, \(c.quadrant.name)\(drivers))\(c.note.isEmpty ? "" : " — \(c.note)")")
             }
             out.append("")
         }

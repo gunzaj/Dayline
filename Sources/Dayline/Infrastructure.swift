@@ -112,6 +112,14 @@ final class MediaMonitor: @unchecked Sendable {
             appIsFrontmost: callBundleID != nil && callBundleID == frontmost
         )
 
+        // Named only when exactly one app is behind the pause; with several,
+        // ignoring one would not lift it.
+        let holders = ignored ? [] : microphoneApps.filter {
+            !MeetingDetection.isIgnoredMicrophoneUser($0, userList: SettingsRef.ignoreBundleIDs)
+        }
+        let holder = holders.count == 1 && mic.users.count == microphoneApps.count
+            ? holders.first : nil
+
         return MediaState(cameraInUse: camera,
                           microphoneInUse: mic.running,
                           screenSharing: sharing,
@@ -119,7 +127,13 @@ final class MediaMonitor: @unchecked Sendable {
                           microphoneIgnored: ignored,
                           callDetected: callDetected,
                           callAppName: callDetected ? MeetingDetection.appName(for: callBundleID) : nil,
-                          callBundleID: callDetected ? callBundleID : nil)
+                          callBundleID: callDetected ? callBundleID : nil,
+                          microphoneBundleID: holder,
+                          microphoneAppName: holder.flatMap { id in
+                              MeetingDetection.names[id]
+                                  ?? NSRunningApplication.runningApplications(withBundleIdentifier: id)
+                                      .first?.localizedName
+                          })
     }
 
     // MARK: Microphone
@@ -138,13 +152,11 @@ final class MediaMonitor: @unchecked Sendable {
             // Without per-process detail, a running input device is a real signal.
             return (true, false, [])
         }
-        let ignoredUsers = users.filter { bundleID in
-            guard let bundleID else { return false }
-            return ignoreList.contains(bundleID)
+        let ignoredUsers = users.filter {
+            MeetingDetection.isIgnoredMicrophoneUser($0, userList: ignoreList)
         }
-        let realUsers = users.filter { bundleID in
-            guard let bundleID else { return true }
-            return !ignoreList.contains(bundleID)
+        let realUsers = users.filter {
+            !MeetingDetection.isIgnoredMicrophoneUser($0, userList: ignoreList)
         }
         if realUsers.isEmpty && !ignoredUsers.isEmpty { return (true, true, users) }
         return (true, false, users)

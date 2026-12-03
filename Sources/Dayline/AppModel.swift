@@ -731,6 +731,7 @@ final class AppModel: ObservableObject {
         var next = BreakEngine.decide(now: now, day: day, settings: state.settings, plan: plan,
                                       breakPlan: state.breakPlans[key],
                                       habits: habits,
+                                      history: exerciseHistory,
                                       health: health, media: media,
                                       activeBreak: session != nil || pendingConfirmation != nil,
                                       activeKind: session?.kind)
@@ -1220,8 +1221,12 @@ extension AppModel {
         // compared, and uses it up: the next break in the gap gets the next
         // item rather than the exercise just turned down.
         let skippedPlanItem = plannedAt == nil && decision.isDue ? decision.planItemID : nil
+        // The exercise that was on the card, not just its kind: the engine
+        // holds exactly that one back for the rest of the day.
+        let offered = kind == nil ? decision.exercise : nil
         let event = BreakEvent(dayKey: todayKey(),
-                               exerciseID: (kind ?? decision.kind).map { $0.rawValue } ?? "skip",
+                               exerciseID: offered?.id
+                                   ?? (kind ?? decision.kind).map { $0.rawValue } ?? "skip",
                                kind: kind ?? decision.kind ?? .standUpStretch,
                                plannedAt: plannedAt ?? decision.dueAt ?? now,
                                escalationStep: decision.step.rawValue,
@@ -1229,6 +1234,7 @@ extension AppModel {
                                outcome: .skipped,
                                skipReason: reason,
                                minutes: 0,
+                               title: offered?.kind == .custom ? offered?.name : nil,
                                planItemID: skippedPlanItem)
         state.breaks.append(event)
         if let skippedPlanItem { markPlanItemUsed(skippedPlanItem) }
@@ -1819,9 +1825,9 @@ extension Notification.Name {
 
 extension AppModel {
     func saveCheckIn(_ selection: MoodSelection, note: String, source: CheckInSource) {
-        guard !selection.word.isEmpty else { return }
         let checkIn = CheckIn(at: now, energy: selection.energy, mood: selection.mood,
-                              word: selection.word, note: note, source: source)
+                              words: selection.words, note: note, drivers: selection.drivers,
+                              source: source)
         state.checkIns.append(checkIn)
         // Check-ins feed the day's mood, goals and streaks.
         invalidateMetricsCache()
@@ -1830,6 +1836,26 @@ extension AppModel {
 
     func latestCheckIn(dayKey: String? = nil) -> CheckIn? {
         state.checkIns(on: dayKey ?? todayKey()).last
+    }
+
+    /// The check-in a new one is judged against, and how to name it. For a
+    /// reflection that is the day's own last check-in. For a check-in right
+    /// now it is the most recent one of the past week, so the morning has
+    /// yesterday evening to compare with.
+    func checkInReference(reflectingOn dayKey: String? = nil) -> (checkIn: CheckIn, caption: String)? {
+        let time: (CheckIn) -> String = { Fmt.time.string(from: $0.at) }
+        if let dayKey {
+            guard let last = state.checkIns(on: dayKey).last else { return nil }
+            return (last, "Earlier check-in, \(time(last))")
+        }
+        let today = todayKey()
+        guard let last = state.checkIns.filter({ $0.at <= now }).max(by: { $0.at < $1.at }),
+              now.timeIntervalSince(last.at) <= 7 * 86_400 else { return nil }
+        if last.dayKey == today { return (last, "Last check-in, today \(time(last))") }
+        if last.dayKey == DayKey.make(now.adding(days: -1)) {
+            return (last, "Last check-in, yesterday \(time(last))")
+        }
+        return (last, "Last check-in, \(Fmt.weekdayLong.string(from: last.at)) \(time(last))")
     }
 
     func addJournalEntry(text: String, tags: [String], at date: Date = Date()) {
@@ -1876,7 +1902,8 @@ extension AppModel {
         // The reflection belongs to the day it is about, whatever zone the
         // Mac is in when it is written.
         let checkIn = CheckIn(at: at, energy: selection.energy, mood: selection.mood,
-                              word: selection.word, source: .reflection, dayKey: dayKey)
+                              words: selection.words, drivers: selection.drivers,
+                              source: .reflection, dayKey: dayKey)
         state.checkIns.append(checkIn)
         let text = answers.map { $0.answer.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }.joined(separator: "\n\n")
@@ -1962,7 +1989,9 @@ extension AppModel {
         for i in 0..<3 {
             picks.append(pool[(Int(seed) + i * 3) % pool.count])
         }
-        if let word = metrics.moodWord, !word.isEmpty {
+        if !metrics.moodWords.isEmpty {
+            picks[0] = "You felt \(MoodVocabulary.phrase(metrics.moodWords)) today. What shaped that?"
+        } else if let word = metrics.moodWord, !word.isEmpty {
             picks[0] = "You felt \(word.lowercased()) today. What shaped that?"
         }
         var unique: [String] = []
@@ -2791,6 +2820,9 @@ extension AppModel {
             return
         }
         breakAdviceError = nil
+        // The model is not offered what the engine is holding back: turned
+        // down today, or a walk after the moved goal is met.
+        let excluding = Array(Set(excluding).union(heldBackExercises)).sorted()
         if let cached = cachedAdvice(gap: gap), !excluding.contains(cached.exerciseID),
            let exercise = availableExercise(cached.exerciseID) {
             breakAdvice = BreakAdvice(exercise: exercise, why: cached.why,
@@ -2867,7 +2899,8 @@ extension AppModel {
         let choice = BreakEngine.chooseExercise(now: now, day: adjusted,
                                                 settings: state.settings, health: health,
                                                 gapMinutes: decision.gapMinutes ?? gap.minutes,
-                                                lunchDue: false, habits: habits)
+                                                lunchDue: false, habits: habits,
+                                                history: exerciseHistory)
         let alternative = choice.exercise.flatMap { $0.id == current.id ? nil : $0 }
         if let alternative {
             breakAdvice = BreakAdvice(exercise: alternative, why: nil,
@@ -2972,6 +3005,15 @@ extension AppModel {
 // MARK: - Settings helpers
 
 extension AppModel {
+    /// Stop treating this app's open microphone as a call.
+    func ignoreMicrophoneApp(_ bundleID: String) {
+        updateSettings { settings in
+            if !settings.micIgnoreBundleIDs.contains(bundleID) {
+                settings.micIgnoreBundleIDs.append(bundleID)
+            }
+        }
+    }
+
     func updateSettings(_ mutate: (inout AppSettings) -> Void) {
         let previous = state.settings
         mutate(&state.settings)
@@ -3345,6 +3387,21 @@ extension AppModel {
         cachedHabits = learned
         cachedHabitsKey = key
         return learned
+    }
+
+    /// Today's sessions and skips, and when each exercise was last done. Read
+    /// fresh: a session resolves in place, so the break count alone does not
+    /// say when this changes.
+    var exerciseHistory: ExerciseHistory {
+        let key = todayKey()
+        let cutoff = DayKey.make(DayKey.adding(days: -ExerciseHistory.windowDays, to: now))
+        return ExerciseHistory(events: state.breaks.filter { $0.dayKey >= cutoff }, todayKey: key)
+    }
+
+    private var heldBackExercises: Set<String> {
+        guard let day = today else { return [] }
+        return BreakEngine.heldBack(day: day, settings: state.settings, health: health,
+                                    history: exerciseHistory)
     }
 
     private func refreshLearningKey() {

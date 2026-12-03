@@ -16,7 +16,10 @@ struct CheckInView: View {
     @StateObject private var ui = CheckInUI()
 
     var body: some View {
-        VStack(spacing: 0) {
+        let reference = model.checkInReference()
+        return VStack(spacing: 0) {
+            // Words and drivers make the form taller than the smallest window.
+            ScrollView {
             VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 3) {
@@ -58,7 +61,10 @@ struct CheckInView: View {
                 .padding(.vertical, 40)
             } else {
                 DlCard {
-                    MoodGridView(selection: $ui.selection)
+                    MoodGridView(selection: $ui.selection,
+                                 history: model.state.checkIns,
+                                 previous: reference?.checkIn,
+                                 previousCaption: reference?.caption)
                 }
 
                 VStack(alignment: .leading, spacing: 5) {
@@ -73,11 +79,12 @@ struct CheckInView: View {
                 }
 
             }
-            Spacer(minLength: 0)
             }
             .padding(.horizontal, 32)
             .padding(.top, 28)
             .padding(.bottom, 16)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
             if !ui.saved {
@@ -102,14 +109,19 @@ struct CheckInView: View {
 
     private var footer: some View {
         HStack(spacing: 10) {
-            if let selection = ui.selection, !selection.word.isEmpty {
-                Text("\(selection.quadrant.name) · \(selection.word)")
-                    .font(.system(size: 13))
-                    .foregroundStyle(DL.ink)
+            if let selection = ui.selection {
+                HStack(spacing: 6) {
+                    QuadrantDot(quadrant: selection.quadrant)
+                    Text(selection.title)
+                        .font(.system(size: 13))
+                        .foregroundStyle(DL.ink)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
             } else {
                 HStack(spacing: 6) {
                     Circle().fill(DL.warnFill).frame(width: 7, height: 7)
-                    Text("Pick a square and a word to save.")
+                    Text("Pick a square to save. Words are optional.")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(DL.warn)
                 }
@@ -118,12 +130,12 @@ struct CheckInView: View {
             Button("Skip") { close() }
                 .buttonStyle(SecondaryButtonStyle())
             Button("Save") {
-                guard let selection = ui.selection, !selection.word.isEmpty else { return }
+                guard let selection = ui.selection else { return }
                 model.saveCheckIn(selection, note: ui.note, source: source)
                 ui.saved = true
             }
             .buttonStyle(PrimaryButtonStyle())
-            .disabled(ui.selection?.word.isEmpty != false)
+            .disabled(ui.selection == nil)
         }
         .padding(.horizontal, 22)
         .frame(height: 64)
@@ -153,7 +165,7 @@ struct CheckInView: View {
 
     private var subtitle: String {
         switch source {
-        case .morning: return "No middle, no default. Energy and pleasantness, one tap each."
+        case .morning: return "No middle, no default. One tap is enough; words and drivers are there if you want them."
         case .afterLunch: return "A ten-second read on the afternoon, before it runs away."
         case .reflection: return "This is the mood the day's summary will use."
         case .manual: return "Ten seconds. It lands next to today's calendar and Garmin data."

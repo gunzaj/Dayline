@@ -91,7 +91,13 @@ public struct DayMetrics: Identifiable, Hashable, Sendable {
     public var energy: Int?
     public var mood: Int?
     public var quadrant: MoodQuadrant?
+    /// The day's mood in a word or two: the check-in's own words, or the
+    /// quadrant's short name when it was saved without one.
     public var moodWord: String?
+    /// Only the words the person picked. Empty when they picked none.
+    public var moodWords: [String] = []
+    /// Every driver named in any of the day's check-ins.
+    public var moodDrivers: [MoodDriver] = []
 
     public var goals: [GoalResult]
 
@@ -282,7 +288,9 @@ public enum Summarizer {
             energy: lastCheckIn?.energy,
             mood: lastCheckIn?.mood,
             quadrant: lastCheckIn?.quadrant,
-            moodWord: lastCheckIn?.word,
+            moodWord: lastCheckIn?.label,
+            moodWords: lastCheckIn?.words ?? [],
+            moodDrivers: MoodDriver.normalized(checkIns.flatMap(\.drivers)),
             goals: goals
         )
     }
@@ -528,7 +536,7 @@ public enum HeatmapMetric: String, CaseIterable, Identifiable, Sendable {
     public func formatted(_ cell: HeatmapCell) -> String {
         switch self {
         case .goals: return "\(cell.goals) of \(GoalKind.allCases.count) goals"
-        case .mood: return cell.quadrant.map { "\(cell.moodWord ?? "") · \($0.name)" } ?? "No check-in"
+        case .mood: return cell.quadrant.map { $0.title(word: cell.moodWord) } ?? "No check-in"
         case .standing: return "\(cell.standingMinutes) min standing or walking"
         case .breaks: return "\(Fmt.count(cell.breaks, "break")) taken"
         case .meetings: return String(format: "%.2g h of meetings", Double(cell.meetingMinutes) / 60.0)

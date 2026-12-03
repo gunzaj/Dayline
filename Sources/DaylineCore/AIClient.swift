@@ -288,7 +288,17 @@ public enum AIPrompt {
                 if let start = m.bodyBatteryStart { parts.append("battery \(start)→\(m.bodyBatteryEnd.map(String.init) ?? "?")") }
                 if let sleep = index.daily[key]?.sleepScore { parts.append("sleep score \(sleep)") }
                 if let hrv = index.daily[key]?.hrvStatus { parts.append("hrv \(hrv)") }
-                if let word = m.moodWord { parts.append("mood \(word) (energy \(m.energy ?? 0)/4, pleasantness \(m.mood ?? 0)/4)") }
+                // The numbers are the measurement; the words and drivers are
+                // optional, and a check-in without them still counts.
+                if let energy = m.energy, let mood = m.mood {
+                    // A word typed by the person is free text and stays here.
+                    let shared = MoodVocabulary.shareable(m.moodWords)
+                    let words = shared.isEmpty ? (m.quadrant?.shortName ?? "") : shared.joined(separator: "+")
+                    parts.append("mood \(words) (energy \(energy)/4, pleasantness \(mood)/4)")
+                }
+                if !m.moodDrivers.isEmpty {
+                    parts.append("mood drivers \(m.moodDrivers.map(\.rawValue).joined(separator: "+"))")
+                }
                 parts.append("goals \(m.goalsHit)/\(m.goalsTotal)")
                 lines.append("- " + parts.joined(separator: ", "))
 
@@ -414,6 +424,11 @@ public enum AIPrompt {
         - Up to three exercises per gap, in the order they should happen in that gap.
         - Stress, a rough night or low Body Battery outranks the seated timer. Say which measurement drove it.
         - Do not repeat the kind of the last break twice in a row when another one fits.
+        - Give every exercise a turn. Prefer the ones with the oldest "last done", and do not use \
+        the same exercise more than twice in a day.
+        - Never choose an exercise listed under "Do not suggest today".
+        - standing-block and walking-pad exist to reach the standing target. Once "standing deficit" \
+        is 0, do not choose them.
         - Never moralise, diagnose or give medical, injury or safety advice.
         - Use the gap start exactly as given, as HH:mm.
         - Plain language in "why": one short sentence, at most 140 characters. No emojis, no markdown.
@@ -467,7 +482,13 @@ public enum AIPrompt {
             if let energy = m.energy, let mood = m.mood {
                 parts.append("energy \(energy)/4, pleasantness \(mood)/4")
             }
-            if let word = m.moodWord { parts.append("mood \(word)") }
+            // A word typed by the person is free text, like the note, and
+            // is never sent. Built-in words and drivers come from fixed lists.
+            let sharedWords = MoodVocabulary.shareable(m.moodWords)
+            if !sharedWords.isEmpty { parts.append("mood \(sharedWords.joined(separator: "+"))") }
+            if !m.moodDrivers.isEmpty {
+                parts.append("mood drivers \(m.moodDrivers.map(\.rawValue).joined(separator: "+"))")
+            }
             return "- " + parts.joined(separator: ", ")
         }
 
@@ -521,14 +542,48 @@ public enum AIPrompt {
         }
         if !live.isEmpty { lines.append("Current: " + live.joined(separator: ", ") + ".") }
 
+        // What today already holds, so the answer is not the walk that was
+        // just done or the exercise that was just turned down.
+        let windowStart = DayKey.make(DayKey.adding(days: -ExerciseHistory.windowDays, to: now))
+        let history = ExerciseHistory(events: state.breaks.filter { $0.dayKey >= windowStart },
+                                      todayKey: key)
+        var doneToday: [String: (sessions: Int, minutes: Int)] = [:]
+        for event in state.breaks(on: key) where event.outcome == .done && event.minutes > 0 {
+            doneToday[event.exerciseID, default: (0, 0)].sessions += 1
+            doneToday[event.exerciseID, default: (0, 0)].minutes += event.minutes
+        }
+        if !doneToday.isEmpty {
+            let rendered = doneToday.keys.sorted().map { id -> String in
+                let entry = doneToday[id] ?? (0, 0)
+                return "\(id) \(entry.sessions)x \(entry.minutes) min"
+            }
+            lines.append("Done today: " + rendered.joined(separator: ", ") + ".")
+        }
+        let held = state.day(key).map {
+            BreakEngine.heldBack(day: $0, settings: settings, health: health, history: history)
+        } ?? []
+        if !held.isEmpty {
+            lines.append("Do not suggest today (turned down, target reached or too hard for today's energy): "
+                         + held.sorted().joined(separator: ", ") + ".")
+        }
+        func lastDone(_ id: String) -> String {
+            if let count = history.doneToday[id] { return "today \(count)x" }
+            guard let date = history.lastDone[id] else {
+                return "not in \(ExerciseHistory.windowDays) days"
+            }
+            let days = Calendar.current.dateComponents(
+                [.day], from: DayKey.startOfDay(date), to: DayKey.startOfDay(now)).day ?? 0
+            return days <= 1 ? "yesterday" : "\(days) days ago"
+        }
+
         // The catalog is the important part: the model must choose from it.
         lines.append("")
-        lines.append("Available exercises (id | name | kind | minutes low-high | equipment | intensity 1-3):")
+        lines.append("Available exercises (id | name | kind | minutes low-high | equipment | intensity 1-3 | last done):")
         // An exercise the user just turned down is not offered to the model
         // at all, so the answer cannot be the same pick again.
         for ex in ExerciseLibrary.available(settings: settings) where !excluding.contains(ex.id) {
             let equipment = ex.equipment?.rawValue ?? "none"
-            lines.append("- \(ex.id) | \(ex.name) | \(ex.kind.rawValue) | \(ex.minutesLow)-\(ex.minutesHigh) | \(equipment) | \(ex.intensity)")
+            lines.append("- \(ex.id) | \(ex.name) | \(ex.kind.rawValue) | \(ex.minutesLow)-\(ex.minutesHigh) | \(equipment) | \(ex.intensity) | \(lastDone(ex.id))")
         }
 
         lines.append("")
@@ -576,7 +631,7 @@ public enum AIPrompt {
                                         excluding: [String] = []) -> String {
         if let focus {
             let turnedDown = excluding.isEmpty ? ""
-                : " I turned down \(excluding.sorted().joined(separator: ", ")), so pick something different."
+                : " Do not suggest \(excluding.sorted().joined(separator: ", ")): turned down or already covered today."
             return """
             Here is my data. Suggest one exercise for the current gap, and nothing else.\(turnedDown)
 

@@ -117,6 +117,113 @@ equal(clampedCheckIn.mood, 1, "check-in mood clamped on decode")
 equal(clampedCheckIn.quadrant, MoodQuadrant.quadrant(energy: 4, mood: 1),
       "check-in quadrant follows clamped values")
 
+// MARK: - Mood words and drivers
+
+// A check-in from before several words were allowed keeps its one word.
+equal(clampedCheckIn.words, ["Tired"], "an old single word becomes the word list, spelled like the built-in word")
+equal(clampedCheckIn.word, "Tired", "and stays readable as the first word")
+check(clampedCheckIn.drivers.isEmpty, "an old check-in has no drivers")
+
+// The word is optional.
+let wordless = CheckIn(at: at("2026-11-27", 9), energy: 3, mood: 4, source: .manual)
+check(wordless.words.isEmpty && wordless.word.isEmpty, "a check-in saves without a word")
+equal(wordless.label, "Energized", "a wordless check-in is shown as its quadrant")
+equal(wordless.title, "Energized · focused", "and its title does not repeat the quadrant")
+
+// Up to three words, no blanks or repeats.
+let manyWords = CheckIn(at: at("2026-11-27", 9), energy: 3, mood: 4,
+                        words: ["Focused", " focused ", "", "Weary", "side  quest", "Calm"],
+                        drivers: [.workload, .sleep, .workload], source: .manual)
+equal(manyWords.words, ["Focused", "Weary", "Side quest"], "words are cleaned, de-duplicated and capped at three")
+equal(manyWords.word, "Focused", "the first word is the one older builds read")
+equal(manyWords.label, "Focused, Weary, Side quest", "the label joins the words")
+equal(manyWords.drivers, [.sleep, .workload], "drivers are de-duplicated into list order")
+let wordEncoder = JSONEncoder()
+wordEncoder.dateEncodingStrategy = .iso8601
+let roundTrip = try checkInDecoder.decode(CheckIn.self, from: wordEncoder.encode(manyWords))
+equal(roundTrip, manyWords, "words and drivers survive a save and load")
+let futureDriverJSON = """
+{"id":"c2","at":"2026-11-27T09:00:00Z","energy":2,"mood":2,"words":["Flat","Foggy"],
+ "drivers":["sleep","moon-phase"],"source":"manual"}
+""".data(using: .utf8)!
+let futureDriver = try checkInDecoder.decode(CheckIn.self, from: futureDriverJSON)
+equal(futureDriver.drivers, [.sleep], "an unknown driver is dropped, not the check-in")
+equal(futureDriver.words, ["Flat", "Foggy"], "and the words are kept")
+
+// Every tile has its own words.
+for energy in 1...4 {
+    for mood in 1...4 {
+        check(MoodVocabulary.tileWords(energy: energy, mood: mood).count >= 4,
+              "tile \(energy)/\(mood) offers at least four words")
+    }
+}
+equal(Set(MoodVocabulary.allWords.map { $0.lowercased() }).count, MoodVocabulary.allWords.count,
+      "no built-in word appears twice")
+for quadrant in MoodQuadrant.allCases {
+    check(quadrant.words.count >= 14, "\(quadrant.name) has at least 14 words")
+}
+let oldWords: [MoodQuadrant: [String]] = [
+    .tenseWired: ["Tense", "Wired", "Anxious", "Irritated", "Frustrated", "Overwhelmed"],
+    .energizedFocused: ["Focused", "Upbeat", "Sharp", "Motivated", "Driven", "Engaged"],
+    .drainedFlat: ["Drained", "Flat", "Foggy", "Weary", "Sluggish", "Detached"],
+    .calmContent: ["Calm", "Content", "Steady", "Settled", "Relaxed", "At ease"],
+]
+for (quadrant, words) in oldWords {
+    check(words.allSatisfy(quadrant.words.contains), "\(quadrant.name) keeps every word it had before")
+}
+check(MoodVocabulary.tileWords(energy: 4, mood: 1) != MoodVocabulary.tileWords(energy: 3, mood: 2),
+      "two tiles of one quadrant offer different words")
+
+// What a tile offers: its own words, then the rest of the quadrant behind "More".
+let plainOffer = MoodVocabulary.suggestions(energy: 3, mood: 3)
+equal(plainOffer.primary, ["Focused", "Engaged", "Curious", "Productive"], "a tile leads with its own words")
+equal(Set(plainOffer.primary + plainOffer.more), Set(MoodQuadrant.energizedFocused.words),
+      "and the rest of the quadrant sits behind More")
+check(Set(plainOffer.primary).isDisjoint(with: plainOffer.more), "no word is offered twice")
+let usedHistory = [
+    CheckIn(at: at("2026-11-24", 9), energy: 3, mood: 3, words: ["Curious", "In flow"], source: .manual),
+    CheckIn(at: at("2026-11-25", 9), energy: 3, mood: 3, words: ["Curious", "in flow"], source: .manual),
+    CheckIn(at: at("2026-11-26", 9), energy: 3, mood: 4, words: ["Tired"], source: .manual),
+    CheckIn(at: at("2026-11-26", 15), energy: 1, mood: 1, words: ["Numb"], source: .manual),
+]
+let learnedOffer = MoodVocabulary.suggestions(energy: 3, mood: 3, history: usedHistory)
+equal(learnedOffer.primary.first, "Curious", "the most-used word moves to the front")
+check(learnedOffer.primary.contains("In flow"), "a word you typed is offered again in its quadrant")
+check(learnedOffer.primary.contains("Tired"), "so is a built-in word borrowed from another quadrant")
+check(!learnedOffer.primary.contains("Numb") && !learnedOffer.more.contains("Numb"),
+      "a word typed in another quadrant stays there")
+equal(learnedOffer.primary.filter { $0.lowercased() == "in flow" }.count, 1, "two spellings are one word")
+let keptOffer = MoodVocabulary.suggestions(energy: 4, mood: 4, selected: ["Focused"])
+check(keptOffer.primary.contains("Focused") && !keptOffer.more.contains("Focused"),
+      "a picked word stays visible when the tile changes")
+
+// Typed words.
+equal(MoodVocabulary.clean("  focused "), "Focused", "a typed built-in word takes the built-in spelling")
+equal(MoodVocabulary.clean("in   the zone"), "In the zone", "a typed word is single-spaced and capitalised")
+equal(MoodVocabulary.clean("IN FLOW", known: ["In flow"]), "In flow", "a typed word takes its earlier spelling")
+equal(MoodVocabulary.clean("   "), nil, "an empty word is no word")
+equal(MoodVocabulary.clean(String(repeating: "a", count: 60))?.count, MoodVocabulary.maxWordLength,
+      "a typed word is capped")
+equal(MoodVocabulary.phrase(["Focused", "Weary", "Calm"]), "focused, weary and calm", "words read as a phrase")
+
+// The day's summary.
+var wordState = AppState(settings: settings)
+wordState.checkIns = [
+    CheckIn(at: at("2026-11-27", 9), energy: 2, mood: 2, words: ["Foggy"], drivers: [.sleep], source: .morning),
+    CheckIn(at: at("2026-11-27", 15), energy: 3, mood: 4, drivers: [.exercise], source: .afterLunch),
+]
+let wordMetrics = Summarizer.metrics(dayKey: "2026-11-27", state: wordState)
+equal(wordMetrics.moodWord, "Energized", "a day whose last check-in has no word shows its quadrant")
+check(wordMetrics.moodWords.isEmpty, "and reports no picked words")
+equal(wordMetrics.moodDrivers, [.sleep, .exercise], "the day carries every driver named in it")
+equal(MoodQuadrant.energizedFocused.title(word: wordMetrics.moodWord), "Energized · focused",
+      "a heat-map cell does not print the quadrant twice")
+equal(MoodQuadrant.drainedFlat.title(word: "Foggy"), "Foggy · Drained · flat", "a real word leads the title")
+let wordExport = JournalExport.markdown(dayKey: "2026-11-27", state: wordState)
+check(wordExport.contains("· Foggy** (energy 2/4, mood 2/4, Drained · flat, driven by Sleep)"),
+      "the journal export names the drivers", wordExport)
+check(wordExport.contains("· Energized** (energy 3/4, mood 4/4"), "and a wordless check-in by its quadrant")
+
 // A settings file missing a weekday still offers all seven for editing.
 let partialHours = """
 {"dayHours":[{"weekday":2,"enabled":true,"start":{"minutes":480},"end":{"minutes":960}}]}
@@ -443,6 +550,23 @@ ignDay.nextBreakDue = at("2026-11-27", 9, 30)
 decision = decide(at("2026-11-27", 10, 20), day: ignDay,
                   media: MediaState(microphoneInUse: true, microphoneIgnored: true))
 check(decision.isDue, "ignored microphone does not pause")
+
+check(MeetingDetection.isIgnoredMicrophoneUser("anomaly.hex", userList: []),
+      "a dictation app is ignored without being on the user's list")
+check(MeetingDetection.isIgnoredMicrophoneUser("com.example.recorder", userList: ["com.example.recorder"]),
+      "an app on the user's list is ignored")
+check(!MeetingDetection.isIgnoredMicrophoneUser("us.zoom.xos", userList: []),
+      "a call app is not ignored")
+check(!MeetingDetection.isIgnoredMicrophoneUser(nil, userList: ["anomaly.hex"]),
+      "an unidentified microphone user still counts")
+equal(MediaState(microphoneInUse: true, microphoneBundleID: "com.example.recorder",
+                 microphoneAppName: "Recorder").ignorableMicrophoneApp?.name, "Recorder",
+      "a non-call app holding the microphone can be ignored from the popover")
+check(MediaState(microphoneInUse: true, microphoneBundleID: "us.zoom.xos").ignorableMicrophoneApp == nil,
+      "a call app is never offered for ignoring")
+check(MediaState(cameraInUse: true, microphoneInUse: true,
+                 microphoneBundleID: "com.example.recorder").ignorableMicrophoneApp == nil,
+      "no ignore offer while the camera is also on")
 
 var snoozeDay = makeDay()
 snoozeDay.nextBreakDue = at("2026-11-27", 10)
@@ -1177,7 +1301,16 @@ let bpLowChoice = BreakEngine.chooseExercise(now: at(bpDay, 9, 30), day: makeDay
                                              health: HealthSnapshot(stress: 10, bodyBattery: 15),
                                              gapMinutes: 60, lunchDue: false,
                                              planPreference: bpStandingPlan)
-equal(bpLowChoice.exercise?.kind, .walkingPad, "low Body Battery overrides a planned standing block")
+equal(bpLowChoice.exercise?.kind, .standingBlock, "low Body Battery keeps a gentle planned pick")
+check(bpLowChoice.reason == .lowEnergy(15), "and still names the measurement")
+let bpHardPlan = bpItem("squats-10", gap: bpGapMorning, id: "bp-hard")
+let bpLowHard = BreakEngine.chooseExercise(now: at(bpDay, 9, 30), day: makeDay(),
+                                           settings: settings,
+                                           health: HealthSnapshot(stress: 10, bodyBattery: 15),
+                                           gapMinutes: 60, lunchDue: false,
+                                           planPreference: bpHardPlan)
+equal(bpLowHard.exercise?.kind, .walkingPad, "low Body Battery overrides a planned hard set")
+check(bpLowHard.planItem == nil, "an overridden plan item is not a planned pick")
 
 // 10. Before the break is due the decision previews the planned exercise.
 var bpEngineSettings = settings
@@ -1390,7 +1523,8 @@ check(!bpDataset.contains("SECRET CHECKIN NOTE"), "check-in notes are never sent
 check(!bpDataset.contains("Private note"), "journal text stays local by default")
 check(!bpDataset.contains("Design review"), "calendar titles stay local by default")
 check(!bpDataset.lowercased().contains("attendee"), "attendees are never sent")
-check(bpDataset.contains("mood tired"), "the mood word is part of the plan dataset")
+// A word is stored in the built-in spelling, so "tired" is sent as "Tired".
+check(bpDataset.contains("mood Tired"), "the mood word is part of the plan dataset")
 check(bpDataset.contains("Available exercises"), "the catalog is sent so the model can choose")
 check(bpDataset.contains("breathing-box"), "the catalog lists exercise ids")
 check(bpDataset.contains("09:00-10:00"), "free gaps are sent in HH:mm")
@@ -1561,7 +1695,7 @@ check(!bpExcludedDataset.contains("- squats-10 |"), "an excluded exercise is not
 check(bpExcludedDataset.contains("- breathing-box |"), "the rest of the catalog is still sent")
 check(AIPrompt.breakUserMessage(state: bpState, now: at(bpDay, 9, 30), plan: bpPlan,
                                 health: HealthSnapshot(), focus: bpGapMorning,
-                                excluding: ["squats-10"]).contains("turned down squats-10"),
+                                excluding: ["squats-10"]).contains("Do not suggest squats-10"),
       "the request says which exercise was turned down")
 let bpAdviceBody = (bpAdviceRequest?["messages"] as? [[String: Any]])?.last?["content"] as? String ?? ""
 check(!bpAdviceBody.contains("- squats-10 |"), "the on-demand request omits the excluded exercise")
@@ -2347,6 +2481,43 @@ flatState.checkIns = patternKeys.map { CheckIn(at: at($0, 17), energy: 3, mood: 
 check(Correlations.findings(state: flatState, now: at("2026-11-27", 9), calendar: cal).isEmpty,
       "no gap, no pattern")
 
+// Drivers: compared only among days that name one.
+var driverState = AppState(settings: settings)
+for (offset, key) in patternKeys.enumerated() {
+    var workDay = makeDay(key)
+    workDay.end = at(key, 17, 30)
+    driverState.days.append(workDay)
+    // Ten tagged days, five a side, and two days that name nothing.
+    let drivers: [MoodDriver] = offset >= 10 ? [] : (offset % 2 == 0 ? [.sleep] : [.exercise])
+    driverState.checkIns.append(CheckIn(at: at(key, 17), energy: 3, mood: offset >= 10 ? 1 : (offset % 2 == 0 ? 2 : 4),
+                                        drivers: drivers, source: .reflection))
+}
+let driverFindings = Correlations.findings(state: driverState, now: at("2026-11-27", 9), calendar: cal)
+let sleepMood = driverFindings.first { $0.id == "driver-sleep-mood" }
+check(sleepMood != nil, "five days naming sleep and five naming something else give a pattern")
+equal(sleepMood?.daysA, 5, "days naming the driver are counted")
+equal(sleepMood?.daysB, 5, "days that name no driver are left out, not counted against it")
+check(sleepMood?.text.contains("name sleep as a driver your mood averages 2.0 of 4, against 4.0") == true,
+      "the sentence carries both averages", sleepMood?.text ?? "")
+check(!driverFindings.contains { $0.id == "driver-sleep-energy" }, "no gap in energy, no energy sentence")
+check(!patternFindings.contains { $0.id.hasPrefix("driver-") }, "days without drivers say nothing about drivers")
+let driverDataset = AIPrompt.breakDataset(state: driverState, now: at("2026-11-20", 18),
+                                          plan: Planner.plan(events: [], date: day("2026-11-20"),
+                                                             settings: settings, calendar: cal)!,
+                                          health: HealthSnapshot())
+check(driverDataset.contains("mood drivers exercise"), "the break request carries the day's drivers", driverDataset)
+var typedState = AppState(settings: settings)
+typedState.checkIns = [CheckIn(at: at("2026-11-20", 9), energy: 2, mood: 2,
+                               words: ["Foggy", "Row with Sam"], source: .morning)]
+let typedDataset = AIPrompt.breakDataset(state: typedState, now: at("2026-11-20", 10),
+                                         plan: Planner.plan(events: [], date: day("2026-11-20"),
+                                                            settings: settings, calendar: cal)!,
+                                         health: HealthSnapshot())
+check(typedDataset.contains("mood Foggy"), "a built-in word is sent")
+check(!typedDataset.contains("Row with Sam"), "a word you typed yourself is never sent", typedDataset)
+equal(MoodVocabulary.shareable(["foggy", "Row with Sam", "At ease"]), ["foggy", "At ease"],
+      "only built-in words may leave the Mac")
+
 // MARK: - Break plan rollout
 
 var shadowA = BreakPlan(dayKey: "2026-11-24", createdAt: at("2026-11-24", 9), provider: "p", model: "m",
@@ -2739,6 +2910,155 @@ check(travelMessage?.hasPrefix("Time zone changed to New York. Work hours now ru
       "the toast names the place and the local hours")
 check(Travel.message(.unchanged, settings: settings, now: at("2026-11-27", 12), calendar: cal) == nil,
       "no message without a change")
+
+// MARK: - Exercise rotation
+
+let rotKey = "2026-11-27"
+let rotNow = at(rotKey, 14)
+let rotBand = CustomEquipment(id: "band", name: "Resistance band", minutes: 3, countsAsStanding: true)
+let rotBoard = CustomEquipment(id: "board", name: "Balance board", minutes: 20, countsAsStanding: true)
+let rotSettings: AppSettings = {
+    var s = baseSettings()
+    s.customEquipment = [rotBoard, rotBand]
+    return s
+}()
+
+func rotDone(_ id: String, _ kind: BreakKind, _ key: String = rotKey, _ hour: Int = 10,
+             minutes: Int = 3, manual: Bool = false) -> BreakEvent {
+    BreakEvent(dayKey: key, exerciseID: id, kind: kind, plannedAt: at(key, hour),
+               startedAt: at(key, hour), endedAt: at(key, hour, minutes), outcome: .done,
+               minutes: minutes, isManual: manual)
+}
+func rotSkip(_ id: String, _ kind: BreakKind, _ reason: SkipReason, _ key: String = rotKey,
+             _ hour: Int = 13) -> BreakEvent {
+    BreakEvent(dayKey: key, exerciseID: id, kind: kind, plannedAt: at(key, hour),
+               endedAt: at(key, hour, 5), outcome: .skipped, skipReason: reason)
+}
+func rotChoice(_ events: [BreakEvent], day: WorkDay? = nil, settings: AppSettings? = nil,
+               health: HealthSnapshot = HealthSnapshot(), gap: Int = 60,
+               plan: BreakPlanItem? = nil) -> BreakEngine.Choice {
+    BreakEngine.chooseExercise(now: rotNow, day: day ?? makeDay(rotKey),
+                               settings: settings ?? rotSettings,
+                               health: health, gapMinutes: gap, lunchDue: false,
+                               planPreference: plan,
+                               history: ExerciseHistory(events: events, todayKey: rotKey))
+}
+
+// Every short exercise gets a turn before any comes back.
+var rotEvents: [BreakEvent] = []
+var rotSeen: [String] = []
+var rotDay = makeDay(rotKey)
+for _ in 0..<8 {
+    guard let ex = rotChoice(rotEvents, day: rotDay, gap: 10).exercise else { break }
+    rotSeen.append(ex.id)
+    rotEvents.append(rotDone(ex.id, ex.kind))
+    rotDay.lastExerciseID = ex.id
+    rotDay.lastBreakKind = ex.kind
+}
+equal(rotSeen.first, "squats-10", "with no record the rotation starts where the ladder did")
+equal(Set(rotSeen).count, 8, "eight breaks in a row are eight different exercises")
+check(rotSeen.contains(rotBand.exerciseID), "custom equipment gets its turn")
+check(!rotSeen.contains(rotBoard.exerciseID), "an exercise that does not fit the gap is not offered")
+
+// What was done on earlier days counts: the one never done comes first.
+let rotOlder = [rotDone("squats-10", .squats, "2026-11-25"), rotDone("grips-sets", .gripSets, "2026-11-26")]
+equal(rotChoice(rotOlder, gap: 10).exercise?.id, "balance-intervals",
+      "an exercise that was never done comes before the ones done this week")
+equal(rotChoice(rotOlder + [rotDone("balance-intervals", .balanceBoard, "2026-11-26", 12)],
+                gap: 10).exercise?.id,
+      rotBand.exerciseID, "and custom equipment is next in line, not left behind squats and grips")
+equal(rotChoice(rotOlder + [rotDone(rotBand.exerciseID, .custom, "2026-11-26", 15),
+                            rotDone("stretch-neck-shoulders", .standUpStretch, "2026-11-26", 16),
+                            rotDone("stretch-hip-flexor", .standUpStretch, "2026-11-26", 17),
+                            rotDone("breathing-box", .boxBreathing, "2026-11-26", 18),
+                            rotDone("mat-mobility", .matMobility, "2026-11-26", 19),
+                            rotDone("mat-hips", .matMobility, "2026-11-26", 20),
+                            rotDone("balance-intervals", .balanceBoard, "2026-11-26", 21)],
+                gap: 10).exercise?.id,
+      "squats-10", "once everything has been done, the one done longest ago is next")
+
+// The day this came from: a short night, a low Body Battery, and the moved
+// goal already met by walking.
+let rotLow = HealthSnapshot(stress: 30, bodyBattery: 16, sleepScore: 63)
+equal(rotChoice([], health: rotLow).exercise?.id, "walking-pad",
+      "a low-energy day with nothing moved starts with a walk")
+var rotMovedDay = makeDay(rotKey)
+rotMovedDay.standingMinutes = rotMovedDay.targets.standingMinutes + 18
+let rotWalked = [rotDone("walking-pad", .walkingPad, rotKey, 9, minutes: 20),
+                 rotDone("walking-pad", .walkingPad, rotKey, 12, minutes: 48, manual: true)]
+let rotAfterGoal = rotChoice(rotWalked, day: rotMovedDay, health: rotLow)
+check(rotAfterGoal.exercise?.kind != .walkingPad, "no walking pad once the moved goal is met")
+check(rotAfterGoal.exercise?.id != rotBoard.exerciseID,
+      "nor a long custom session that counts as moved time")
+check((rotAfterGoal.exercise?.intensity ?? 3) < 3, "a low-energy day still gets a gentle pick")
+check(rotAfterGoal.reason == .lowEnergy(16), "and the reason is still the measurement")
+
+let rotSaidMoved = [rotDone("walking-pad", .walkingPad, rotKey, 9, minutes: 20),
+                    rotSkip("walkingPad", .walkingPad, .alreadyMoved)]
+check(rotChoice(rotSaidMoved, health: rotLow).exercise?.kind != .walkingPad,
+      "\"Already moved\" on the walking pad ends walking suggestions for the day, goal met or not")
+check(rotChoice([rotSkip("walkingPad", .walkingPad, .busy)], health: rotLow).exercise?.kind == .walkingPad,
+      "a busy skip is about the moment, not the exercise")
+check(rotChoice([rotSkip("walkingPad", .walkingPad, .alreadyMoved, "2026-11-26")],
+                health: rotLow).exercise?.kind == .walkingPad,
+      "yesterday's skip does not hold anything back today")
+
+let rotDeclined = [rotSkip("squats-10", .squats, .notFeelingIt)]
+equal(rotChoice(rotDeclined, gap: 10).exercise?.id, "grips-sets",
+      "an exercise turned down today is not offered again today")
+var rotOnlySquats = rotSettings
+rotOnlySquats.customEquipment = []
+rotOnlySquats.disabledExerciseIDs = ExerciseLibrary.all.map(\.id).filter { $0 != "squats-10" }
+equal(rotChoice(rotDeclined, settings: rotOnlySquats, gap: 10).exercise?.id, "squats-10",
+      "held back is not removed: the only exercise is still offered")
+
+// The plan steps past what is held back instead of stopping at it.
+let rotPlan = Planner.plan(events: [], date: day(rotKey), settings: rotSettings, calendar: cal)!
+let rotGap = rotPlan.freeGaps[0]
+func rotItem(_ exerciseID: String, _ order: Int) -> BreakPlanItem {
+    BreakPlanItem(id: "rot-\(order)", gapStart: rotGap.start, gapEnd: rotGap.end, order: order,
+                  exerciseID: exerciseID, why: "", confidence: 0.7)
+}
+var rotBreakPlan = BreakPlan(dayKey: rotKey, createdAt: at(rotKey, 9), provider: "Custom", model: "m",
+                             settingsFingerprint: BreakPlanBuilder.settingsFingerprint(rotSettings))
+rotBreakPlan.items = [rotItem("walking-pad", 0), rotItem("stretch-hip-flexor", 1)]
+let rotHeld = BreakEngine.heldBack(day: rotMovedDay, settings: rotSettings, health: rotLow,
+                                   history: ExerciseHistory(events: rotWalked, todayKey: rotKey))
+check(rotHeld.contains("walking-pad") && rotHeld.contains("standing-block")
+        && rotHeld.contains(rotBoard.exerciseID) && rotHeld.contains("squats-10"),
+      "moved blocks and hard sets are held back on that day")
+check(!rotHeld.contains(rotBand.exerciseID), "a short custom exercise is not")
+equal(BreakPlanBuilder.item(for: rotNow, plan: rotBreakPlan, gaps: rotPlan.freeGaps,
+                            settings: rotSettings, now: rotNow, excluding: rotHeld)?.exerciseID,
+      "stretch-hip-flexor", "the plan offers its next item when the first is held back")
+check(rotChoice(rotWalked, day: rotMovedDay, health: rotLow, plan: rotItem("walking-pad", 0)).planItem == nil,
+      "a planned walk is not used once the goal is met")
+
+var rotApplied = rotSettings
+rotApplied.ai.applyBreakPlan = true
+rotBreakPlan.settingsFingerprint = BreakPlanBuilder.settingsFingerprint(rotApplied)
+var rotDueDay = rotMovedDay
+rotDueDay.nextBreakDue = rotNow
+let rotDecision = BreakEngine.decide(now: rotNow, day: rotDueDay, settings: rotApplied,
+                                     plan: Planner.plan(events: [], date: day(rotKey),
+                                                        settings: rotApplied, calendar: cal),
+                                     breakPlan: rotBreakPlan,
+                                     history: ExerciseHistory(events: rotWalked, todayKey: rotKey),
+                                     health: rotLow, media: .clear, activeBreak: false, calendar: cal)
+equal(rotDecision.exercise?.id, "stretch-hip-flexor", "the engine passes the record on to the plan")
+check(rotDecision.isPlanned, "and the pick still counts as planned")
+
+// The model is told the same things.
+var rotState = AppState()
+rotState.settings = rotSettings
+rotState.days = [rotMovedDay]
+rotState.breaks = rotWalked + [rotSkip("mat-mobility", .matMobility, .notFeelingIt)]
+let rotDataset = AIPrompt.breakDataset(state: rotState, now: rotNow, plan: rotPlan, health: rotLow)
+check(rotDataset.contains("Done today: walking-pad 2x 68 min."), "the request lists what was done today")
+check(rotDataset.contains("Do not suggest today") && rotDataset.contains("mat-mobility, squats-10, standing-block, walking-pad"),
+      "and what is held back", rotDataset)
+check(rotDataset.contains("| today 2x") && rotDataset.contains("| not in 14 days"),
+      "and when each exercise was last done")
 
 // MARK: - Result
 

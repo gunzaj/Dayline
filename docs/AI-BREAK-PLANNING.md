@@ -160,7 +160,7 @@ The dataset is today plus the trailing six days:
 | Lunch minutes | `WorkDay` | |
 | Stress average, Body Battery start and end | `Summarizer.metrics` | |
 | Sleep score, HRV status | `DailyHealth` | |
-| Energy, mood, mood word | `CheckIn` | `energy` and `mood` (1 to 4) and the chosen `word`. `note` is never sent. |
+| Energy, mood, mood words, drivers | `CheckIn` | `energy` and `mood` (1 to 4), up to three `words` from the built-in list, and `drivers` from the fixed list. A word the person typed is free text and is never sent. Neither is `note`. |
 | Journal text | `JournalEntry` | Only when `ai.shareJournalText` |
 | Calendar titles | `CalendarEvent` | Only when `ai.shareCalendarTitles` |
 
@@ -173,8 +173,9 @@ Plus the live block:
 - seated minutes since the last break
 - last break kind and exercise id
 - standing deficit against today's target
+- what was done today per exercise, and the ids held back right now
 - the available catalog: id, name, kind, `minutesLow`, `minutesHigh`, required
-  equipment, intensity
+  equipment, intensity, last done
 
 The catalog is the important part. The model must choose from it, not invent.
 
@@ -275,11 +276,17 @@ step in the ladder:
 if lunch is due                         -> lunch (unchanged)
 if stress >= stressHigh                 -> box breathing (unchanged)
 if gap < 2                              -> nil (unchanged)
-if low Body Battery or poor sleep       -> existing low-energy picks (unchanged)
-if planPreference is set                -> that exercise
-if standing is behind                   -> standing block (unchanged)
-else                                    -> rotating pick (unchanged)
+if planPreference is set, not held back -> that exercise
+if standing is behind, not low energy   -> standing block
+else                                    -> rotation over what fits the gap
 ```
+
+Revision 4: low Body Battery and poor sleep no longer replace the plan with
+the walking pad. They hold back intensity-3 exercises, so a gentle planned pick
+stands and a hard one is passed over. `BreakEngine.heldBack` also holds back
+what was turned down today and standing or walking once the moved goal is met;
+`BreakPlanBuilder.item(…, excluding:)` steps past those items. See "Learning
+from the record" in `DECISIONS.md`.
 
 Rationale: lunch, stress, Body Battery and sleep are measurements, and the
 ladder already handles them conservatively. The plan replaces the judgment
@@ -407,7 +414,8 @@ It never sends raw Garmin samples, attendees, event descriptions, check-in
 notes, or journal entries while `shareJournalText` is off.
 
 The settings notice card is updated to say the daily plan is sent when the
-toggle is on, and to list custom exercise names and the mood word.
+toggle is on, and to list custom exercise names, the built-in mood words and
+the mood drivers.
 
 ## UI
 
@@ -463,7 +471,7 @@ Engine:
 8. `chooseExercise` with a `planPreference` returns it; with nil it returns the
    ladder's pick.
 9. A stress spike above `stressHigh` overrides a planned walking pad. Low Body
-   Battery overrides a planned standing block.
+   Battery keeps a planned standing block and overrides planned squats.
 10. `decide` before the break is due returns the planned exercise, `isPlanned`
     and `planWhy`. Without a plan, `exercise` stays nil as today.
 11. After the first item in a gap is marked used, the next break in that gap
@@ -518,9 +526,10 @@ beside it, so the decision to switch is made with the numbers in view.
 - A separate `planningModel` is useful for cost: a small model for a short
   ranking task, Sonnet for the weekly insight. Worth measuring during the
   shadow week before exposing the field in Settings.
-- Does the mood word leak more than the numeric score? It is one of eleven
-  fixed options, so it seems equivalent. It is listed in the privacy notice
-  either way.
+- Does the mood word leak more than the numeric score? Built-in words and
+  drivers are fixed options, so they seem equivalent, and they are listed in
+  the privacy notice. A word the person types is free text; it is filtered out
+  by `MoodVocabulary.shareable` before the request is built.
 
 ## Decided in revision 3
 

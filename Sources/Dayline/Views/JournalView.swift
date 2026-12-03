@@ -361,16 +361,21 @@ struct JournalView: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(DL.quadrantSoft(checkIn.quadrant))
                     .frame(width: 34, height: 34)
-                Text(String(checkIn.word.prefix(1)))
+                Text(String(checkIn.label.prefix(1)))
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(DL.quadrant(checkIn.quadrant))
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text("\(checkIn.word) · \(checkIn.quadrant.name)")
+                Text(checkIn.title)
                     .font(.system(size: 12, weight: .semibold))
                 Text("\(Fmt.time.string(from: checkIn.at)) · energy \(checkIn.energy) of 4, pleasantness \(checkIn.mood) of 4")
                     .font(.system(size: 10.5))
                     .foregroundStyle(DL.muted)
+                if !checkIn.drivers.isEmpty {
+                    Text("Driven by \(checkIn.drivers.map(\.label).joined(separator: ", ").lowercased())")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(DL.muted)
+                }
                 if !checkIn.note.isEmpty {
                     Text(checkIn.note)
                         .font(.system(size: 11.5))

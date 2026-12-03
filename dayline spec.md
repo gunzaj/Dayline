@@ -168,17 +168,18 @@ The journal captures how the workday felt, in four ways, so mood and energy can 
 
 | Mode | When | What you enter | Time |
 | --- | --- | --- | --- |
-| Quick check-in | Morning plan, plus one optional check-in after lunch | One tap on the mood grid + one word, optional one-liner | \~10 s |
+| Quick check-in | Morning plan, plus one optional check-in after lunch | One tap on the mood grid; optional words, drivers and one-liner | \~10 s |
 | Free entry | Any time, global hotkey or menu bar | Free text, optional tags | As long as you want |
-| End-of-day reflection | At wind-down (17:15, or after the last meeting), or the next morning if missed | Mood grid + word, then 2–3 guided prompts | 2–5 min |
+| End-of-day reflection | At wind-down (17:15, or after the last meeting), or the next morning if missed | Mood grid, optional words and drivers, then 2–3 guided prompts | 2–5 min |
 | Guided prompts | Inside the reflection, or on demand | Answers to rotating questions | Part of the above |
 
 **Mood grid.** Check-ins and the reflection use one 4×4 grid instead of two number scales, so there is no neutral default to fall back on.
 
 - **Axes:** energy runs low to high (up), pleasantness runs unpleasant to pleasant (right). Stored as energy 1–4 and mood 1–4.
-- **No middle, no default:** there is no centre cell and nothing is preselected, so every answer picks a side on both axes. Your previous answer is not shown.
+- **No middle, no default:** there is no centre cell and nothing is preselected, so every answer picks a side on both axes. Your last check-in is drawn as a dashed outline, as something to compare against, never as a preselection.
 - **Quadrants:** Tense · wired, Energized · focused, Drained · flat, Calm · content. Cells get stronger towards the corners.
-- **One word:** after the tap, you pick one of six words for that quadrant, e.g. Tense, Irritated, Anxious, Wired, Frustrated, Overwhelmed. Save stays disabled until both are chosen.
+- **Words, optional:** the tap alone saves. After it you can pick up to three words. Each square offers four of its own (energy 4 with pleasantness 1: Overwhelmed, Stressed, Panicked, Furious), with the rest of the quadrant behind "More words" and a field for your own word. Words you use most come first, and a word you typed is offered again in that quadrant.
+- **Drivers, optional:** Sleep, Workload, People, Health, Exercise, Food, Home, Weather. Any number. Patterns compares days that name a driver with days that name a different one.
 - **Compared with Garmin:** insights set self-reported energy against Body Battery. Feeling Flat at Body Battery 71 points to mental fatigue from meetings, not low physical energy.
 
 See it in [prototype v2](https://claude.ai/artifact/1s7cwbKGG2iwcc2LkzUgdJ#checkin).
@@ -296,7 +297,7 @@ The app lives in the menu bar and has a desktop window with the overview, today'
 | Menu-bar popover | Click the icon | Next break and countdown, today's progress rings (standing, breaks, lunch), Garmin stress and Body Battery, Start break now, New journal entry, Start/End day, Focus mode (1 h / 2 h), Off today |
 | Break overlay | Escalation step 3 | Break name, why now (e.g. “58 min seated, stress rising”), Start, Snooze, Skip |
 | Guided session | Start on any prompt | Animation or timer for the exercise, Done, Skip |
-| Check-in | Morning plan, some breaks | Mood grid, word pick, one-liner field |
+| Check-in | Morning plan, some breaks | Mood grid, optional words and drivers, one-liner field |
 | Journal | Hotkey, popover | Entry editor, past entries with their context |
 | End-of-day reflection | Wind-down prompt, or “Wrap up yesterday?” the next morning | Daily summary, mood and energy, guided prompts |
 | Summaries and insights | Popover | Day, week and year views, streaks, year heat map, AI insights |
@@ -344,7 +345,7 @@ Signals flow left to right into the break engine; only the insights job sends da
 | StandingRule | kind (length, title, attendees, recurring), value, target (desk, pad, either), enabled |
 | HealthSample | time, stress, Body Battery, steps, heart rate |
 | DailyHealth | date, sleep score, sleep duration, HRV status |
-| CheckIn | time, energy 1–4, mood 1–4, quadrant, word, note |
+| CheckIn | time, energy 1–4, mood 1–4, quadrant, words (0–3), drivers, note |
 | JournalEntry | time, kind (free, reflection), text, prompt answers, mood check-in (reflections), context snapshot |
 | Insight | period, provider, model, observations, suggestions |
 

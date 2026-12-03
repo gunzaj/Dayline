@@ -220,8 +220,8 @@ struct SummariesView: View {
             }
             return "No data for this day yet. Log a break or a check-in and it will appear here."
         }
-        if let q = metrics.quadrant, let word = metrics.moodWord {
-            return "\(q.name) · \(word)"
+        if let q = metrics.quadrant {
+            return metrics.moodWords.isEmpty ? q.name : "\(q.name) · \(metrics.moodWords.joined(separator: ", "))"
         }
         return Fmt.count(metrics.checkInCount, "check-in")
     }
@@ -361,7 +361,13 @@ struct SummariesView: View {
             ForEach(checkIns) { checkIn in
                 HStack(spacing: 7) {
                     QuadrantDot(quadrant: checkIn.quadrant)
-                    Text(checkIn.word).font(.system(size: 12, weight: .medium))
+                    Text(checkIn.label).font(.system(size: 12, weight: .medium))
+                    if !checkIn.drivers.isEmpty {
+                        Text(checkIn.drivers.map(\.label).joined(separator: ", "))
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(DL.muted)
+                            .lineLimit(1)
+                    }
                     Text("E\(checkIn.energy) · P\(checkIn.mood)")
                         .font(.system(size: 10, design: .monospaced))
                         .foregroundStyle(DL.muted)
@@ -536,7 +542,7 @@ struct SummariesView: View {
                         HStack(spacing: 4) {
                             if let q = day.quadrant {
                                 QuadrantDot(quadrant: q)
-                                Text(day.moodWord ?? "")
+                                Text(day.moodWord ?? q.shortName)
                                     .font(.system(size: 10.5))
                             } else {
                                 Text("—").font(.system(size: 10.5)).foregroundStyle(DL.muted)
@@ -845,7 +851,7 @@ struct SummariesView: View {
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(metric.isWarning ? DL.crit : DL.accentText)
             Divider().overlay(DL.line)
-            detailRow("Mood", cell.moodWord.map { "\($0) · \(cell.quadrant?.name ?? "")" } ?? "No check-in")
+            detailRow("Mood", cell.quadrant.map { $0.title(word: cell.moodWord) } ?? "No check-in")
             detailRow("Goals", "\(cell.goals) of \(GoalKind.allCases.count)")
             detailRow("Standing", "\(cell.standingMinutes) min")
             detailRow("Breaks", "\(cell.breaks)")

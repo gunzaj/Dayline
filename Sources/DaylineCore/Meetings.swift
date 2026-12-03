@@ -840,6 +840,25 @@ public enum MeetingDetection {
         return names[bundleID] ?? bundleID
     }
 
+    /// Dictation tools keep the microphone open all day so they can start
+    /// instantly. That is not a call, so they never pause escalation, whatever
+    /// the user's own ignore list holds.
+    public static let dictationBundleIDs: Set<String> = [
+        "com.apple.VoiceInput",
+        "com.apple.SpeechRecognitionCore.speechrecognitiond",
+        "anomaly.hex",
+        "com.electron.wispr-flow",
+        "com.superduper.superwhisper",
+        "com.goodsnooze.MacWhisper",
+        "com.prakashjoshipax.VoiceInk",
+    ]
+
+    /// True when a process holding the microphone should not count as a call.
+    public static func isIgnoredMicrophoneUser(_ bundleID: String?, userList: [String]) -> Bool {
+        guard let bundleID else { return false }
+        return dictationBundleIDs.contains(bundleID) || userList.contains(bundleID)
+    }
+
     public static func shouldCount(camera: Bool, microphone: Bool, microphoneIgnored: Bool,
                                    bundleID: String?, appIsFrontmost: Bool) -> Bool {
         guard isCallApp(bundleID) else { return false }
