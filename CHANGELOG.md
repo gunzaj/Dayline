@@ -12,6 +12,16 @@
   session started for the call ends with it, counting the time so far. Your
   calendar is not changed.
 
+### Always-on microphones
+
+- Dictation apps that keep the microphone open all day (Hex, Wispr Flow,
+  superwhisper, MacWhisper, VoiceInk, macOS Dictation) no longer pause
+  escalation. Before, a desk microphone held open for dictation looked like an
+  endless call and no break ever arrived.
+- When another app that is not a call holds the microphone, the popover names
+  it and offers "Don't pause for …". Settings → Breaks → Ignore microphones
+  lists the apps you added and removes them again.
+
 ### The engine learns
 
 - Exercises you keep turning down are suggested last, and breaks are spaced

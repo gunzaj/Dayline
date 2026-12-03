@@ -444,6 +444,23 @@ decision = decide(at("2026-11-27", 10, 20), day: ignDay,
                   media: MediaState(microphoneInUse: true, microphoneIgnored: true))
 check(decision.isDue, "ignored microphone does not pause")
 
+check(MeetingDetection.isIgnoredMicrophoneUser("anomaly.hex", userList: []),
+      "a dictation app is ignored without being on the user's list")
+check(MeetingDetection.isIgnoredMicrophoneUser("com.example.recorder", userList: ["com.example.recorder"]),
+      "an app on the user's list is ignored")
+check(!MeetingDetection.isIgnoredMicrophoneUser("us.zoom.xos", userList: []),
+      "a call app is not ignored")
+check(!MeetingDetection.isIgnoredMicrophoneUser(nil, userList: ["anomaly.hex"]),
+      "an unidentified microphone user still counts")
+equal(MediaState(microphoneInUse: true, microphoneBundleID: "com.example.recorder",
+                 microphoneAppName: "Recorder").ignorableMicrophoneApp?.name, "Recorder",
+      "a non-call app holding the microphone can be ignored from the popover")
+check(MediaState(microphoneInUse: true, microphoneBundleID: "us.zoom.xos").ignorableMicrophoneApp == nil,
+      "a call app is never offered for ignoring")
+check(MediaState(cameraInUse: true, microphoneInUse: true,
+                 microphoneBundleID: "com.example.recorder").ignorableMicrophoneApp == nil,
+      "no ignore offer while the camera is also on")
+
 var snoozeDay = makeDay()
 snoozeDay.nextBreakDue = at("2026-11-27", 10)
 snoozeDay.snoozedUntil = at("2026-11-27", 10, 15)

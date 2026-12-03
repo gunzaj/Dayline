@@ -256,9 +256,16 @@ struct PopoverView: View {
                     return Meetings.isMeetingCandidate(meeting)
                         ? "In a meeting until \(end). No overlay lands in a call."
                         : "Busy until \(end). No overlay lands during a calendar block."
+                } ?? model.media.ignorableMicrophoneApp.map {
+                    "\($0.name) has the microphone open. Escalation is paused until it stops."
                 } ?? "Media in use. Escalation is paused until it stops.")
                     .font(.system(size: 12))
                     .foregroundStyle(DL.muted)
+                if decision.waitingForMeeting == nil, let app = model.media.ignorableMicrophoneApp {
+                    Button("Don't pause for \(app.name)") { model.ignoreMicrophoneApp(app.bundleID) }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .help("For dictation and other apps that keep the microphone open. Undo it in Settings.")
+                }
                 if model.endableMeeting != nil {
                     Button("Meeting ended") { model.endMeetingNow() }
                         .buttonStyle(SecondaryButtonStyle())

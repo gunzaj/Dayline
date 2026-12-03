@@ -13,11 +13,18 @@ public struct MediaState: Codable, Equatable, Sendable {
     public var callDetected: Bool
     public var callAppName: String?
     public var callBundleID: String?
+    /// The app holding the microphone when it is the reason for the pause, so
+    /// the popover can name it and offer to stop pausing for it.
+    public var microphoneBundleID: String?
+    public var microphoneAppName: String?
 
     public init(cameraInUse: Bool = false, microphoneInUse: Bool = false,
                 screenSharing: Bool = false, openMicrophoneMinutes: Int = 0,
                 microphoneIgnored: Bool = false, callDetected: Bool = false,
-                callAppName: String? = nil, callBundleID: String? = nil) {
+                callAppName: String? = nil, callBundleID: String? = nil,
+                microphoneBundleID: String? = nil, microphoneAppName: String? = nil) {
+        self.microphoneBundleID = microphoneBundleID
+        self.microphoneAppName = microphoneAppName
         self.cameraInUse = cameraInUse
         self.microphoneInUse = microphoneInUse
         self.screenSharing = screenSharing
@@ -33,6 +40,14 @@ public struct MediaState: Codable, Equatable, Sendable {
     public var isBlocking: Bool {
         if cameraInUse || screenSharing { return true }
         return microphoneInUse && !microphoneIgnored
+    }
+
+    /// The microphone alone is pausing, held by an app that is not a call.
+    /// Only then is it safe to offer "don't pause for this app".
+    public var ignorableMicrophoneApp: (bundleID: String, name: String)? {
+        guard microphoneInUse, !microphoneIgnored, !cameraInUse, !screenSharing, !callDetected,
+              let microphoneBundleID, !MeetingDetection.isCallApp(microphoneBundleID) else { return nil }
+        return (microphoneBundleID, microphoneAppName ?? microphoneBundleID)
     }
 
     public var summary: String? {

@@ -418,10 +418,20 @@ struct SettingsView: View {
                     ToggleRow(title: "Pause while media plays",
                               subtitle: "Escalation stops while audio or video is playing. The time still counts.",
                               isOn: bind(\.pauseOnMedia))
-                    SettingRow("Ignore microphones", subtitle: "Bundle IDs that do not count as a call.") {
-                        Text("\(model.settings.micIgnoreBundleIDs.count) ignored")
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(DL.muted)
+                    SettingRow("Ignore microphones", subtitle: "Apps whose open microphone is not a call. Dictation apps are always ignored.") {
+                        Menu("\(model.settings.micIgnoreBundleIDs.count) ignored") {
+                            if let app = model.media.ignorableMicrophoneApp {
+                                Button("Ignore \(app.name)") { model.ignoreMicrophoneApp(app.bundleID) }
+                                Divider()
+                            }
+                            ForEach(model.settings.micIgnoreBundleIDs, id: \.self) { id in
+                                Button("Stop ignoring \(MeetingDetection.appName(for: id) ?? id)") {
+                                    model.updateSettings { $0.micIgnoreBundleIDs.removeAll { $0 == id } }
+                                }
+                            }
+                        }
+                        .font(.system(size: 11.5))
+                        .fixedSize()
                     }
                     SettingRow("Open-mic cap", subtitle: "Never escalate to an overlay after this long on a call.") {
                         HStack(spacing: 6) {

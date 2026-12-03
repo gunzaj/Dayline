@@ -2972,6 +2972,15 @@ extension AppModel {
 // MARK: - Settings helpers
 
 extension AppModel {
+    /// Stop treating this app's open microphone as a call.
+    func ignoreMicrophoneApp(_ bundleID: String) {
+        updateSettings { settings in
+            if !settings.micIgnoreBundleIDs.contains(bundleID) {
+                settings.micIgnoreBundleIDs.append(bundleID)
+            }
+        }
+    }
+
     func updateSettings(_ mutate: (inout AppSettings) -> Void) {
         let previous = state.settings
         mutate(&state.settings)
