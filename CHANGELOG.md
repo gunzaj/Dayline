@@ -2,6 +2,20 @@
 
 ## 1.2.3 — 2026-12-01
 
+### The day starts when you say so
+
+- The day no longer starts silently at the first minute of work hours. After
+  five minutes of activity, from two hours before work hours, a small card in
+  the corner of the screen asks "Has your workday started?". Start day begins
+  the day from when the activity began, Not yet asks again in 30 minutes, and
+  Day off silences it for the day. The Start day button works as before.
+- When the AI break plan arrives, the same card says so, with the plan's note
+  and the next break, and opens Today's plan.
+- The AI break plan never arrived from a custom endpoint running a reasoning
+  model: the answer was cut off by the token limit, twice a day, silently. A
+  cut-off plan is now asked for once more with room to think, and a failed
+  request shows its reason and "Try again" on Today's plan.
+
 ### Pause or end anything, from anywhere
 
 - A running activity can be ended, paused or stopped without credit from the
@@ -248,7 +262,7 @@
 
 ### Quality
 
-- 1,029 behavioural checks pass on the release build, including corrupt-store
+- 1,055 behavioural checks pass on the release build, including corrupt-store
   recovery, partial call overlap, DST days, ISO week keys, retry handling,
   heatmap performance budgets, the plan parser, engine precedence, dataset
   privacy, the scripted transport limits, activity targets, break slots and

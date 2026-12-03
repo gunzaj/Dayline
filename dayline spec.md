@@ -21,7 +21,7 @@ Workday Coach is a native macOS menu-bar app that gets one remote worker out of 
 
 The day runs as one loop: plan in the morning, nudge through the day, reflect at the end.
 
-1. **Day starts.** Inside your set work hours, the first Mac activity starts the day. A manual Start day overrides it.
+1. **Day starts.** The day starts when you say so. After five minutes of activity, from two hours before your work hours, Dayline asks "Has your workday started?" and a yes starts the day from when the activity began. Start day works at any time.
 2. **Morning plan.** The app reads today's calendar and last night's sleep, HRV and Body Battery. It sets today's targets and drafts a break plan, a protected lunch window and the calls to take standing. A quick check-in asks for mood and energy.
 3. **Through the day.** The break engine re-plans every few minutes. When a break is due and you are free, it escalates from menu bar hint to notification to full-screen overlay.
 4. **Breaks.** Each break opens a guided session. You confirm the start when you begin and the end when you finish; only that window counts.

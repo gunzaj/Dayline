@@ -227,7 +227,6 @@ public enum AppearanceMode: String, Codable, CaseIterable, Identifiable, Sendabl
 public struct AppSettings: Codable, Equatable, Sendable {
     // Schedule
     public var dayHours: [DayHoursSetting] = DayHoursSetting.defaults
-    public var autoStartDay: Bool = true
     public var windDown: TimeOfDay = TimeOfDay(hour: 17, minute: 15)
     public var offerWrapUpYesterday: Bool = true
     public var offDays: [String] = []          // explicit ISO day keys
@@ -512,7 +511,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     // MARK: Tolerant decoding
 
     private enum CodingKeys: String, CodingKey {
-        case dayHours, autoStartDay, windDown, offerWrapUpYesterday, offDays, offWeekdays
+        case dayHours, windDown, offerWrapUpYesterday, offDays, offWeekdays
         case moveIntervalMin, moveIntervalMax, standingTargetMinutes, breaksTarget, breathingTarget
         case lunchTargetMinutes, lunchWindowStart, lunchWindowEnd
         case escalationNotificationAfter, escalationOverlayAfter, snoozeLimit, snoozeMinutes
@@ -553,7 +552,6 @@ public struct AppSettings: Codable, Equatable, Sendable {
         dayHours = (1...7).map { weekday in
             storedHours.first { $0.weekday == weekday } ?? defaults[weekday - 1]
         }
-        autoStartDay = (try? c.decode(Bool.self, forKey: .autoStartDay)) ?? d.autoStartDay
         windDown = (try? c.decode(TimeOfDay.self, forKey: .windDown)) ?? d.windDown
         offerWrapUpYesterday = (try? c.decode(Bool.self, forKey: .offerWrapUpYesterday)) ?? d.offerWrapUpYesterday
         offDays = (try? c.decode([String].self, forKey: .offDays)) ?? d.offDays

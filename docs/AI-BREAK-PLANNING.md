@@ -385,7 +385,7 @@ at 09:12."
 
 | Path | Calls | Output cap | Timeout | Retry | Failure behavior |
 | --- | --- | --- | --- | --- | --- |
-| Morning plan | Up to 2 per workday | 1400 tokens | 90 s | Existing `sendWithRetry` | Silent fallback to rules |
+| Morning plan | Up to 2 per workday | 2400 tokens; a cut-off answer from a custom endpoint is asked for once more with reasoning headroom | 90 s | Existing `sendWithRetry` | Fallback to rules; the Plan screen shows the reason and "Try again" |
 | On-demand | 1 per gap, cached; 10 per day | 600 tokens | 20 s | None | Rule pick stays; `breakAdviceError` in the card |
 
 - `AIClient.buildRequest` takes `maxTokens` and `timeout` parameters. Today it

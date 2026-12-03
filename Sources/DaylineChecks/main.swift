@@ -1642,7 +1642,8 @@ var bpPlanRequest: [String: Any]?
 if let body = bpPlanTransport.requests.first?.httpBody {
     bpPlanRequest = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
 }
-equal(bpPlanRequest?["max_tokens"] as? Int, 1400, "the morning plan caps output at 1400 tokens")
+equal(bpPlanRequest?["max_tokens"] as? Int, AIClient.planTokens,
+      "the morning plan caps output at the plan token budget")
 equal(bpPlanRequest?["model"] as? String, "small-model",
       "planningModel overrides the main model")
 let bpPlanMessages = bpPlanRequest?["messages"] as? [[String: Any]]
@@ -3875,6 +3876,153 @@ check(ActivityTargets.targets(forWeek: ["2026-11-09", "2026-11-10"], state: mixL
 var mixRemoved = mixState([], [rotDone("custom-gone", .custom, "2026-11-23", 10, minutes: 12)])
 mixRemoved.breaks[0].title = "Kettlebell"
 equal(mix(mixRemoved).rows.first?.title, "Kettlebell", "a removed activity keeps the name it was logged with")
+
+// MARK: - Day start question
+
+// The day never starts on its own. Sustained activity inside the ask window
+// raises the question; the answer starts the day from when the activity began.
+let dsSettings = baseSettings()
+let dsWork = dsSettings.workRange(for: day("2026-11-27"), calendar: cal)!
+let dsWindow = DayStartPrompt.askWindow(settings: dsSettings, now: dsWork.start, calendar: cal)
+equal(dsWindow?.start, dsWork.start.addingTimeInterval(-2 * 3600),
+      "the question may be asked from two hours before work hours")
+equal(dsWindow?.end, dsWork.end, "and until work hours end")
+check(DayStartPrompt.askWindow(settings: dsSettings, now: at("2026-11-28", 10), calendar: cal) == nil,
+      "no question on a day without work hours")
+
+var dsStreak = ActivityStreak()
+let dsSat = dsWork.start.addingTimeInterval(-40 * 60)
+dsStreak.sample(now: dsSat, idleSeconds: 3, away: false)
+equal(dsStreak.startedAt, dsSat, "the first active sample starts the streak")
+dsStreak.sample(now: dsSat.addingTimeInterval(90), idleSeconds: 80, away: false)
+equal(dsStreak.startedAt, dsSat, "a pause under two minutes keeps the streak")
+
+let dsState = AppState(settings: dsSettings)
+check(!DayStartPrompt.shouldAsk(state: dsState, now: dsSat.addingTimeInterval(4 * 60),
+                                streak: dsStreak, snoozedUntil: nil, calendar: cal),
+      "four minutes of activity is not yet a workday")
+let dsAskAt = dsSat.addingTimeInterval(5 * 60)
+check(DayStartPrompt.shouldAsk(state: dsState, now: dsAskAt, streak: dsStreak,
+                               snoozedUntil: nil, calendar: cal),
+      "five minutes of activity raises the question, before work hours too")
+check(!DayStartPrompt.shouldAsk(state: dsState, now: dsAskAt, streak: dsStreak,
+                                snoozedUntil: dsAskAt.addingTimeInterval(DayStartPrompt.snoozeSeconds),
+                                calendar: cal),
+      "Not yet silences the question for half an hour")
+check(DayStartPrompt.shouldAsk(state: dsState, now: dsAskAt.addingTimeInterval(31 * 60), streak: dsStreak,
+                               snoozedUntil: dsAskAt.addingTimeInterval(DayStartPrompt.snoozeSeconds),
+                               calendar: cal),
+      "and it comes back after the snooze while the activity continues")
+
+var dsEarly = ActivityStreak()
+let dsTooEarly = dsWork.start.addingTimeInterval(-3 * 3600)
+dsEarly.sample(now: dsTooEarly, idleSeconds: 0, away: false)
+check(!DayStartPrompt.shouldAsk(state: dsState, now: dsTooEarly.addingTimeInterval(10 * 60),
+                                streak: dsEarly, snoozedUntil: nil, calendar: cal),
+      "activity three hours before work hours does not ask")
+var dsLate = ActivityStreak()
+dsLate.sample(now: dsWork.end, idleSeconds: 0, away: false)
+check(!DayStartPrompt.shouldAsk(state: dsState, now: dsWork.end.addingTimeInterval(10 * 60),
+                                streak: dsLate, snoozedUntil: nil, calendar: cal),
+      "nor does an evening at the Mac after work hours")
+
+var dsIdle = dsStreak
+dsIdle.sample(now: dsAskAt, idleSeconds: 130, away: false)
+check(dsIdle.startedAt == nil, "two idle minutes end the streak")
+var dsLocked = dsStreak
+dsLocked.sample(now: dsAskAt, idleSeconds: 0, away: true)
+check(dsLocked.startedAt == nil, "a locked or sleeping Mac ends the streak")
+
+var dsStarted = dsState
+var dsDay = WorkDay(dayKey: "2026-11-27", date: day("2026-11-27"), targets: dsSettings.targets)
+dsDay.start = dsSat
+dsStarted.days = [dsDay]
+check(!DayStartPrompt.isEligible(state: dsStarted, now: dsAskAt, calendar: cal),
+      "a day that has started is not asked about again")
+var dsOff = dsState
+dsOff.offDays = ["2026-11-27"]
+check(!DayStartPrompt.isEligible(state: dsOff, now: dsAskAt, calendar: cal),
+      "Day off silences the question for the day")
+check(DayStartPrompt.isEligible(state: dsState, now: dsAskAt.addingTimeInterval(3 * 3600), calendar: cal),
+      "an unanswered question stays eligible however long it waits")
+
+equal(DayStartPrompt.startTime(activeSince: dsSat, now: dsAskAt.addingTimeInterval(8 * 60),
+                               settings: dsSettings, calendar: cal), dsSat,
+      "a confirmed day starts when the activity began")
+equal(DayStartPrompt.startTime(activeSince: nil, now: dsAskAt, settings: dsSettings, calendar: cal),
+      dsAskAt, "the Start day button starts the day now")
+equal(DayStartPrompt.startTime(activeSince: dsTooEarly, now: dsAskAt, settings: dsSettings, calendar: cal),
+      dsWindow?.start, "a start is never backdated past the ask window")
+equal(DayStartPrompt.startTime(activeSince: dsAskAt.addingTimeInterval(600), now: dsAskAt,
+                               settings: dsSettings, calendar: cal), dsAskAt,
+      "and never lands in the future")
+
+// A reasoning model behind a custom endpoint spends the whole budget thinking.
+// The plan is asked for once more with headroom instead of failing every day.
+final class CutOffTransport: HTTPTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [URLRequest] = []
+    private let answer: String
+    private let alwaysCutOff: Bool
+
+    init(answer: String, alwaysCutOff: Bool = false) {
+        self.answer = answer
+        self.alwaysCutOff = alwaysCutOff
+    }
+
+    var requests: [URLRequest] { lock.withLock { stored } }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let first = lock.withLock { () -> Bool in
+            stored.append(request)
+            return stored.count == 1
+        }
+        let http = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1",
+                                   headerFields: ["Content-Type": "application/json"])!
+        let choice: [String: Any] = first || alwaysCutOff
+            ? ["finish_reason": "length", "message": ["content": ""]]
+            : ["finish_reason": "stop", "message": ["content": answer]]
+        return (try JSONSerialization.data(withJSONObject: ["choices": [choice]]), http)
+    }
+}
+
+func cutOffRun(_ transport: CutOffTransport) -> (plan: BreakPlan?, error: String) {
+    nonisolated(unsafe) var plan: BreakPlan?
+    nonisolated(unsafe) var failure = ""
+    let done = DispatchSemaphore(value: 0)
+    Task {
+        do {
+            plan = try await AIClient(transport: transport, keyLookup: { _ in nil })
+                .planBreaks(state: bpClientState, now: bpNow, plan: bpPlan, health: HealthSnapshot())
+        } catch {
+            failure = (error as? LocalizedError)?.errorDescription ?? "\(error)"
+        }
+        done.signal()
+    }
+    done.wait()
+    return (plan, failure)
+}
+
+func maxTokens(_ request: URLRequest?) -> Int? {
+    guard let body = request?.httpBody,
+          let root = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { return nil }
+    return root["max_tokens"] as? Int
+}
+
+let cutOffOnce = CutOffTransport(answer: bpValidJSON)
+let cutOffOnceResult = cutOffRun(cutOffOnce)
+check(cutOffOnceResult.error.isEmpty, "a cut-off plan is recovered by the second request",
+      cutOffOnceResult.error)
+equal(cutOffOnceResult.plan?.items.count, 4, "and the recovered plan is validated as usual")
+equal(cutOffOnce.requests.count, 2, "a cut-off plan is asked for exactly once more")
+equal(maxTokens(cutOffOnce.requests.last), AIClient.planTokens + AIClient.thinkingHeadroom,
+      "the second request adds reasoning headroom")
+
+let cutOffAlways = CutOffTransport(answer: bpValidJSON, alwaysCutOff: true)
+let cutOffAlwaysResult = cutOffRun(cutOffAlways)
+check(cutOffAlwaysResult.error.contains("cut off by the token limit"),
+      "a plan cut off twice still reports why", cutOffAlwaysResult.error)
+equal(cutOffAlways.requests.count, 2, "and is not asked for a third time")
 
 // MARK: - Result
 

@@ -40,6 +40,21 @@ enum SummaryTab: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+/// The floating "Has your workday started?" card. `activeSince` is when the
+/// activity that triggered it began, and becomes the day's start on "Yes".
+struct DayStartQuestion: Equatable {
+    var activeSince: Date
+}
+
+/// The floating "Today's plan is ready" card.
+struct PlanReadyNotice: Equatable {
+    var dayKey: String
+    var breakCount: Int
+    var note: String?
+    var firstExercise: String?
+    var firstAt: Date?
+}
+
 /// An on-demand suggestion, or the ladder's alternative, replacing the card's
 /// exercise for the current gap. The engine keeps owning timing and escalation;
 /// this only swaps which exercise the card shows and starts.

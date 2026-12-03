@@ -17,7 +17,7 @@ macro plugin. Consequences:
   `@Model` all fail to compile (`external macro implementation ... not found`).
   The app uses `ObservableObject`/`@Published` and one small `ObservableObject`
   per screen instead of `@State`.
-- There is no XCTest, so `Sources/DaylineChecks` is a plain executable with 1,029
+- There is no XCTest, so `Sources/DaylineChecks` is a plain executable with 1,055
   assertions. `make test` runs it. A GitHub Actions workflow runs the same
   target on macOS.
 - There is no `.xcodeproj`. `scripts/build.sh` compiles with SwiftPM, copies the
@@ -404,6 +404,26 @@ not follow it:
 
 Clock times of a day lived elsewhere are drawn in the current zone, and the day
 view says so. Health samples are still bucketed by the current zone.
+
+## Starting the day
+
+The day used to start on its own at the first tick inside work hours. Nobody
+saw it happen, so nobody had a reason to look at the plan it produced. Now the
+start is always a decision: the Start day button, or a yes to "Has your
+workday started?".
+
+- The question needs five minutes of unbroken activity (pauses under two
+  minutes count), from two hours before work hours until they end. Evenings,
+  weekends and off days stay quiet.
+- A yes backdates the start to when that activity began, never past the ask
+  window, and credits the stretch as seated time. The first break is never due
+  sooner than five minutes after the answer.
+- "Not yet" snoozes for 30 minutes. An unanswered question stays on screen.
+  "Day off" uses the existing off-day marker.
+- It is Dayline's own floating panel, not a notification: it needs no
+  permission, Focus cannot hide it, and it never takes keyboard focus.
+- There is no "start automatically" setting any more. `DayEdgeSource.auto`
+  stays for days already recorded.
 
 ## What is intentionally not here
 

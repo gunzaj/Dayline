@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import Darwin
 import DaylineCore
 import QuartzCore
@@ -72,6 +73,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private var overlayWindows: [NSWindow] = []
     private var eventMonitor: Any?
     private var statusAppearanceObservation: NSKeyValueObservation?
+    private var noticePanel: NSPanel?
+    private var noticeObservation: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildStatusItem()
@@ -559,6 +562,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         model.onMeetingLoadChanged = { [weak self] in
             self?.updateStatusItem()
         }
+        // The published value arrives before the model holds it, so the
+        // panel is laid out on the next turn of the run loop.
+        noticeObservation = model.$dayStartQuestion.map { $0 != nil }
+            .combineLatest(model.$planReadyNotice.map { $0 != nil })
+            .map { $0 || $1 }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] visible in
+                MainActor.assumeIsolated { self?.updateNoticePanel(visible: visible) }
+            }
         NotificationCenter.default.addObserver(forName: .daylineShowOverlay, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.showOverlay() }
         }
@@ -603,6 +615,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         case "popover": togglePopover()
         case "overlay": showOverlay()
         case "session": model.startBreakNow()
+        case "daystart":
+            model.dayStartQuestion = DayStartQuestion(activeSince: model.now.addingTimeInterval(-13 * 60))
+        case "planready":
+            model.planReadyNotice = PlanReadyNotice(
+                dayKey: DayKey.make(model.now), breakCount: 6,
+                note: "A short night and four hours of calls: keep the breaks gentle.",
+                firstExercise: "Box breathing", firstAt: model.now.addingTimeInterval(25 * 60))
         default: togglePopover()
         }
     }
@@ -618,6 +637,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                 view = self.popover.contentViewController?.view
             } else if value == "overlay" {
                 view = self.overlayWindows.first?.contentView
+            } else if value == "daystart" || value == "planready" {
+                view = self.noticePanel?.contentView
             } else if let window = self.windows[value] {
                 view = window.contentView
             } else {
@@ -652,6 +673,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         popover.appearance = appearance
         for window in windows.values { window.appearance = appearance }
         for window in overlayWindows { window.appearance = appearance }
+        noticePanel?.appearance = appearance
     }
 
     // MARK: - Windows
@@ -830,6 +852,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             }
         }
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    // MARK: - Floating notice card
+
+    /// Top-right of the main screen, above other windows and on every Space.
+    /// It never takes focus: the question must not interrupt typing.
+    private func updateNoticePanel(visible: Bool) {
+        guard visible else {
+            noticePanel?.orderOut(nil)
+            return
+        }
+        let panel = noticePanel ?? makeNoticePanel()
+        noticePanel = panel
+        panel.appearance = preferredAppearance
+        guard let host = panel.contentView else { return }
+        host.layoutSubtreeIfNeeded()
+        let size = host.fittingSize
+        let screen = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? .zero
+        let origin = NSPoint(x: screen.maxX - size.width - 16, y: screen.maxY - size.height - 16)
+        panel.setFrame(NSRect(origin: origin, size: size), display: true)
+        panel.orderFrontRegardless()
+    }
+
+    private func makeNoticePanel() -> NSPanel {
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: NoticeCardView.width, height: 140),
+                            styleMask: [.borderless, .nonactivatingPanel],
+                            backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.level = .floating
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        panel.isMovableByWindowBackground = true
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
+        panel.contentView = NoticeHostingView(rootView: NoticeCardView().environmentObject(model))
+        panel.setAccessibilityLabel("Dayline notice")
+        return panel
     }
 
     private func hideOverlay() {
