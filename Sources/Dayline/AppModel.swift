@@ -731,6 +731,7 @@ final class AppModel: ObservableObject {
         var next = BreakEngine.decide(now: now, day: day, settings: state.settings, plan: plan,
                                       breakPlan: state.breakPlans[key],
                                       habits: habits,
+                                      history: exerciseHistory,
                                       health: health, media: media,
                                       activeBreak: session != nil || pendingConfirmation != nil,
                                       activeKind: session?.kind)
@@ -1220,8 +1221,12 @@ extension AppModel {
         // compared, and uses it up: the next break in the gap gets the next
         // item rather than the exercise just turned down.
         let skippedPlanItem = plannedAt == nil && decision.isDue ? decision.planItemID : nil
+        // The exercise that was on the card, not just its kind: the engine
+        // holds exactly that one back for the rest of the day.
+        let offered = kind == nil ? decision.exercise : nil
         let event = BreakEvent(dayKey: todayKey(),
-                               exerciseID: (kind ?? decision.kind).map { $0.rawValue } ?? "skip",
+                               exerciseID: offered?.id
+                                   ?? (kind ?? decision.kind).map { $0.rawValue } ?? "skip",
                                kind: kind ?? decision.kind ?? .standUpStretch,
                                plannedAt: plannedAt ?? decision.dueAt ?? now,
                                escalationStep: decision.step.rawValue,
@@ -1229,6 +1234,7 @@ extension AppModel {
                                outcome: .skipped,
                                skipReason: reason,
                                minutes: 0,
+                               title: offered?.kind == .custom ? offered?.name : nil,
                                planItemID: skippedPlanItem)
         state.breaks.append(event)
         if let skippedPlanItem { markPlanItemUsed(skippedPlanItem) }
@@ -2791,6 +2797,9 @@ extension AppModel {
             return
         }
         breakAdviceError = nil
+        // The model is not offered what the engine is holding back: turned
+        // down today, or a walk after the moved goal is met.
+        let excluding = Array(Set(excluding).union(heldBackExercises)).sorted()
         if let cached = cachedAdvice(gap: gap), !excluding.contains(cached.exerciseID),
            let exercise = availableExercise(cached.exerciseID) {
             breakAdvice = BreakAdvice(exercise: exercise, why: cached.why,
@@ -2867,7 +2876,8 @@ extension AppModel {
         let choice = BreakEngine.chooseExercise(now: now, day: adjusted,
                                                 settings: state.settings, health: health,
                                                 gapMinutes: decision.gapMinutes ?? gap.minutes,
-                                                lunchDue: false, habits: habits)
+                                                lunchDue: false, habits: habits,
+                                                history: exerciseHistory)
         let alternative = choice.exercise.flatMap { $0.id == current.id ? nil : $0 }
         if let alternative {
             breakAdvice = BreakAdvice(exercise: alternative, why: nil,
@@ -3354,6 +3364,21 @@ extension AppModel {
         cachedHabits = learned
         cachedHabitsKey = key
         return learned
+    }
+
+    /// Today's sessions and skips, and when each exercise was last done. Read
+    /// fresh: a session resolves in place, so the break count alone does not
+    /// say when this changes.
+    var exerciseHistory: ExerciseHistory {
+        let key = todayKey()
+        let cutoff = DayKey.make(DayKey.adding(days: -ExerciseHistory.windowDays, to: now))
+        return ExerciseHistory(events: state.breaks.filter { $0.dayKey >= cutoff }, todayKey: key)
+    }
+
+    private var heldBackExercises: Set<String> {
+        guard let day = today else { return [] }
+        return BreakEngine.heldBack(day: day, settings: state.settings, health: health,
+                                    history: exerciseHistory)
     }
 
     private func refreshLearningKey() {

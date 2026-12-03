@@ -310,9 +310,12 @@ public enum BreakPlanBuilder {
     /// free gap containing `date`, as long as the exercise is still available
     /// and its lowest length fits the minutes left in that gap. A planned lunch
     /// is never returned: the engine's lunch rule decides when lunch happens,
-    /// so the item is only there for the Plan view.
+    /// so the item is only there for the Plan view. `excluding` names
+    /// exercises the engine is holding back right now; their items are stepped
+    /// over, not used up.
     public static func item(for date: Date, plan: BreakPlan?, gaps: [TimeRange],
-                            settings: AppSettings, now: Date) -> BreakPlanItem? {
+                            settings: AppSettings, now: Date,
+                            excluding: Set<String> = []) -> BreakPlanItem? {
         guard let plan, !plan.items.isEmpty else { return nil }
         guard let current = gaps.first(where: { $0.contains(date) }), current.end > now else {
             return nil
@@ -323,7 +326,8 @@ public enum BreakPlanBuilder {
         return plan.unusedItems(in: current)
             .sorted { $0.order < $1.order }
             .first { candidate in
-                guard let exercise = available.first(where: { $0.id == candidate.exerciseID }) else {
+                guard !excluding.contains(candidate.exerciseID),
+                      let exercise = available.first(where: { $0.id == candidate.exerciseID }) else {
                     return false
                 }
                 return exercise.kind != .lunch && exercise.minutesLow <= minutesLeft

@@ -29,6 +29,18 @@
   still decide first. Settings → Breaks has the switch and lists every change.
 - A busy skip in a usually busy hour waits for the next hour instead of asking
   again in 20 minutes.
+- Every exercise gets a turn. The pick is whatever fits the gap and was done
+  least today, then longest ago, so equipment you added yourself (a resistance
+  band, say) comes up instead of squats and grips alternating forever. Mat
+  mobility is part of the normal rotation too.
+- The walking pad and standing block stop being suggested once the moved-minutes
+  goal is met, and after you answer one with "Already moved". Before, a short
+  night or a low Body Battery suggested the walking pad at every break, however
+  much you had already walked.
+- An exercise skipped as "Not feeling it" or "Already moved" is not offered
+  again that day unless nothing else fits.
+- On a low-energy day the plan's gentle picks are kept and only its hard sets
+  are replaced. The model is also told what you did and turned down today.
 
 ### Patterns
 

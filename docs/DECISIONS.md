@@ -244,6 +244,23 @@ next hour. Lunch, high stress, low Body Battery and poor sleep are measurements
 and still decide first. Settings shows each adaptation as a sentence, because
 an engine that changes its mind silently is one you stop trusting.
 
+The choice between ordinary exercises is a rotation, not a ladder. A fixed
+order with "not the same kind twice" alternated between its first two entries
+and never reached the rest, so custom equipment was never suggested.
+`ExerciseHistory` reads the last 14 days of activities, and the pick is the
+exercise that fits the gap and was done least today, then longest ago; the old
+order only breaks ties. Sessions added by hand count as done.
+
+Some exercises are held back for the moment (`BreakEngine.heldBack`): one
+skipped today as "Not feeling it" or "Already moved"; standing, walking and
+long custom sessions that count as moved time once the moved goal is met, or
+after "Already moved" on one of them; and intensity-3 sets on a low-energy
+day. Low energy used to mean "walking pad whenever 15 minutes are free", which
+on a short night suggested the pad all day to someone who had walked for an
+hour and a half. Held back is not removed: when nothing else fits, it is still
+offered. The break plan steps past a held-back item without using it up, and
+the model request lists the same ids under "Do not suggest today".
+
 `BreakEffects` compares stress in the 25 minutes before a session with the
 window 5 to 35 minutes after it. Stress falls on its own after a peak, and
 breathing is offered when stress is high, so a raw drop would flatter every

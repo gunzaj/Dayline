@@ -1194,7 +1194,16 @@ let bpLowChoice = BreakEngine.chooseExercise(now: at(bpDay, 9, 30), day: makeDay
                                              health: HealthSnapshot(stress: 10, bodyBattery: 15),
                                              gapMinutes: 60, lunchDue: false,
                                              planPreference: bpStandingPlan)
-equal(bpLowChoice.exercise?.kind, .walkingPad, "low Body Battery overrides a planned standing block")
+equal(bpLowChoice.exercise?.kind, .standingBlock, "low Body Battery keeps a gentle planned pick")
+check(bpLowChoice.reason == .lowEnergy(15), "and still names the measurement")
+let bpHardPlan = bpItem("squats-10", gap: bpGapMorning, id: "bp-hard")
+let bpLowHard = BreakEngine.chooseExercise(now: at(bpDay, 9, 30), day: makeDay(),
+                                           settings: settings,
+                                           health: HealthSnapshot(stress: 10, bodyBattery: 15),
+                                           gapMinutes: 60, lunchDue: false,
+                                           planPreference: bpHardPlan)
+equal(bpLowHard.exercise?.kind, .walkingPad, "low Body Battery overrides a planned hard set")
+check(bpLowHard.planItem == nil, "an overridden plan item is not a planned pick")
 
 // 10. Before the break is due the decision previews the planned exercise.
 var bpEngineSettings = settings
@@ -1578,7 +1587,7 @@ check(!bpExcludedDataset.contains("- squats-10 |"), "an excluded exercise is not
 check(bpExcludedDataset.contains("- breathing-box |"), "the rest of the catalog is still sent")
 check(AIPrompt.breakUserMessage(state: bpState, now: at(bpDay, 9, 30), plan: bpPlan,
                                 health: HealthSnapshot(), focus: bpGapMorning,
-                                excluding: ["squats-10"]).contains("turned down squats-10"),
+                                excluding: ["squats-10"]).contains("Do not suggest squats-10"),
       "the request says which exercise was turned down")
 let bpAdviceBody = (bpAdviceRequest?["messages"] as? [[String: Any]])?.last?["content"] as? String ?? ""
 check(!bpAdviceBody.contains("- squats-10 |"), "the on-demand request omits the excluded exercise")
@@ -2756,6 +2765,155 @@ check(travelMessage?.hasPrefix("Time zone changed to New York. Work hours now ru
       "the toast names the place and the local hours")
 check(Travel.message(.unchanged, settings: settings, now: at("2026-11-27", 12), calendar: cal) == nil,
       "no message without a change")
+
+// MARK: - Exercise rotation
+
+let rotKey = "2026-11-27"
+let rotNow = at(rotKey, 14)
+let rotBand = CustomEquipment(id: "band", name: "Resistance band", minutes: 3, countsAsStanding: true)
+let rotBoard = CustomEquipment(id: "board", name: "Balance board", minutes: 20, countsAsStanding: true)
+let rotSettings: AppSettings = {
+    var s = baseSettings()
+    s.customEquipment = [rotBoard, rotBand]
+    return s
+}()
+
+func rotDone(_ id: String, _ kind: BreakKind, _ key: String = rotKey, _ hour: Int = 10,
+             minutes: Int = 3, manual: Bool = false) -> BreakEvent {
+    BreakEvent(dayKey: key, exerciseID: id, kind: kind, plannedAt: at(key, hour),
+               startedAt: at(key, hour), endedAt: at(key, hour, minutes), outcome: .done,
+               minutes: minutes, isManual: manual)
+}
+func rotSkip(_ id: String, _ kind: BreakKind, _ reason: SkipReason, _ key: String = rotKey,
+             _ hour: Int = 13) -> BreakEvent {
+    BreakEvent(dayKey: key, exerciseID: id, kind: kind, plannedAt: at(key, hour),
+               endedAt: at(key, hour, 5), outcome: .skipped, skipReason: reason)
+}
+func rotChoice(_ events: [BreakEvent], day: WorkDay? = nil, settings: AppSettings? = nil,
+               health: HealthSnapshot = HealthSnapshot(), gap: Int = 60,
+               plan: BreakPlanItem? = nil) -> BreakEngine.Choice {
+    BreakEngine.chooseExercise(now: rotNow, day: day ?? makeDay(rotKey),
+                               settings: settings ?? rotSettings,
+                               health: health, gapMinutes: gap, lunchDue: false,
+                               planPreference: plan,
+                               history: ExerciseHistory(events: events, todayKey: rotKey))
+}
+
+// Every short exercise gets a turn before any comes back.
+var rotEvents: [BreakEvent] = []
+var rotSeen: [String] = []
+var rotDay = makeDay(rotKey)
+for _ in 0..<8 {
+    guard let ex = rotChoice(rotEvents, day: rotDay, gap: 10).exercise else { break }
+    rotSeen.append(ex.id)
+    rotEvents.append(rotDone(ex.id, ex.kind))
+    rotDay.lastExerciseID = ex.id
+    rotDay.lastBreakKind = ex.kind
+}
+equal(rotSeen.first, "squats-10", "with no record the rotation starts where the ladder did")
+equal(Set(rotSeen).count, 8, "eight breaks in a row are eight different exercises")
+check(rotSeen.contains(rotBand.exerciseID), "custom equipment gets its turn")
+check(!rotSeen.contains(rotBoard.exerciseID), "an exercise that does not fit the gap is not offered")
+
+// What was done on earlier days counts: the one never done comes first.
+let rotOlder = [rotDone("squats-10", .squats, "2026-11-25"), rotDone("grips-sets", .gripSets, "2026-11-26")]
+equal(rotChoice(rotOlder, gap: 10).exercise?.id, "balance-intervals",
+      "an exercise that was never done comes before the ones done this week")
+equal(rotChoice(rotOlder + [rotDone("balance-intervals", .balanceBoard, "2026-11-26", 12)],
+                gap: 10).exercise?.id,
+      rotBand.exerciseID, "and custom equipment is next in line, not left behind squats and grips")
+equal(rotChoice(rotOlder + [rotDone(rotBand.exerciseID, .custom, "2026-11-26", 15),
+                            rotDone("stretch-neck-shoulders", .standUpStretch, "2026-11-26", 16),
+                            rotDone("stretch-hip-flexor", .standUpStretch, "2026-11-26", 17),
+                            rotDone("breathing-box", .boxBreathing, "2026-11-26", 18),
+                            rotDone("mat-mobility", .matMobility, "2026-11-26", 19),
+                            rotDone("mat-hips", .matMobility, "2026-11-26", 20),
+                            rotDone("balance-intervals", .balanceBoard, "2026-11-26", 21)],
+                gap: 10).exercise?.id,
+      "squats-10", "once everything has been done, the one done longest ago is next")
+
+// The day this came from: a short night, a low Body Battery, and the moved
+// goal already met by walking.
+let rotLow = HealthSnapshot(stress: 30, bodyBattery: 16, sleepScore: 63)
+equal(rotChoice([], health: rotLow).exercise?.id, "walking-pad",
+      "a low-energy day with nothing moved starts with a walk")
+var rotMovedDay = makeDay(rotKey)
+rotMovedDay.standingMinutes = rotMovedDay.targets.standingMinutes + 18
+let rotWalked = [rotDone("walking-pad", .walkingPad, rotKey, 9, minutes: 20),
+                 rotDone("walking-pad", .walkingPad, rotKey, 12, minutes: 48, manual: true)]
+let rotAfterGoal = rotChoice(rotWalked, day: rotMovedDay, health: rotLow)
+check(rotAfterGoal.exercise?.kind != .walkingPad, "no walking pad once the moved goal is met")
+check(rotAfterGoal.exercise?.id != rotBoard.exerciseID,
+      "nor a long custom session that counts as moved time")
+check((rotAfterGoal.exercise?.intensity ?? 3) < 3, "a low-energy day still gets a gentle pick")
+check(rotAfterGoal.reason == .lowEnergy(16), "and the reason is still the measurement")
+
+let rotSaidMoved = [rotDone("walking-pad", .walkingPad, rotKey, 9, minutes: 20),
+                    rotSkip("walkingPad", .walkingPad, .alreadyMoved)]
+check(rotChoice(rotSaidMoved, health: rotLow).exercise?.kind != .walkingPad,
+      "\"Already moved\" on the walking pad ends walking suggestions for the day, goal met or not")
+check(rotChoice([rotSkip("walkingPad", .walkingPad, .busy)], health: rotLow).exercise?.kind == .walkingPad,
+      "a busy skip is about the moment, not the exercise")
+check(rotChoice([rotSkip("walkingPad", .walkingPad, .alreadyMoved, "2026-11-26")],
+                health: rotLow).exercise?.kind == .walkingPad,
+      "yesterday's skip does not hold anything back today")
+
+let rotDeclined = [rotSkip("squats-10", .squats, .notFeelingIt)]
+equal(rotChoice(rotDeclined, gap: 10).exercise?.id, "grips-sets",
+      "an exercise turned down today is not offered again today")
+var rotOnlySquats = rotSettings
+rotOnlySquats.customEquipment = []
+rotOnlySquats.disabledExerciseIDs = ExerciseLibrary.all.map(\.id).filter { $0 != "squats-10" }
+equal(rotChoice(rotDeclined, settings: rotOnlySquats, gap: 10).exercise?.id, "squats-10",
+      "held back is not removed: the only exercise is still offered")
+
+// The plan steps past what is held back instead of stopping at it.
+let rotPlan = Planner.plan(events: [], date: day(rotKey), settings: rotSettings, calendar: cal)!
+let rotGap = rotPlan.freeGaps[0]
+func rotItem(_ exerciseID: String, _ order: Int) -> BreakPlanItem {
+    BreakPlanItem(id: "rot-\(order)", gapStart: rotGap.start, gapEnd: rotGap.end, order: order,
+                  exerciseID: exerciseID, why: "", confidence: 0.7)
+}
+var rotBreakPlan = BreakPlan(dayKey: rotKey, createdAt: at(rotKey, 9), provider: "Custom", model: "m",
+                             settingsFingerprint: BreakPlanBuilder.settingsFingerprint(rotSettings))
+rotBreakPlan.items = [rotItem("walking-pad", 0), rotItem("stretch-hip-flexor", 1)]
+let rotHeld = BreakEngine.heldBack(day: rotMovedDay, settings: rotSettings, health: rotLow,
+                                   history: ExerciseHistory(events: rotWalked, todayKey: rotKey))
+check(rotHeld.contains("walking-pad") && rotHeld.contains("standing-block")
+        && rotHeld.contains(rotBoard.exerciseID) && rotHeld.contains("squats-10"),
+      "moved blocks and hard sets are held back on that day")
+check(!rotHeld.contains(rotBand.exerciseID), "a short custom exercise is not")
+equal(BreakPlanBuilder.item(for: rotNow, plan: rotBreakPlan, gaps: rotPlan.freeGaps,
+                            settings: rotSettings, now: rotNow, excluding: rotHeld)?.exerciseID,
+      "stretch-hip-flexor", "the plan offers its next item when the first is held back")
+check(rotChoice(rotWalked, day: rotMovedDay, health: rotLow, plan: rotItem("walking-pad", 0)).planItem == nil,
+      "a planned walk is not used once the goal is met")
+
+var rotApplied = rotSettings
+rotApplied.ai.applyBreakPlan = true
+rotBreakPlan.settingsFingerprint = BreakPlanBuilder.settingsFingerprint(rotApplied)
+var rotDueDay = rotMovedDay
+rotDueDay.nextBreakDue = rotNow
+let rotDecision = BreakEngine.decide(now: rotNow, day: rotDueDay, settings: rotApplied,
+                                     plan: Planner.plan(events: [], date: day(rotKey),
+                                                        settings: rotApplied, calendar: cal),
+                                     breakPlan: rotBreakPlan,
+                                     history: ExerciseHistory(events: rotWalked, todayKey: rotKey),
+                                     health: rotLow, media: .clear, activeBreak: false, calendar: cal)
+equal(rotDecision.exercise?.id, "stretch-hip-flexor", "the engine passes the record on to the plan")
+check(rotDecision.isPlanned, "and the pick still counts as planned")
+
+// The model is told the same things.
+var rotState = AppState()
+rotState.settings = rotSettings
+rotState.days = [rotMovedDay]
+rotState.breaks = rotWalked + [rotSkip("mat-mobility", .matMobility, .notFeelingIt)]
+let rotDataset = AIPrompt.breakDataset(state: rotState, now: rotNow, plan: rotPlan, health: rotLow)
+check(rotDataset.contains("Done today: walking-pad 2x 68 min."), "the request lists what was done today")
+check(rotDataset.contains("Do not suggest today") && rotDataset.contains("mat-mobility, squats-10, standing-block, walking-pad"),
+      "and what is held back", rotDataset)
+check(rotDataset.contains("| today 2x") && rotDataset.contains("| not in 14 days"),
+      "and when each exercise was last done")
 
 // MARK: - Result
 
