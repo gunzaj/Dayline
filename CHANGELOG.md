@@ -42,6 +42,22 @@
 - On a low-energy day the plan's gentle picks are kept and only its hard sets
   are replaced. The model is also told what you did and turned down today.
 
+### Mood and energy
+
+- A check-in saves with one tap on the grid. The word is optional.
+- Every square has its own four words instead of six shared by the whole
+  quadrant; the rest of the quadrant is behind "More words". 64 words in all,
+  including every word from before.
+- Pick up to three words, for days that are Focused and Weary at once.
+- Type your own word. It is offered again in that quadrant, and the words you
+  use most come first. A typed word is never sent to an AI provider.
+- "What is driving it?": Sleep, Workload, People, Health, Exercise, Food, Home
+  or Weather, as many as apply. Patterns compares days that name a driver with
+  days that name a different one, and the drivers are part of the journal
+  export and the AI dataset.
+- Your last check-in is drawn as a dashed outline on the grid, so "better or
+  worse than this morning" has something to stand on.
+
 ### Patterns
 
 - A Patterns tab in Summaries shows stress and Body Battery before and after

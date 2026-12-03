@@ -248,9 +248,16 @@ public enum DemoData {
                         rng.chance(0.5) ? .calmContent : .energizedFocused,
                         rng.chance(0.5) ? "Steady" : rng.pick(["Focused", "Calm", "Content", "Upbeat"]))
             }
+            // Drivers follow the day, not the dice: the generator's sequence
+            // must stay the same for everything seeded after this point.
+            let strained = avgStress > 42 || busyMinutes > 240
+            let driverChoices: [[MoodDriver]] = strained
+                ? [[.workload], [.sleep, .workload], [.sleep], []]
+                : [[.exercise], [.people], [], [.exercise, .food]]
+            let drivers = driverChoices[(state.checkIns.count / 2) % driverChoices.count]
             let checkInTime = (day.start ?? date).adding(minutes: rng.int(5...25))
             let checkIn = CheckIn(at: checkInTime, energy: mood.0, mood: mood.1,
-                                  word: mood.3, note: "", source: .morning)
+                                  word: mood.3, note: "", drivers: drivers, source: .morning)
             state.checkIns.append(checkIn)
 
             // The sample year should read as a lived-in streak, not a coin flip.
@@ -266,7 +273,8 @@ public enum DemoData {
                 let answers = [contexts[0], contexts[1], contexts[2]]
                 let text = answers.map { $0.1 }.joined(separator: " ")
                 let reflectionCheck = CheckIn(at: reflectionAt.adding(minutes: -1), energy: mood.0,
-                                              mood: mood.1, word: mood.3, source: .reflection)
+                                              mood: mood.1, word: mood.3, drivers: drivers,
+                                              source: .reflection)
                 state.checkIns.append(reflectionCheck)
                 let prompts = answers.map { PromptAnswer(prompt: $0.0, answer: $0.1) }
                 let entry = JournalEntry(at: reflectionAt, kind: .reflection, text: text,

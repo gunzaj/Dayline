@@ -595,7 +595,8 @@ struct PopoverView: View {
         let total = worked.reduce(0) { $0 + $1.movedMinutes }
         let previousTotal = previous.workedDays.reduce(0) { $0 + $1.movedMinutes }
         let best = worked.max { $0.movedMinutes < $1.movedMinutes }
-        let moods = worked.compactMap(\.moodWord)
+        // Every picked word counts; a day saved without one counts as its quadrant.
+        let moods = worked.flatMap { $0.moodWords.isEmpty ? [$0.moodWord].compactMap { $0 } : $0.moodWords }
         let mood = Dictionary(moods.map { ($0, 1) }, uniquingKeysWith: +)
             .max { $0.value < $1.value }?.key
         let standingStreak = week.streaks.first { $0.goal == .standing }

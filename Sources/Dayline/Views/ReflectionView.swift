@@ -28,7 +28,7 @@ struct ReflectionView: View {
     private var targets: DayTargets { day?.targets ?? model.settings.targets }
 
     private var canSave: Bool {
-        guard let selection = ui.selection, !selection.word.isEmpty else { return false }
+        guard ui.selection != nil else { return false }
         // With every prompt deleted, a mood is the whole reflection.
         if ui.prompts.isEmpty { return true }
         return ui.answers.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -225,7 +225,10 @@ struct ReflectionView: View {
                         .font(.system(size: 10.5))
                         .foregroundStyle(DL.muted)
                 }
-                MoodGridView(selection: $ui.selection)
+                MoodGridView(selection: $ui.selection,
+                             history: model.state.checkIns,
+                             previous: model.checkInReference(reflectingOn: dayKey)?.checkIn,
+                             previousCaption: model.checkInReference(reflectingOn: dayKey)?.caption)
             }
         }
     }
@@ -269,17 +272,18 @@ struct ReflectionView: View {
 
     private var footer: some View {
         HStack {
-            if let selection = ui.selection, !selection.word.isEmpty {
+            if let selection = ui.selection {
                 HStack(spacing: 5) {
                     QuadrantDot(quadrant: selection.quadrant)
-                    Text("\(selection.quadrant.name) · \(selection.word)")
+                    Text(selection.title)
+                        .lineLimit(1)
                         .font(.system(size: 11.5))
                         .foregroundStyle(DL.muted)
                 }
             } else {
                 HStack(spacing: 6) {
                     Circle().fill(DL.warnFill).frame(width: 7, height: 7)
-                    Text("Pick a square and a word to save.")
+                    Text("Pick a square to save. Words are optional.")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(DL.warn)
                 }

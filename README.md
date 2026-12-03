@@ -27,7 +27,9 @@ the lunch hold. Everything except optional AI requests stays on the Mac.
 - **Editable activities.** Change the time, exercise, length or outcome of
   anything logged, delete it, or add what was missed. Totals and goals follow.
 - **Journal.** Free entries plus a 4×4 mood grid (energy × pleasantness), with
-  no default square. Guided reflection prompts at the end of the day.
+  no default square. One tap saves; up to three words (each square has its
+  own, or type yours) and what is driving the mood are optional. Guided
+  reflection prompts at the end of the day.
 - **Summaries.** Day, week and year. Standing, breaks, lunch, longest seated
   stretch, meetings, stress, Body Battery, goals and streaks. A 52×5
   heatmap of workdays with switchable metrics.

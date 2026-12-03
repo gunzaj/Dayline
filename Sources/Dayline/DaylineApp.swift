@@ -689,7 +689,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             window.minSize = NSSize(width: 820, height: 640)
             window.contentView = NSHostingView(rootView: SettingsView().environmentObject(model).daylineTheme())
         case .checkIn:
-            window = makeWindow(title: "How are you doing?", size: NSSize(width: 520, height: 680), route: route)
+            window = makeWindow(title: "How are you doing?", size: NSSize(width: 540, height: 800), route: route)
             window.minSize = NSSize(width: 520, height: 620)
             window.contentView = NSHostingView(rootView: CheckInView().environmentObject(model).daylineTheme())
         case .journal, .plan, .summaries, .insight, .meetings, .session:

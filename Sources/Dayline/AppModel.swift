@@ -1825,9 +1825,9 @@ extension Notification.Name {
 
 extension AppModel {
     func saveCheckIn(_ selection: MoodSelection, note: String, source: CheckInSource) {
-        guard !selection.word.isEmpty else { return }
         let checkIn = CheckIn(at: now, energy: selection.energy, mood: selection.mood,
-                              word: selection.word, note: note, source: source)
+                              words: selection.words, note: note, drivers: selection.drivers,
+                              source: source)
         state.checkIns.append(checkIn)
         // Check-ins feed the day's mood, goals and streaks.
         invalidateMetricsCache()
@@ -1836,6 +1836,26 @@ extension AppModel {
 
     func latestCheckIn(dayKey: String? = nil) -> CheckIn? {
         state.checkIns(on: dayKey ?? todayKey()).last
+    }
+
+    /// The check-in a new one is judged against, and how to name it. For a
+    /// reflection that is the day's own last check-in. For a check-in right
+    /// now it is the most recent one of the past week, so the morning has
+    /// yesterday evening to compare with.
+    func checkInReference(reflectingOn dayKey: String? = nil) -> (checkIn: CheckIn, caption: String)? {
+        let time: (CheckIn) -> String = { Fmt.time.string(from: $0.at) }
+        if let dayKey {
+            guard let last = state.checkIns(on: dayKey).last else { return nil }
+            return (last, "Earlier check-in, \(time(last))")
+        }
+        let today = todayKey()
+        guard let last = state.checkIns.filter({ $0.at <= now }).max(by: { $0.at < $1.at }),
+              now.timeIntervalSince(last.at) <= 7 * 86_400 else { return nil }
+        if last.dayKey == today { return (last, "Last check-in, today \(time(last))") }
+        if last.dayKey == DayKey.make(now.adding(days: -1)) {
+            return (last, "Last check-in, yesterday \(time(last))")
+        }
+        return (last, "Last check-in, \(Fmt.weekdayLong.string(from: last.at)) \(time(last))")
     }
 
     func addJournalEntry(text: String, tags: [String], at date: Date = Date()) {
@@ -1882,7 +1902,8 @@ extension AppModel {
         // The reflection belongs to the day it is about, whatever zone the
         // Mac is in when it is written.
         let checkIn = CheckIn(at: at, energy: selection.energy, mood: selection.mood,
-                              word: selection.word, source: .reflection, dayKey: dayKey)
+                              words: selection.words, drivers: selection.drivers,
+                              source: .reflection, dayKey: dayKey)
         state.checkIns.append(checkIn)
         let text = answers.map { $0.answer.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }.joined(separator: "\n\n")
@@ -1968,7 +1989,9 @@ extension AppModel {
         for i in 0..<3 {
             picks.append(pool[(Int(seed) + i * 3) % pool.count])
         }
-        if let word = metrics.moodWord, !word.isEmpty {
+        if !metrics.moodWords.isEmpty {
+            picks[0] = "You felt \(MoodVocabulary.phrase(metrics.moodWords)) today. What shaped that?"
+        } else if let word = metrics.moodWord, !word.isEmpty {
             picks[0] = "You felt \(word.lowercased()) today. What shaped that?"
         }
         var unique: [String] = []

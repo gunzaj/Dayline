@@ -427,8 +427,12 @@ struct NoticeCard: View {
 struct MoodSelection: Equatable {
     var energy: Int
     var mood: Int
-    var word: String
+    /// Optional. A square alone is a complete answer.
+    var words: [String] = []
+    var drivers: [MoodDriver] = []
     var quadrant: MoodQuadrant { .quadrant(energy: energy, mood: mood) }
+    /// The quadrant, with the picked words in front when there are any.
+    var title: String { quadrant.title(words: words) }
 }
 
 @MainActor
@@ -436,6 +440,9 @@ final class MoodGridUI: ObservableObject {
     @Published var hover: MoodPoint?
     @Published var keyboardFocus: MoodPoint?
     @Published var keyboardActive = false
+    @Published var showMore = false
+    @Published var addingWord = false
+    @Published var draft = ""
 }
 
 struct MoodPoint: Equatable {
@@ -443,16 +450,93 @@ struct MoodPoint: Equatable {
     var mood: Int
 }
 
+/// Lays chips out left to right and wraps them. An adaptive grid gives every
+/// chip the same column width, which cuts "Disappointed" short.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 6
+
+    private func arrange(width: CGFloat, subviews: Subviews) -> (origins: [CGPoint], size: CGSize) {
+        var origins: [CGPoint] = []
+        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, widest: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0, x + size.width > width {
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            origins.append(CGPoint(x: x, y: y))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+            widest = max(widest, x - spacing)
+        }
+        return (origins, CGSize(width: widest, height: y + rowHeight))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrange(width: proposal.width ?? .infinity, subviews: subviews).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let origins = arrange(width: bounds.width, subviews: subviews).origins
+        for (subview, origin) in zip(subviews, origins) {
+            subview.place(at: CGPoint(x: bounds.minX + origin.x, y: bounds.minY + origin.y),
+                          proposal: .unspecified)
+        }
+    }
+}
+
 struct MoodGridView: View {
     @Binding var selection: MoodSelection?
     var disabled = false
+    /// Earlier check-ins. They put the most-used words first and bring back
+    /// words the person typed themselves.
+    var history: [CheckIn] = []
+    /// The check-in to judge this one against, drawn as a dashed outline.
+    var previous: CheckIn?
+    var previousCaption: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @StateObject private var ui = MoodGridUI()
+    @FocusState private var draftFocused: Bool
 
     private let side = MoodGrid.tileSize * 4 + MoodGrid.tileGap * 2 + MoodGrid.quadrantGap
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            grid
+
+            if let previous, let previousCaption {
+                HStack(spacing: 6) {
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .strokeBorder(Color.textPrimary.opacity(0.6),
+                                      style: StrokeStyle(lineWidth: 1.5, dash: [3, 2]))
+                        .frame(width: 12, height: 12)
+                    Text("\(previousCaption): \(previous.title)")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(Color.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
+            }
+
+            if let selection {
+                wordPicker(selection)
+                    .padding(.top, 2)
+                    .transition(.opacity)
+            }
+        }
+        .opacity(disabled ? 0.6 : 1)
+        // Makes the word picker's `.opacity` transition actually run when a
+        // new quadrant is chosen instead of popping in at full size.
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selection?.energy)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selection?.mood)
+        .allowsHitTesting(!disabled)
+    }
+
+    /// Only the squares take the arrow keys, Space and Return. The word field
+    /// sits outside, so a space typed into it is a space.
+    private var grid: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .trailing) {
@@ -475,28 +559,18 @@ struct MoodGridView: View {
             }
             .frame(width: side)
             .padding(.leading, 36)
-
-            if let selection {
-                wordPicker(selection)
-                    .padding(.top, 2)
-                    .transition(.opacity)
-            }
         }
-        .opacity(disabled ? 0.6 : 1)
-        // Makes the word picker's `.opacity` transition actually run when a
-        // new quadrant is chosen instead of popping in at full size.
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selection?.energy)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selection?.mood)
-        .allowsHitTesting(!disabled)
         .focusable(!disabled)
         .onMoveCommand { direction in
             moveFocus(direction)
         }
         .onKeyPress(.space) {
+            guard !ui.addingWord else { return .ignored }
             selectFocused()
             return .handled
         }
         .onKeyPress(.return) {
+            guard !ui.addingWord else { return .ignored }
             selectFocused()
             return .handled
         }
@@ -528,6 +602,8 @@ struct MoodGridView: View {
         let selected = selection?.energy == energy && selection?.mood == mood
         let hovered = ui.hover == point
         let focused = ui.keyboardActive && ui.keyboardFocus == point
+        let wasLast = previous?.energy == energy && previous?.mood == mood
+        let name = MoodQuadrant.quadrant(energy: energy, mood: mood).name
         return Button {
             select(point)
         } label: {
@@ -550,13 +626,20 @@ struct MoodGridView: View {
                         RoundedRectangle(cornerRadius: MoodGrid.tileRadius + 4, style: .continuous)
                             .strokeBorder(Color.textPrimary.opacity(selected ? 1 : 0.5), lineWidth: 2)
                             .padding(-4)
+                    } else if wasLast {
+                        // Where the last check-in sat. Dashed, so it cannot be
+                        // mistaken for the current choice.
+                        RoundedRectangle(cornerRadius: MoodGrid.tileRadius + 3, style: .continuous)
+                            .strokeBorder(Color.textPrimary.opacity(0.6),
+                                          style: StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+                            .padding(-3)
                     }
                 }
                 .scaleEffect(selected ? 1.06 : (hovered ? 1.04 : 1))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(MoodQuadrant.quadrant(energy: energy, mood: mood).name), energy \(energy) of 4, pleasantness \(mood) of 4")
-        .accessibilityValue(selected ? "Selected" : "")
+        .accessibilityLabel("\(name), energy \(energy) of 4, pleasantness \(mood) of 4")
+        .accessibilityValue(selected ? "Selected" : (wasLast ? "Your last check-in" : ""))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: selected)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
@@ -567,13 +650,18 @@ struct MoodGridView: View {
             // appearing under the pointer), and the hand sticks afterwards.
             (inside ? NSCursor.pointingHand : NSCursor.arrow).set()
         }
-        .help("Energy \(energy) of 4, pleasantness \(mood) of 4, \(MoodQuadrant.quadrant(energy: energy, mood: mood).name)")
+        .help("Energy \(energy) of 4, pleasantness \(mood) of 4, \(name)\(wasLast ? ". Your last check-in." : "")")
     }
 
     private func select(_ point: MoodPoint) {
         guard !disabled else { return }
-        let word = selection?.energy == point.energy && selection?.mood == point.mood ? (selection?.word ?? "") : ""
-        selection = MoodSelection(energy: point.energy, mood: point.mood, word: word)
+        // Words belong to a quadrant. Moving within it keeps them; crossing
+        // to another one would leave "Drained" on an energized square.
+        let sameQuadrant = selection?.quadrant == MoodQuadrant.quadrant(energy: point.energy, mood: point.mood)
+        if !sameQuadrant { ui.showMore = false }
+        selection = MoodSelection(energy: point.energy, mood: point.mood,
+                                  words: sameQuadrant ? (selection?.words ?? []) : [],
+                                  drivers: selection?.drivers ?? [])
         ui.keyboardFocus = point
     }
 
@@ -601,9 +689,85 @@ struct MoodGridView: View {
         ui.keyboardActive = true
     }
 
+    // MARK: Words and drivers
+
+    private func toggle(word: String, in selection: MoodSelection) {
+        var next = selection
+        if let index = next.words.firstIndex(of: word) {
+            next.words.remove(at: index)
+        } else if next.words.count < MoodVocabulary.maxWords {
+            next.words.append(word)
+        }
+        self.selection = next
+    }
+
+    private func toggle(driver: MoodDriver, in selection: MoodSelection) {
+        var next = selection
+        if next.drivers.contains(driver) {
+            next.drivers.removeAll { $0 == driver }
+        } else {
+            next.drivers = MoodDriver.normalized(next.drivers + [driver])
+        }
+        self.selection = next
+    }
+
+    private func commitDraft(in selection: MoodSelection) {
+        defer {
+            ui.draft = ""
+            ui.addingWord = false
+        }
+        guard selection.words.count < MoodVocabulary.maxWords,
+              let word = MoodVocabulary.clean(ui.draft, known: history.flatMap(\.words)),
+              !selection.words.contains(word) else { return }
+        var next = selection
+        next.words.append(word)
+        self.selection = next
+    }
+
+    private func sectionHeader(_ title: String, _ hint: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color.textPrimary)
+            Text(hint)
+                .font(.system(size: 11.5))
+                .foregroundStyle(Color.textSecondary)
+        }
+    }
+
+    private func pill(_ text: String, symbol: String? = nil, selected: Bool = false,
+                      dimmed: Bool = false, quiet: Bool = false,
+                      action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                if let symbol {
+                    Image(systemName: symbol).font(.system(size: 9.5, weight: .semibold))
+                }
+                Text(text)
+            }
+            .font(.system(size: 12, weight: selected ? .semibold : .regular))
+            .foregroundStyle(selected ? Color.textOnAccent : (quiet ? Color.textSecondary : Color.textPrimary))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 4)
+            .background(Capsule().fill(selected ? Color.semanticCalm : Color.bgCard))
+            .overlay(Capsule().strokeBorder(
+                selected ? Color.clear : Color.borderHairline,
+                style: StrokeStyle(lineWidth: 1, dash: quiet ? [3, 2] : [])))
+            .contentShape(Capsule())
+            .fixedSize()
+        }
+        .buttonStyle(.plain)
+        .opacity(dimmed ? 0.45 : 1)
+        .disabled(dimmed)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
     private func wordPicker(_ selection: MoodSelection) -> some View {
         let q = selection.quadrant
-        return VStack(alignment: .leading, spacing: 8) {
+        let words = MoodVocabulary.suggestions(energy: selection.energy, mood: selection.mood,
+                                               history: history, selected: selection.words)
+        let full = selection.words.count >= MoodVocabulary.maxWords
+        return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 6) {
                 Circle().fill(DL.quadrant(q)).frame(width: 8, height: 8)
                 Text(q.name)
@@ -613,24 +777,60 @@ struct MoodGridView: View {
                     .font(.system(size: 11.5))
                     .foregroundStyle(Color.textSecondary)
             }
-            Text("Which word fits best?")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Color.textPrimary)
-            let columns = [GridItem(.adaptive(minimum: 76), spacing: 6)]
-            LazyVGrid(columns: columns, alignment: .leading, spacing: 6) {
-                ForEach(q.words, id: \.self) { word in
-                    Button {
-                        self.selection = MoodSelection(energy: selection.energy, mood: selection.mood, word: word)
-                    } label: {
-                        Text(word)
-                            .font(.system(size: 12, weight: selection.word == word ? .semibold : .regular))
-                            .foregroundStyle(selection.word == word ? Color.textOnAccent : Color.textPrimary)
+
+            VStack(alignment: .leading, spacing: 7) {
+                sectionHeader("Which words fit?",
+                              full ? "Three picked. Tap one to drop it." : "Optional, up to three.")
+                FlowLayout(spacing: 6) {
+                    ForEach(words.primary + (ui.showMore ? words.more : []), id: \.self) { word in
+                        let picked = selection.words.contains(word)
+                        pill(word, selected: picked, dimmed: full && !picked) {
+                            toggle(word: word, in: selection)
+                        }
+                    }
+                    if !words.more.isEmpty {
+                        pill(ui.showMore ? "Fewer" : "More words",
+                             symbol: ui.showMore ? "chevron.up" : "chevron.down", quiet: true) {
+                            ui.showMore.toggle()
+                        }
+                    }
+                    if ui.addingWord {
+                        TextField("Your word", text: $ui.draft)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 12))
+                            .frame(width: 120)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
-                            .background(Capsule().fill(selection.word == word ? Color.semanticCalm : Color.bgCard))
-                            .overlay(Capsule().strokeBorder(selection.word == word ? Color.clear : Color.borderHairline, lineWidth: 1))
+                            .background(Capsule().fill(Color.bgCard))
+                            .overlay(Capsule().strokeBorder(Color.semanticCalm, lineWidth: 1))
+                            .focused($draftFocused)
+                            .onSubmit { commitDraft(in: selection) }
+                            .onExitCommand {
+                                ui.draft = ""
+                                ui.addingWord = false
+                            }
+                            .onChange(of: draftFocused) { _, focused in
+                                // Clicking away keeps what was typed.
+                                if !focused, ui.addingWord { commitDraft(in: selection) }
+                            }
+                            .accessibilityLabel("Your own word")
+                    } else {
+                        pill("Your word", symbol: "plus", dimmed: full, quiet: true) {
+                            ui.addingWord = true
+                            draftFocused = true
+                        }
                     }
-                    .buttonStyle(.plain)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 7) {
+                sectionHeader("What is driving it?", "Optional.")
+                FlowLayout(spacing: 6) {
+                    ForEach(MoodDriver.allCases) { driver in
+                        pill(driver.label, selected: selection.drivers.contains(driver)) {
+                            toggle(driver: driver, in: selection)
+                        }
+                    }
                 }
             }
         }

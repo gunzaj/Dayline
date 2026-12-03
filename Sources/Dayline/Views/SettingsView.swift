@@ -1251,7 +1251,7 @@ struct SettingsView: View {
             }
 
             NoticeCard(title: "Never sent",
-                       message: "Check-in notes, event attendees, event descriptions, Garmin raw samples and your journal stay local unless the journal toggle says otherwise. With the morning plan on, Dayline sends the same daily aggregates plus today's free gaps, current stress and Body Battery, your mood word, and the names of your available exercises, including custom ones.",
+                       message: "Check-in notes, event attendees, event descriptions, Garmin raw samples and your journal stay local unless the journal toggle says otherwise. With the morning plan on, Dayline sends the same daily aggregates plus today's free gaps, current stress and Body Battery, the mood words and drivers you picked from Dayline's lists (a word you typed yourself stays local), and the names of your available exercises, including custom ones.",
                        tint: DL.calm, background: DL.calmSoft)
         }
     }

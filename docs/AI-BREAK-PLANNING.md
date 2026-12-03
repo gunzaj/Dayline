@@ -160,7 +160,7 @@ The dataset is today plus the trailing six days:
 | Lunch minutes | `WorkDay` | |
 | Stress average, Body Battery start and end | `Summarizer.metrics` | |
 | Sleep score, HRV status | `DailyHealth` | |
-| Energy, mood, mood word | `CheckIn` | `energy` and `mood` (1 to 4) and the chosen `word`. `note` is never sent. |
+| Energy, mood, mood words, drivers | `CheckIn` | `energy` and `mood` (1 to 4), up to three `words` from the built-in list, and `drivers` from the fixed list. A word the person typed is free text and is never sent. Neither is `note`. |
 | Journal text | `JournalEntry` | Only when `ai.shareJournalText` |
 | Calendar titles | `CalendarEvent` | Only when `ai.shareCalendarTitles` |
 
@@ -414,7 +414,8 @@ It never sends raw Garmin samples, attendees, event descriptions, check-in
 notes, or journal entries while `shareJournalText` is off.
 
 The settings notice card is updated to say the daily plan is sent when the
-toggle is on, and to list custom exercise names and the mood word.
+toggle is on, and to list custom exercise names, the built-in mood words and
+the mood drivers.
 
 ## UI
 
@@ -525,9 +526,10 @@ beside it, so the decision to switch is made with the numbers in view.
 - A separate `planningModel` is useful for cost: a small model for a short
   ranking task, Sonnet for the weekly insight. Worth measuring during the
   shadow week before exposing the field in Settings.
-- Does the mood word leak more than the numeric score? It is one of eleven
-  fixed options, so it seems equivalent. It is listed in the privacy notice
-  either way.
+- Does the mood word leak more than the numeric score? Built-in words and
+  drivers are fixed options, so they seem equivalent, and they are listed in
+  the privacy notice. A word the person types is free text; it is filtered out
+  by `MoodVocabulary.shareable` before the request is built.
 
 ## Decided in revision 3
 

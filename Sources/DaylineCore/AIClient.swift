@@ -288,7 +288,17 @@ public enum AIPrompt {
                 if let start = m.bodyBatteryStart { parts.append("battery \(start)→\(m.bodyBatteryEnd.map(String.init) ?? "?")") }
                 if let sleep = index.daily[key]?.sleepScore { parts.append("sleep score \(sleep)") }
                 if let hrv = index.daily[key]?.hrvStatus { parts.append("hrv \(hrv)") }
-                if let word = m.moodWord { parts.append("mood \(word) (energy \(m.energy ?? 0)/4, pleasantness \(m.mood ?? 0)/4)") }
+                // The numbers are the measurement; the words and drivers are
+                // optional, and a check-in without them still counts.
+                if let energy = m.energy, let mood = m.mood {
+                    // A word typed by the person is free text and stays here.
+                    let shared = MoodVocabulary.shareable(m.moodWords)
+                    let words = shared.isEmpty ? (m.quadrant?.shortName ?? "") : shared.joined(separator: "+")
+                    parts.append("mood \(words) (energy \(energy)/4, pleasantness \(mood)/4)")
+                }
+                if !m.moodDrivers.isEmpty {
+                    parts.append("mood drivers \(m.moodDrivers.map(\.rawValue).joined(separator: "+"))")
+                }
                 parts.append("goals \(m.goalsHit)/\(m.goalsTotal)")
                 lines.append("- " + parts.joined(separator: ", "))
 
@@ -472,7 +482,13 @@ public enum AIPrompt {
             if let energy = m.energy, let mood = m.mood {
                 parts.append("energy \(energy)/4, pleasantness \(mood)/4")
             }
-            if let word = m.moodWord { parts.append("mood \(word)") }
+            // A word typed by the person is free text, like the note, and
+            // is never sent. Built-in words and drivers come from fixed lists.
+            let sharedWords = MoodVocabulary.shareable(m.moodWords)
+            if !sharedWords.isEmpty { parts.append("mood \(sharedWords.joined(separator: "+"))") }
+            if !m.moodDrivers.isEmpty {
+                parts.append("mood drivers \(m.moodDrivers.map(\.rawValue).joined(separator: "+"))")
+            }
             return "- " + parts.joined(separator: ", ")
         }
 

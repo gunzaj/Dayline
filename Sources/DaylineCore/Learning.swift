@@ -305,9 +305,37 @@ public enum Correlations {
 
     private static func one(_ value: Double) -> String { String(format: "%.1f", value) }
 
+    /// A driver is compared only among days that name any driver. A day with
+    /// a check-in and no driver says nothing about sleep either way, and every
+    /// day from before drivers existed would otherwise land on the "no" side.
+    private static func driverComparisons() -> [Comparison] {
+        MoodDriver.allCases.flatMap { driver -> [Comparison] in
+            let split: (DayMetrics, DailyHealth?) -> Bool? = { m, _ in
+                m.moodDrivers.isEmpty ? nil : m.moodDrivers.contains(driver)
+            }
+            let name = driver.label.lowercased()
+            return [
+                Comparison(
+                    id: "driver-\(driver.rawValue)-mood", split: split,
+                    value: { m, _ in m.mood.map(Double.init) },
+                    scale: 3, threshold: 0.4,
+                    sentence: { a, b in
+                        "On days you name \(name) as a driver your mood averages \(one(a)) of 4, against \(one(b)) on days you name something else."
+                    }),
+                Comparison(
+                    id: "driver-\(driver.rawValue)-energy", split: split,
+                    value: { m, _ in m.energy.map(Double.init) },
+                    scale: 3, threshold: 0.4,
+                    sentence: { a, b in
+                        "On days you name \(name) as a driver your energy averages \(one(a)) of 4, against \(one(b)) on days you name something else."
+                    }),
+            ]
+        }
+    }
+
     private static func comparisons(settings: AppSettings) -> [Comparison] {
         let lunchTarget = settings.lunchTargetMinutes
-        return [
+        return driverComparisons() + [
             Comparison(
                 id: "meetings-mood",
                 split: { m, _ in m.meetingMinutes >= 240 },

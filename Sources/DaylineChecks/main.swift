@@ -117,6 +117,113 @@ equal(clampedCheckIn.mood, 1, "check-in mood clamped on decode")
 equal(clampedCheckIn.quadrant, MoodQuadrant.quadrant(energy: 4, mood: 1),
       "check-in quadrant follows clamped values")
 
+// MARK: - Mood words and drivers
+
+// A check-in from before several words were allowed keeps its one word.
+equal(clampedCheckIn.words, ["Tired"], "an old single word becomes the word list, spelled like the built-in word")
+equal(clampedCheckIn.word, "Tired", "and stays readable as the first word")
+check(clampedCheckIn.drivers.isEmpty, "an old check-in has no drivers")
+
+// The word is optional.
+let wordless = CheckIn(at: at("2026-11-27", 9), energy: 3, mood: 4, source: .manual)
+check(wordless.words.isEmpty && wordless.word.isEmpty, "a check-in saves without a word")
+equal(wordless.label, "Energized", "a wordless check-in is shown as its quadrant")
+equal(wordless.title, "Energized · focused", "and its title does not repeat the quadrant")
+
+// Up to three words, no blanks or repeats.
+let manyWords = CheckIn(at: at("2026-11-27", 9), energy: 3, mood: 4,
+                        words: ["Focused", " focused ", "", "Weary", "side  quest", "Calm"],
+                        drivers: [.workload, .sleep, .workload], source: .manual)
+equal(manyWords.words, ["Focused", "Weary", "Side quest"], "words are cleaned, de-duplicated and capped at three")
+equal(manyWords.word, "Focused", "the first word is the one older builds read")
+equal(manyWords.label, "Focused, Weary, Side quest", "the label joins the words")
+equal(manyWords.drivers, [.sleep, .workload], "drivers are de-duplicated into list order")
+let wordEncoder = JSONEncoder()
+wordEncoder.dateEncodingStrategy = .iso8601
+let roundTrip = try checkInDecoder.decode(CheckIn.self, from: wordEncoder.encode(manyWords))
+equal(roundTrip, manyWords, "words and drivers survive a save and load")
+let futureDriverJSON = """
+{"id":"c2","at":"2026-11-27T09:00:00Z","energy":2,"mood":2,"words":["Flat","Foggy"],
+ "drivers":["sleep","moon-phase"],"source":"manual"}
+""".data(using: .utf8)!
+let futureDriver = try checkInDecoder.decode(CheckIn.self, from: futureDriverJSON)
+equal(futureDriver.drivers, [.sleep], "an unknown driver is dropped, not the check-in")
+equal(futureDriver.words, ["Flat", "Foggy"], "and the words are kept")
+
+// Every tile has its own words.
+for energy in 1...4 {
+    for mood in 1...4 {
+        check(MoodVocabulary.tileWords(energy: energy, mood: mood).count >= 4,
+              "tile \(energy)/\(mood) offers at least four words")
+    }
+}
+equal(Set(MoodVocabulary.allWords.map { $0.lowercased() }).count, MoodVocabulary.allWords.count,
+      "no built-in word appears twice")
+for quadrant in MoodQuadrant.allCases {
+    check(quadrant.words.count >= 14, "\(quadrant.name) has at least 14 words")
+}
+let oldWords: [MoodQuadrant: [String]] = [
+    .tenseWired: ["Tense", "Wired", "Anxious", "Irritated", "Frustrated", "Overwhelmed"],
+    .energizedFocused: ["Focused", "Upbeat", "Sharp", "Motivated", "Driven", "Engaged"],
+    .drainedFlat: ["Drained", "Flat", "Foggy", "Weary", "Sluggish", "Detached"],
+    .calmContent: ["Calm", "Content", "Steady", "Settled", "Relaxed", "At ease"],
+]
+for (quadrant, words) in oldWords {
+    check(words.allSatisfy(quadrant.words.contains), "\(quadrant.name) keeps every word it had before")
+}
+check(MoodVocabulary.tileWords(energy: 4, mood: 1) != MoodVocabulary.tileWords(energy: 3, mood: 2),
+      "two tiles of one quadrant offer different words")
+
+// What a tile offers: its own words, then the rest of the quadrant behind "More".
+let plainOffer = MoodVocabulary.suggestions(energy: 3, mood: 3)
+equal(plainOffer.primary, ["Focused", "Engaged", "Curious", "Productive"], "a tile leads with its own words")
+equal(Set(plainOffer.primary + plainOffer.more), Set(MoodQuadrant.energizedFocused.words),
+      "and the rest of the quadrant sits behind More")
+check(Set(plainOffer.primary).isDisjoint(with: plainOffer.more), "no word is offered twice")
+let usedHistory = [
+    CheckIn(at: at("2026-11-24", 9), energy: 3, mood: 3, words: ["Curious", "In flow"], source: .manual),
+    CheckIn(at: at("2026-11-25", 9), energy: 3, mood: 3, words: ["Curious", "in flow"], source: .manual),
+    CheckIn(at: at("2026-11-26", 9), energy: 3, mood: 4, words: ["Tired"], source: .manual),
+    CheckIn(at: at("2026-11-26", 15), energy: 1, mood: 1, words: ["Numb"], source: .manual),
+]
+let learnedOffer = MoodVocabulary.suggestions(energy: 3, mood: 3, history: usedHistory)
+equal(learnedOffer.primary.first, "Curious", "the most-used word moves to the front")
+check(learnedOffer.primary.contains("In flow"), "a word you typed is offered again in its quadrant")
+check(learnedOffer.primary.contains("Tired"), "so is a built-in word borrowed from another quadrant")
+check(!learnedOffer.primary.contains("Numb") && !learnedOffer.more.contains("Numb"),
+      "a word typed in another quadrant stays there")
+equal(learnedOffer.primary.filter { $0.lowercased() == "in flow" }.count, 1, "two spellings are one word")
+let keptOffer = MoodVocabulary.suggestions(energy: 4, mood: 4, selected: ["Focused"])
+check(keptOffer.primary.contains("Focused") && !keptOffer.more.contains("Focused"),
+      "a picked word stays visible when the tile changes")
+
+// Typed words.
+equal(MoodVocabulary.clean("  focused "), "Focused", "a typed built-in word takes the built-in spelling")
+equal(MoodVocabulary.clean("in   the zone"), "In the zone", "a typed word is single-spaced and capitalised")
+equal(MoodVocabulary.clean("IN FLOW", known: ["In flow"]), "In flow", "a typed word takes its earlier spelling")
+equal(MoodVocabulary.clean("   "), nil, "an empty word is no word")
+equal(MoodVocabulary.clean(String(repeating: "a", count: 60))?.count, MoodVocabulary.maxWordLength,
+      "a typed word is capped")
+equal(MoodVocabulary.phrase(["Focused", "Weary", "Calm"]), "focused, weary and calm", "words read as a phrase")
+
+// The day's summary.
+var wordState = AppState(settings: settings)
+wordState.checkIns = [
+    CheckIn(at: at("2026-11-27", 9), energy: 2, mood: 2, words: ["Foggy"], drivers: [.sleep], source: .morning),
+    CheckIn(at: at("2026-11-27", 15), energy: 3, mood: 4, drivers: [.exercise], source: .afterLunch),
+]
+let wordMetrics = Summarizer.metrics(dayKey: "2026-11-27", state: wordState)
+equal(wordMetrics.moodWord, "Energized", "a day whose last check-in has no word shows its quadrant")
+check(wordMetrics.moodWords.isEmpty, "and reports no picked words")
+equal(wordMetrics.moodDrivers, [.sleep, .exercise], "the day carries every driver named in it")
+equal(MoodQuadrant.energizedFocused.title(word: wordMetrics.moodWord), "Energized · focused",
+      "a heat-map cell does not print the quadrant twice")
+equal(MoodQuadrant.drainedFlat.title(word: "Foggy"), "Foggy · Drained · flat", "a real word leads the title")
+let wordExport = JournalExport.markdown(dayKey: "2026-11-27", state: wordState)
+check(wordExport.contains("· Foggy** (energy 2/4, mood 2/4, Drained · flat, driven by Sleep)"),
+      "the journal export names the drivers", wordExport)
+check(wordExport.contains("· Energized** (energy 3/4, mood 4/4"), "and a wordless check-in by its quadrant")
+
 // A settings file missing a weekday still offers all seven for editing.
 let partialHours = """
 {"dayHours":[{"weekday":2,"enabled":true,"start":{"minutes":480},"end":{"minutes":960}}]}
@@ -1416,7 +1523,8 @@ check(!bpDataset.contains("SECRET CHECKIN NOTE"), "check-in notes are never sent
 check(!bpDataset.contains("Private note"), "journal text stays local by default")
 check(!bpDataset.contains("Design review"), "calendar titles stay local by default")
 check(!bpDataset.lowercased().contains("attendee"), "attendees are never sent")
-check(bpDataset.contains("mood tired"), "the mood word is part of the plan dataset")
+// A word is stored in the built-in spelling, so "tired" is sent as "Tired".
+check(bpDataset.contains("mood Tired"), "the mood word is part of the plan dataset")
 check(bpDataset.contains("Available exercises"), "the catalog is sent so the model can choose")
 check(bpDataset.contains("breathing-box"), "the catalog lists exercise ids")
 check(bpDataset.contains("09:00-10:00"), "free gaps are sent in HH:mm")
@@ -2372,6 +2480,43 @@ var flatState = patternState
 flatState.checkIns = patternKeys.map { CheckIn(at: at($0, 17), energy: 3, mood: 3, word: "Calm", source: .reflection) }
 check(Correlations.findings(state: flatState, now: at("2026-11-27", 9), calendar: cal).isEmpty,
       "no gap, no pattern")
+
+// Drivers: compared only among days that name one.
+var driverState = AppState(settings: settings)
+for (offset, key) in patternKeys.enumerated() {
+    var workDay = makeDay(key)
+    workDay.end = at(key, 17, 30)
+    driverState.days.append(workDay)
+    // Ten tagged days, five a side, and two days that name nothing.
+    let drivers: [MoodDriver] = offset >= 10 ? [] : (offset % 2 == 0 ? [.sleep] : [.exercise])
+    driverState.checkIns.append(CheckIn(at: at(key, 17), energy: 3, mood: offset >= 10 ? 1 : (offset % 2 == 0 ? 2 : 4),
+                                        drivers: drivers, source: .reflection))
+}
+let driverFindings = Correlations.findings(state: driverState, now: at("2026-11-27", 9), calendar: cal)
+let sleepMood = driverFindings.first { $0.id == "driver-sleep-mood" }
+check(sleepMood != nil, "five days naming sleep and five naming something else give a pattern")
+equal(sleepMood?.daysA, 5, "days naming the driver are counted")
+equal(sleepMood?.daysB, 5, "days that name no driver are left out, not counted against it")
+check(sleepMood?.text.contains("name sleep as a driver your mood averages 2.0 of 4, against 4.0") == true,
+      "the sentence carries both averages", sleepMood?.text ?? "")
+check(!driverFindings.contains { $0.id == "driver-sleep-energy" }, "no gap in energy, no energy sentence")
+check(!patternFindings.contains { $0.id.hasPrefix("driver-") }, "days without drivers say nothing about drivers")
+let driverDataset = AIPrompt.breakDataset(state: driverState, now: at("2026-11-20", 18),
+                                          plan: Planner.plan(events: [], date: day("2026-11-20"),
+                                                             settings: settings, calendar: cal)!,
+                                          health: HealthSnapshot())
+check(driverDataset.contains("mood drivers exercise"), "the break request carries the day's drivers", driverDataset)
+var typedState = AppState(settings: settings)
+typedState.checkIns = [CheckIn(at: at("2026-11-20", 9), energy: 2, mood: 2,
+                               words: ["Foggy", "Row with Sam"], source: .morning)]
+let typedDataset = AIPrompt.breakDataset(state: typedState, now: at("2026-11-20", 10),
+                                         plan: Planner.plan(events: [], date: day("2026-11-20"),
+                                                            settings: settings, calendar: cal)!,
+                                         health: HealthSnapshot())
+check(typedDataset.contains("mood Foggy"), "a built-in word is sent")
+check(!typedDataset.contains("Row with Sam"), "a word you typed yourself is never sent", typedDataset)
+equal(MoodVocabulary.shareable(["foggy", "Row with Sam", "At ease"]), ["foggy", "At ease"],
+      "only built-in words may leave the Mac")
 
 // MARK: - Break plan rollout
 
