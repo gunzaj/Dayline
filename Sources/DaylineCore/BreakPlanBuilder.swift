@@ -29,7 +29,7 @@ public enum BreakPlanBuilder {
         parts.append("equipment=\(equipment)")
 
         let custom = settings.customEquipment
-            .map { "\($0.id):\($0.enabled ? 1 : 0):\($0.minutes):\($0.countsAsStanding ? 1 : 0):\($0.name)" }
+            .map { "\($0.id):\($0.enabled ? 1 : 0):\($0.minutes):\($0.countsAsStanding ? 1 : 0):\($0.name):\($0.intensity):\($0.steps.count)" }
             .sorted()
             .joined(separator: ",")
         parts.append("custom=\(custom)")

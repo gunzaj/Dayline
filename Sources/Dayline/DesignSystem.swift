@@ -128,6 +128,8 @@ struct Chip: View {
     var text: String
     var style: ChipStyle = .accent
     var symbol: String?
+    /// Shown after the text, for a chip that opens a menu.
+    var trailingSymbol: String?
 
     var body: some View {
         HStack(spacing: 4) {
@@ -135,6 +137,9 @@ struct Chip: View {
                 Image(systemName: symbol).font(.system(size: 9.5, weight: .semibold))
             }
             Text(text)
+            if let trailingSymbol {
+                Image(systemName: trailingSymbol).font(.system(size: 8, weight: .bold))
+            }
         }
         .font(.system(size: 11.5, weight: .semibold))
         .foregroundStyle(style.foreground)

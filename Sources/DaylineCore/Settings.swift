@@ -267,6 +267,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// Let the last four weeks of taken and skipped breaks reorder exercises
     /// and space out breaks in hours that are usually skipped as busy.
     public var adaptToHabits: Bool = true
+    /// Let the break count move the interval: sooner when behind for the time
+    /// of day, later when ahead. Always inside the range set above.
+    public var paceBreaks: Bool = true
 
     // Equipment and exercises
     public var equipment: [Equipment] = Equipment.defaults
@@ -274,6 +277,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var disabledExerciseIDs: [String] = []
     /// Per-exercise length and rhythm overrides, keyed by exercise ID.
     public var exerciseCustomizations: [String: ExerciseCustomization] = [:]
+    /// How much of each activity the user wants, per day or per week. The
+    /// engine pulls whatever is behind its pace ahead of the normal rotation.
+    public var activityTargets: [ActivityTarget] = []
 
     // Calendar
     /// Empty means "all calendars". Turning the last one off needs a stored
@@ -375,6 +381,11 @@ public struct AppSettings: Codable, Equatable, Sendable {
         s.customEquipment = s.customEquipment.filter {
             !$0.id.isEmpty && seenCustom.insert($0.id).inserted
         }
+        // One target per activity, and never a zero that could not be met or missed.
+        var seenTargets = Set<String>()
+        s.activityTargets = s.activityTargets
+            .filter { !$0.activity.isEmpty && seenTargets.insert($0.activity).inserted }
+            .map { $0.clamped() }
         var seen = Set<Int>()
         s.focusLengths = s.focusLengths
             .map { max(1, min(480, $0)) }
@@ -447,7 +458,27 @@ public struct AppSettings: Codable, Equatable, Sendable {
 
     public var targets: DayTargets {
         DayTargets(standingMinutes: standingTargetMinutes, breaks: breaksTarget,
-                   breathing: breathingTarget, lunchMinutes: lunchTargetMinutes, reflection: 1)
+                   breathing: breathingTarget, lunchMinutes: lunchTargetMinutes, reflection: 1,
+                   activities: activityTargets)
+    }
+
+    // MARK: Activity targets
+
+    public func activityTarget(for key: String) -> ActivityTarget? {
+        activityTargets.first { $0.activity == key }
+    }
+
+    /// Adds the target or replaces the one this activity already has.
+    public mutating func setActivityTarget(_ target: ActivityTarget) {
+        if let index = activityTargets.firstIndex(where: { $0.activity == target.activity }) {
+            activityTargets[index] = target
+        } else {
+            activityTargets.append(target)
+        }
+    }
+
+    public mutating func removeActivityTarget(_ key: String) {
+        activityTargets.removeAll { $0.activity == key }
     }
 
     // MARK: Exercise tuning
@@ -487,8 +518,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case escalationNotificationAfter, escalationOverlayAfter, snoozeLimit, snoozeMinutes
         case micIgnoreBundleIDs, openMicCapMinutes, pauseOnMedia, focusLengths
         case compactSessions, standingLeadMinutes, extendWorkMinutes, lunchReminderMinutes
-        case adaptToHabits
+        case adaptToHabits, paceBreaks
         case equipment, customEquipment, disabledExerciseIDs, exerciseCustomizations
+        case activityTargets
         case selectedCalendarIDs, calendarAccessRequested, lunchHoldEnabled, lunchHoldCalendarID
         case longMeetingMinutes, backToBackMinutes, standingRules, ignoreAllDay
         case meetingWarningHours, meetingWarningLoadPercent
@@ -556,11 +588,13 @@ public struct AppSettings: Codable, Equatable, Sendable {
         extendWorkMinutes = (try? c.decode(Int.self, forKey: .extendWorkMinutes)) ?? d.extendWorkMinutes
         lunchReminderMinutes = (try? c.decode(Int.self, forKey: .lunchReminderMinutes)) ?? d.lunchReminderMinutes
         adaptToHabits = (try? c.decode(Bool.self, forKey: .adaptToHabits)) ?? d.adaptToHabits
+        paceBreaks = (try? c.decode(Bool.self, forKey: .paceBreaks)) ?? d.paceBreaks
         equipment = lossy(Equipment.self, .equipment, fallback: d.equipment)
         customEquipment = lossy(CustomEquipment.self, .customEquipment, fallback: d.customEquipment)
         disabledExerciseIDs = lossy(String.self, .disabledExerciseIDs, fallback: d.disabledExerciseIDs)
         exerciseCustomizations = lossyMap(ExerciseCustomization.self, .exerciseCustomizations,
                                           fallback: d.exerciseCustomizations)
+        activityTargets = lossy(ActivityTarget.self, .activityTargets, fallback: d.activityTargets)
         let storedCalendars = (try? c.decode([String].self, forKey: .selectedCalendarIDs)) ?? d.selectedCalendarIDs
         // Older builds stored an empty string for "none selected", and could
         // leave it beside real IDs after re-enabling one.

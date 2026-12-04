@@ -285,6 +285,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                               ("Walk on the pad", .walkingPad),
                               ("Stand up and stretch", .standUpStretch),
                               ("Squats", .squats),
+                              ("Eye rest", .eyeRest),
+                              ("Walk outside", .outdoorWalk),
                               ("Lunch away", .lunch)] {
             let item = NSMenuItem(title: title, action: #selector(menuQuickBreak(_:)), keyEquivalent: "")
             item.target = self

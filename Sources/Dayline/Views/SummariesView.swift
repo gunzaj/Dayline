@@ -445,6 +445,9 @@ struct SummariesView: View {
 
             weekTable(week, targets: targets)
 
+            activityMixCard(ActivityTargets.mix(days: week.days, state: model.state, now: model.now),
+                            days: week.days)
+
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 7) {
                     HStack {
@@ -492,6 +495,80 @@ struct SummariesView: View {
             streaksRow(week.streaks)
             insightSection(problemPeriod: InsightPeriod.week(containing: monday), existing: insight)
         }
+    }
+
+    /// What was done of each activity this week, against what was wanted.
+    private func activityMixCard(_ mix: ActivityMix, days: [DayMetrics]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Eyebrow(text: "Activity mix")
+                Spacer()
+                if mix.targeted.isEmpty {
+                    Button("Set targets") { model.openSettings(tab: .breaks) }
+                        .buttonStyle(LinkButtonStyle())
+                } else {
+                    Text("\(mix.targeted.filter(\.isMet).count) of \(Fmt.count(mix.targeted.count, "target")) met")
+                        .font(.system(size: 10.5)).foregroundStyle(DL.muted)
+                }
+            }
+            if mix.rows.isEmpty {
+                Text("No activities this week yet. Each one you finish gets a row here, and a target shows how far along it is.")
+                    .font(.system(size: 11.5)).foregroundStyle(DL.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                HStack(spacing: 8) {
+                    Text("").frame(width: 170, alignment: .leading)
+                    ForEach(days) { day in
+                        Text(Fmt.weekdayShort.string(from: day.date))
+                            .font(.system(size: 9.5, weight: .medium))
+                            .foregroundStyle(DL.muted)
+                            .frame(width: 30)
+                    }
+                    Spacer()
+                }
+                .accessibilityHidden(true)
+                ForEach(mix.rows) { row in
+                    HStack(spacing: 8) {
+                        HStack(spacing: 6) {
+                            Image(systemName: row.isMet ? "checkmark.circle.fill" : row.symbol)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(row.isMet ? DL.calm : DL.muted)
+                                .frame(width: 16)
+                            Text(row.title).font(.system(size: 12)).lineLimit(1)
+                        }
+                        .frame(width: 170, alignment: .leading)
+                        ForEach(Array(row.perDay.enumerated()), id: \.offset) { _, count in
+                            Text(count == 0 ? "·" : "\(count)")
+                                .font(.system(size: 11, weight: count == 0 ? .regular : .semibold,
+                                              design: .monospaced))
+                                .foregroundStyle(count == 0 ? DL.faint : DL.ink)
+                                .frame(width: 30)
+                        }
+                        Text("\(row.sessions)× · \(Fmt.compactDuration(row.minutes))")
+                            .font(.system(size: 10.5, design: .monospaced))
+                            .foregroundStyle(DL.muted)
+                            .frame(width: 96, alignment: .leading)
+                        if let target = row.target {
+                            Meter(progress: row.progress, tint: row.isMet ? DL.calm : DL.accent)
+                                .frame(maxWidth: 90)
+                            Text(row.targetSummary)
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(row.isMet ? DL.calm : DL.muted)
+                                .help("Target: \(target.label)")
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(row.title)
+                    .accessibilityValue("\(Fmt.count(row.sessions, "session")), \(row.minutes) minutes"
+                                        + (row.target == nil ? "" : ", \(row.targetSummary)"))
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
     }
 
     private func weekTable(_ week: WeekSummary, targets: DayTargets) -> some View {

@@ -120,6 +120,73 @@ extension SettingsView {
     }
 
     func customEquipmentRow(_ item: CustomEquipment) -> some View {
+        let expanded = ui.expandedEquipmentID == item.id
+        return VStack(alignment: .leading, spacing: 0) {
+            customEquipmentHeader(item, expanded: expanded)
+            if expanded {
+                customEquipmentDetails(item)
+                    .padding(.top, 4)
+                    .padding(.bottom, 6)
+            }
+        }
+    }
+
+    /// Intensity and steps for an activity the user added. Steps turn a short
+    /// activity into cards; a strong one is held back on a low-energy day.
+    private func customEquipmentDetails(_ item: CustomEquipment) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("Intensity")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(DL.muted)
+                    .frame(width: 60, alignment: .leading)
+                SegmentedPicker(options: [(1, "Light"), (2, "Moderate"), (3, "Strong")],
+                                selection: Binding(
+                                    get: { item.intensity },
+                                    set: { value in
+                                        model.updateCustomEquipment(id: item.id) { $0.intensity = value }
+                                    }))
+                    .frame(width: 250)
+                Spacer()
+            }
+            HStack(alignment: .top, spacing: 8) {
+                Text("Steps")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(DL.muted)
+                    .frame(width: 60, alignment: .leading)
+                    .padding(.top, 5)
+                VStack(alignment: .leading, spacing: 4) {
+                    TextEditor(text: Binding(
+                        get: { ui.equipmentStepsDraft },
+                        set: { value in
+                            ui.equipmentStepsDraft = value
+                            model.updateCustomEquipment(id: item.id) {
+                                $0.steps = CustomEquipment.steps(fromText: value)
+                            }
+                        }))
+                        .font(.system(size: 12))
+                        .scrollContentBackground(.hidden)
+                        .padding(5)
+                        .frame(height: 84)
+                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.panel))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(DL.line, lineWidth: 1))
+                        .accessibilityLabel("Steps for \(item.name), one per line")
+                    Text(item.minutes >= CustomEquipment.blockMinutes
+                         ? "One step per line. From \(CustomEquipment.blockMinutes) minutes on, the session stays a countdown and lists the steps beside it."
+                         : "One step per line. The session shows them as cards and moves you on.")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(DL.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+    }
+
+    private func customEquipmentHeader(_ item: CustomEquipment, expanded: Bool) -> some View {
         HStack(alignment: .center, spacing: 10) {
             Toggle(item.name, isOn: Binding(
                 get: { item.enabled },
@@ -154,6 +221,14 @@ extension SettingsView {
             if !item.enabled {
                 Chip(text: "Off", style: .plain)
             }
+            Button(expanded ? "Done" : (item.steps.isEmpty ? "Steps" : Fmt.count(item.steps.count, "step"))) {
+                ui.equipmentStepsDraft = item.stepsText
+                ui.expandedEquipmentID = expanded ? nil : item.id
+            }
+            .buttonStyle(LinkButtonStyle())
+            .fixedSize()
+            .accessibilityLabel(expanded ? "Close the details for \(item.name)"
+                                : "Edit steps and intensity for \(item.name)")
             removeButton("Remove \(item.name)") {
                 model.removeCustomEquipment(id: item.id)
             }
