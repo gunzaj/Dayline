@@ -20,6 +20,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var session: BreakSession?
     @Published private(set) var sessionSecondsRemaining = 0
     @Published var pendingConfirmation: PendingConfirmation?
+    /// The two floating cards: the day-start question and "plan is ready".
+    @Published var dayStartQuestion: DayStartQuestion?
+    @Published var planReadyNotice: PlanReadyNotice?
     @Published var toast: String? {
         didSet {
             // An Undo offer belongs to the message that announced it. Advancing
@@ -111,6 +114,8 @@ final class AppModel: ObservableObject {
     private var saveErrorShown = false
     private var lastMediaSample: Date = .distantPast
     private var lastMorningCheckInDay: String?
+    private var activityStreak = ActivityStreak()
+    private var dayStartSnoozedUntil: Date?
     private var lastAwayCreditAt: Date?
     private var lastWeeklyInsightAttemptAt: Date?
     /// Bumped whenever state is replaced, so a plan that started against the
@@ -417,7 +422,7 @@ final class AppModel: ObservableObject {
         let rawDelta = max(0, now.timeIntervalSince(previous))
         checkTimeZone()
         rolloverDayIfNeeded(previous: previous)
-        autoStartIfNeeded()
+        checkDayStartQuestion(rawDelta: rawDelta)
         if idleMonitor.isLockedOrAsleep || rawDelta > Tuning.sleepGapSeconds {
             resetSeatedClock()
         } else {
@@ -515,6 +520,9 @@ final class AppModel: ObservableObject {
         let previousKey = DayKey.make(previous)
         guard previousKey != todayKey() else { return }
         pruneDerivedHistory()
+        dayStartQuestion = nil
+        dayStartSnoozedUntil = nil
+        planReadyNotice = nil
         lastPromptedDue = nil
         lastOverlayDue = nil
         lastStandingNoticeEventID = nil
@@ -553,18 +561,47 @@ final class AppModel: ObservableObject {
         updateDay(day, markDirty: false)
     }
 
-    private func autoStartIfNeeded() {
-        guard state.settings.autoStartDay else { return }
-        let key = todayKey()
-        // A day record can exist before the day starts (a manual activity, a
-        // sample-day edit). That must not block auto-start.
-        let existing = state.day(key)
-        guard existing?.start == nil, existing?.isOff != true else { return }
-        guard let range = state.settings.workRange(for: now) else { return }
-        guard now >= range.start, now < range.end else { return }
-        guard !state.settings.isConfiguredOffDay(now) else { return }
-        guard idleMonitor.idleSeconds() < 10 * 60 else { return }
-        startDay(auto: true)
+    /// The day never starts on its own. Sustained activity inside the ask
+    /// window puts "Has your workday started?" on screen, and it stays there
+    /// until it is answered or today can no longer be started.
+    private func checkDayStartQuestion(rawDelta: TimeInterval) {
+        let away = idleMonitor.isLockedOrAsleep || rawDelta > Tuning.sleepGapSeconds
+        activityStreak.sample(now: now, idleSeconds: idleMonitor.idleSeconds(), away: away)
+        if let notice = planReadyNotice, notice.dayKey != todayKey() {
+            planReadyNotice = nil
+        }
+        guard onboardingStep == nil, !state.settings.showDemoData,
+              DayStartPrompt.isEligible(state: state, now: now) else {
+            if dayStartQuestion != nil { dayStartQuestion = nil }
+            return
+        }
+        guard dayStartQuestion == nil,
+              DayStartPrompt.shouldAsk(state: state, now: now, streak: activityStreak,
+                                       snoozedUntil: dayStartSnoozedUntil) else { return }
+        dayStartQuestion = DayStartQuestion(activeSince: activityStreak.startedAt ?? now)
+    }
+
+    /// "Yes": the day starts when the activity began, not at the click.
+    func confirmDayStart() {
+        let since = dayStartQuestion?.activeSince
+        dayStartQuestion = nil
+        startDay(since: since)
+    }
+
+    /// "Not yet": ask again in half an hour if the activity continues.
+    func snoozeDayStart() {
+        dayStartSnoozedUntil = now.addingTimeInterval(DayStartPrompt.snoozeSeconds)
+        dayStartQuestion = nil
+    }
+
+    func declineDayStart() {
+        dayStartQuestion = nil
+        if today?.isOff != true { toggleOffToday() }
+    }
+
+    func openPlanFromNotice() {
+        planReadyNotice = nil
+        requestWindow?(.plan)
     }
 
     private func accumulateSeated(delta: TimeInterval) {
@@ -883,7 +920,9 @@ final class AppModel: ObservableObject {
 // MARK: - Day lifecycle
 
 extension AppModel {
-    func startDay(auto: Bool = false) {
+    /// `since` backdates a start confirmed from the day-start question to the
+    /// moment the activity began, so that stretch counts as seated time.
+    func startDay(since: Date? = nil) {
         let key = todayKey()
         var day = state.day(key) ?? WorkDay(dayKey: key, date: now, targets: state.settings.targets)
         guard day.start == nil else { return }
@@ -895,18 +934,27 @@ extension AppModel {
         }
         day.end = nil
         day.endSource = nil
-        day.start = now
-        day.startSource = auto ? .auto : .manual
+        let start = DayStartPrompt.startTime(activeSince: since, now: now, settings: state.settings)
+        day.start = start
+        day.startSource = .manual
         day.timeZoneID = TimeZone.current.identifier
         day.targets = state.settings.targets
-        day.nextBreakDue = now.adding(minutes: nextBreakInterval())
-        day.seatedSince = now
+        // The interval follows the readings, the habits and the pace of the day.
+        let interval = nextBreakInterval()
+        day.nextBreakDue = max(start.adding(minutes: interval),
+                               now.addingTimeInterval(DayStartPrompt.firstBreakFloorSeconds))
+        day.seatedSince = start
+        let backfilled = TimeRange.minutesBetween(start, now)
+        if backfilled > 0 {
+            day.seatedMinutes += backfilled
+            day.longestSeatedMinutes = max(day.longestSeatedMinutes, day.seatedMinutes)
+        }
+        dayStartQuestion = nil
+        dayStartSnoozedUntil = nil
         updateDay(day)
         save()
         refreshCalendar(force: true)
-        if !auto {
-            toast = "Day started."
-        }
+        toast = backfilled > 0 ? "Day started at \(Fmt.time.string(from: start))." : "Day started."
         if state.settings.checkInMorning,
            state.checkIns(on: key).isEmpty,
            lastMorningCheckInDay != key {
@@ -2902,6 +2950,7 @@ extension AppModel {
                     } else {
                         self.state.breakPlans[plan.dayKey] = plan
                         BreakPlanScheduler.record(outcome: .stored, at: moment, in: &self.state)
+                        self.announcePlan(plan)
                         // A fresh plan replaces an older on-demand answer.
                         self.breakAdvice = nil
                     }
@@ -2921,6 +2970,22 @@ extension AppModel {
                 }
             }
         }
+    }
+
+    /// The floating card that says the plan has arrived. Without it a plan
+    /// only ever showed up on a screen nobody had a reason to open.
+    private func announcePlan(_ plan: BreakPlan) {
+        guard plan.dayKey == todayKey() else { return }
+        let ordered = plan.items.sorted { ($0.gapStart, $0.order) < ($1.gapStart, $1.order) }
+        let upcoming = ordered.first { $0.gapEnd > now } ?? ordered.first
+        planReadyNotice = PlanReadyNotice(
+            dayKey: plan.dayKey,
+            breakCount: plan.items.count,
+            note: plan.note.flatMap { $0.isEmpty ? nil : $0 },
+            firstExercise: upcoming.map {
+                ExerciseLibrary.find($0.exerciseID, settings: state.settings)?.name ?? $0.exerciseID
+            },
+            firstAt: upcoming.map { max($0.gapStart, now) })
     }
 
     static func planFailureMessage(_ error: Error) -> String {

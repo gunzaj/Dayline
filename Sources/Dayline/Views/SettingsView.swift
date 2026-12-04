@@ -307,9 +307,10 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Eyebrow(text: "Day boundaries")
                         .padding(.bottom, 4)
-                    ToggleRow(title: "Start the day automatically",
-                              subtitle: "When the Mac is awake at the start of work hours.",
-                              isOn: bind(\.autoStartDay))
+                    SettingRow("Starting the day",
+                               subtitle: "Dayline asks once you have been active for five minutes, from two hours before work hours. Start day in the menu bar works at any time.") {
+                        EmptyView()
+                    }
                     SettingRow("Wind-down", subtitle: "The prompt that offers to wrap up before the end.") {
                         timeField(\.windDown)
                     }

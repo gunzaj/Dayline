@@ -340,6 +340,16 @@ struct PlanView: View {
                             .foregroundStyle(DL.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                } else if !model.planBusy, let attempt = model.state.lastBreakPlanAttempt,
+                          attempt.dayKey == dayKey, case .failed(let message) = attempt.outcome {
+                    // A failed request used to be visible only in Settings → AI.
+                    Text("The plan request failed: \(message). The rules pick each break.")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(DL.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Try again") { model.runBreakPlan() }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .disabled(day?.start == nil || day?.end != nil)
                 } else {
                     Text(dayKey == DayKey.make(model.now)
                          ? "No plan yet today. The rules pick each break until one arrives."

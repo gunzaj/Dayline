@@ -42,6 +42,14 @@ public enum AIError: LocalizedError {
     case decoding(String)
     case empty
 
+    static let cutOffMessage = "the answer was cut off by the token limit"
+
+    /// The provider stopped at the token limit before finishing its answer.
+    public var isCutOff: Bool {
+        if case .decoding(let message) = self { return message == AIError.cutOffMessage }
+        return false
+    }
+
     public var errorDescription: String? {
         switch self {
         case .missingKey: return "Add an API key in Settings → AI."
@@ -737,15 +745,26 @@ public final class AIClient: Sendable {
         if key.isEmpty, settings.provider != .custom {
             throw AIError.missingKey
         }
-        let request = try Self.buildRequest(settings: settings, apiKey: key,
-                                            system: AIPrompt.breakSystem(),
-                                            user: AIPrompt.breakUserMessage(state: state, now: now,
-                                                                            plan: plan, health: health),
-                                            maxTokens: 1400, timeout: 90,
-                                            model: settings.effectivePlanningModel, quick: true)
-        let (data, http) = try await sendWithRetry(request)
-        try Self.checkHTTP(http, data: data)
-        let text = try Self.extractText(provider: settings.provider, data: data)
+        let user = AIPrompt.breakUserMessage(state: state, now: now, plan: plan, health: health)
+        func ask(maxTokens: Int) async throws -> String {
+            let request = try Self.buildRequest(settings: settings, apiKey: key,
+                                                system: AIPrompt.breakSystem(), user: user,
+                                                maxTokens: maxTokens, timeout: 90,
+                                                model: settings.effectivePlanningModel, quick: true)
+            let (data, http) = try await sendWithRetry(request)
+            try Self.checkHTTP(http, data: data)
+            return try Self.extractText(provider: settings.provider, data: data)
+        }
+        let text: String
+        do {
+            text = try await ask(maxTokens: Self.planTokens)
+        } catch let error as AIError where settings.provider == .custom && error.isCutOff {
+            // A custom endpoint gets no reasoning headroom by default, because
+            // a small local model can reject a large limit. A model that
+            // thinks first then spends the whole budget before its answer, so
+            // a cut-off plan is asked for once more with the headroom added.
+            text = try await ask(maxTokens: Self.planTokens + Self.thinkingHeadroom)
+        }
         return BreakPlanBuilder.validate(raw: text, plan: plan, state: state, now: now)
     }
 
@@ -951,6 +970,8 @@ public final class AIClient: Sendable {
 
     /// Room for a model's own reasoning on top of the visible answer.
     public static let thinkingHeadroom = 6000
+    /// The visible part of a day's plan: up to three items for each free gap.
+    public static let planTokens = 2400
 
     public static func checkHTTP(_ http: HTTPURLResponse, data: Data) throws {
         guard (200..<300).contains(http.statusCode) else {
@@ -965,7 +986,7 @@ public final class AIClient: Sendable {
         if provider == .anthropic {
             switch root["stop_reason"] as? String {
             case "max_tokens":
-                throw AIError.decoding("the answer was cut off by the token limit")
+                throw AIError.decoding(AIError.cutOffMessage)
             case "refusal":
                 throw AIError.transport("The provider declined to answer.")
             default:
@@ -981,7 +1002,7 @@ public final class AIClient: Sendable {
             if let first = (root["choices"] as? [[String: Any]])?.first {
                 switch first["finish_reason"] as? String {
                 case "length":
-                    throw AIError.decoding("the answer was cut off by the token limit")
+                    throw AIError.decoding(AIError.cutOffMessage)
                 case "content_filter":
                     throw AIError.transport("The provider filtered the answer.")
                 default:

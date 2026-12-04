@@ -170,11 +170,10 @@ struct OnboardingView: View {
                         get: { model.settings.compactSessions },
                         set: { next in model.updateSettings { $0.compactSessions = next } }))
 
-            ToggleRow(title: "Start the day automatically",
-                      subtitle: "Uses your work hours, and only when you are at the Mac.",
-                      isOn: Binding(
-                        get: { model.settings.autoStartDay },
-                        set: { next in model.updateSettings { $0.autoStartDay = next } }))
+            Text("Your day starts when you say so. Dayline asks once it sees you working, or press Start day.")
+                .font(.system(size: 12))
+                .foregroundStyle(DL.muted)
+                .fixedSize(horizontal: false, vertical: true)
 
             // A small, live preview so step three shows rather than describes
             // what a break feels like.
