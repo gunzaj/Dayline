@@ -105,7 +105,8 @@ public enum DaylineCommand: Equatable, Sendable {
             "breathe": .boxBreathing, "breathing": .boxBreathing, "stretch": .standUpStretch,
             "stand": .standingBlock, "standing": .standingBlock, "walk": .walkingPad,
             "walking": .walkingPad, "mat": .matMobility, "balance": .balanceBoard,
-            "grips": .gripSets, "squat": .squats,
+            "grips": .gripSets, "squat": .squats, "outside": .outdoorWalk,
+            "eyes": .eyeRest, "refill": .water,
         ]
         if let alias = aliases[wanted] { return alias }
         // Lunch has its own link, and a custom activity has no single kind.

@@ -70,6 +70,7 @@ public enum Planner {
 
     // MARK: Standing rules
 
+    /// What the rules alone say about an event.
     public static func standingSuggestion(for event: CalendarEvent,
                                           rules: [StandingRule]) -> (target: StandingTarget, rule: StandingRule)? {
         guard event.blocksTime else { return nil }
@@ -79,11 +80,27 @@ public enum Planner {
         return (include.target, include)
     }
 
+    /// The rules with the user's own choice for this occurrence on top. A
+    /// choice of sitting removes the suggestion; a desk or pad choice adds one
+    /// even where no rule matched.
+    public static func standingSuggestion(for event: CalendarEvent, rules: [StandingRule],
+                                          choices: [String: StandingChoice])
+        -> (target: StandingTarget, rule: StandingRule?, isManual: Bool)? {
+        guard event.blocksTime else { return nil }
+        let ruled = standingSuggestion(for: event, rules: rules)
+        guard let choice = choices[event.id] else {
+            return ruled.map { ($0.target, $0.rule, false) }
+        }
+        guard let target = choice.target else { return nil }
+        return (target, ruled?.rule, true)
+    }
+
     // MARK: Day plan
 
     public static func plan(events: [CalendarEvent],
                             date: Date,
                             settings: AppSettings,
+                            standingChoices: [String: StandingChoice] = [:],
                             calendar: Calendar = .current) -> DayPlan? {
         guard let hours = settings.schedule(for: date, calendar: calendar) else { return nil }
         let window = hours.start.window(to: hours.end, on: date, calendar: calendar)
@@ -111,10 +128,12 @@ public enum Planner {
         let lunchGap = lunchGaps.max { $0.minutes < $1.minutes }
 
         let suggestions: [StandingSuggestion] = relevant.compactMap { event in
-            guard let match = standingSuggestion(for: event, rules: settings.standingRules),
+            guard let match = standingSuggestion(for: event, rules: settings.standingRules,
+                                                 choices: standingChoices),
                   event.start >= workStart else { return nil }
             return StandingSuggestion(id: "suggest-" + event.id, event: event,
                                       target: match.target, rule: match.rule,
+                                      isManual: match.isManual,
                                       leadMinutes: settings.standingLeadMinutes)
         }
 
@@ -122,19 +141,25 @@ public enum Planner {
 
         // Meetings
         for e in relevant.sorted(by: { $0.start < $1.start }) {
-            let match = standingSuggestion(for: e, rules: settings.standingRules)
+            let match = standingSuggestion(for: e, rules: settings.standingRules,
+                                           choices: standingChoices)
             let chip: String
             let style: String
             if let match {
                 chip = match.target.title
                 style = "accent"
+            } else if standingChoices[e.id] == .sitting {
+                // Only stored when a rule would have had you standing.
+                chip = StandingChoice.sitting.title
+                style = "plain"
             } else {
                 chip = "Busy"
                 style = "plain"
             }
             let detail = e.attendeeCount.map { "\($0) people" } ?? ""
             timeline.append(PlanItem(id: "meet-" + e.id, kind: .meeting, start: e.start, end: e.end,
-                                     title: e.title, detail: detail, chip: chip, chipStyle: style))
+                                     title: e.title, detail: detail, chip: chip, chipStyle: style,
+                                     eventID: e.id))
         }
 
         // Lunch is placed first: when it shares a gap with the generic break
@@ -145,23 +170,26 @@ public enum Planner {
             return TimeRange(start: start, end: end)
         }
 
-        // Break opportunities: one per qualifying gap, plus one after long blocks.
+        // Break slots: one where each break is expected to come due, so the
+        // plan shows the day the engine will actually run.
         let blocks = longBlocks(in: relevant, block: settings.longMeetingMinutes,
                                 run: settings.backToBackMinutes)
-        for gap in gaps where gap.minutes >= 5 {
-            let length = gap.minutes >= 30 ? 30 : 5
-            let start = gap.start
-            let end = start.adding(minutes: min(length, gap.minutes))
-            // The lunch card is the better suggestion for that slot.
-            if let lunchItem, start < lunchItem.end, lunchItem.start < end { continue }
+        let slots = breakSlots(window: window, gaps: gaps, lunch: lunchItem, blocks: blocks,
+                               interval: BreakEngine.interval(settings, health: HealthSnapshot()))
+        for (index, slot) in slots.enumerated() {
+            let start = slot.start
+            let room = TimeRange.minutesBetween(start, slot.gap.end)
+            let next = index + 1 < slots.count ? slots[index + 1].start : slot.gap.end
             var item = PlanItem(id: "break-\(Int(start.timeIntervalSince1970))",
-                                kind: .breakOpportunity, start: start, end: end,
-                                title: length >= 30 ? "Standing block or walk" : "Movement break",
-                                detail: "Suggested · confirm to count", chip: "Break", chipStyle: "plain")
-            // The block that ended immediately before this gap, not the last
+                                kind: .breakOpportunity, start: start,
+                                end: start.adding(minutes: min(5, room)),
+                                title: room < 5 ? "Micro-break" : "Movement break",
+                                detail: "Suggested · confirm to count", chip: "Break", chipStyle: "plain",
+                                gapEnd: slot.gap.end, until: min(next, slot.gap.end))
+            // The block that ended immediately before this slot, not the last
             // long block anywhere in the day.
-            if let block = blocks.filter({ $0.end <= gap.start }).max(by: { $0.end < $1.end }),
-               gap.start.timeIntervalSince(block.end) < 60 {
+            if let block = blocks.filter({ $0.end <= start }).max(by: { $0.end < $1.end }),
+               start.timeIntervalSince(block.end) < 60 {
                 item.title = "Break after a long block"
                 item.detail = "\(block.minutes) min of calls"
                 item.chip = "After long block"
@@ -211,6 +239,40 @@ public enum Planner {
                        lunchGap: lunchGap,
                        standingSuggestions: suggestions,
                        timeline: timeline)
+    }
+
+    /// Where breaks are expected to land. The first comes one interval after
+    /// the day starts and each next one an interval after the last. A break
+    /// that falls due during a meeting waits for the gap after it, the end of
+    /// a long block asks for one straight away, and lunch counts as a break.
+    public static func breakSlots(window: TimeRange, gaps: [TimeRange], lunch: TimeRange?,
+                                  blocks: [TimeRange], interval: Int) -> [(start: Date, gap: TimeRange)] {
+        let step = max(20, interval)
+        let sortedGaps = gaps.sorted { $0.start < $1.start }
+        var slots: [(start: Date, gap: TimeRange)] = []
+        var cursor = window.start
+        var lunchAhead = lunch
+        // A day cannot hold more breaks than this; the bound only guards
+        // against a loop that fails to advance.
+        for _ in 0..<96 {
+            var due = cursor.adding(minutes: step)
+            if let blockEnd = blocks.map(\.end).filter({ $0 > cursor && $0 < due }).min() {
+                due = blockEnd
+            }
+            guard due < window.end,
+                  let gap = sortedGaps.first(where: {
+                      $0.end > due && TimeRange.minutesBetween(max(due, $0.start), $0.end) >= 2
+                  }) else { break }
+            let start = max(due, gap.start)
+            if let meal = lunchAhead, start.adding(minutes: 5) > meal.start {
+                lunchAhead = nil
+                cursor = max(cursor, meal.end)
+                continue
+            }
+            slots.append((start, gap))
+            cursor = start.adding(minutes: 5)
+        }
+        return slots
     }
 
     /// Long runs of actual meetings, not focus blocks or a school run. The

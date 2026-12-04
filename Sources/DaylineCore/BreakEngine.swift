@@ -94,6 +94,11 @@ public enum BreakReason: Equatable, Sendable {
     case stressHigh(Int)
     case lowEnergy(Int)
     case lowSleep(Int)
+    /// An activity the user set a target for is behind its pace. Carries the
+    /// sentence for the card, such as "Mat mobility is behind, 0 of 1 today".
+    case activityTarget(String)
+    /// The user picked this exercise for the slot in today's plan.
+    case pinned
     case none
 
     /// True for the reasons a measurement or the lunch window set. A
@@ -102,7 +107,8 @@ public enum BreakReason: Equatable, Sendable {
     public var outranksEarlierAdvice: Bool {
         switch self {
         case .stressHigh, .lowEnergy, .lowSleep, .lunchWindow: return true
-        case .seated, .afterLongBlock, .standingBehind, .none: return false
+        case .seated, .afterLongBlock, .standingBehind, .activityTarget, .pinned, .none:
+            return false
         }
     }
 }
@@ -137,7 +143,53 @@ public struct BreakDecision: Equatable, Sendable {
     public var planWhy: String?
     /// The plan item the exercise came from, recorded on a started break.
     public var planItemID: String?
+    /// True when the exercise is the user's own pick for this slot.
+    public var isPinned: Bool = false
+    /// Set when the break count moved the timing of the next break.
+    public var paceNote: String?
 
+}
+
+// MARK: - Break pace
+
+/// How today's break count compares with the share of the day that has passed.
+public struct BreakPace: Equatable, Sendable {
+    public enum Standing: Sendable { case behind, onPace, ahead }
+
+    public var done: Int
+    public var target: Int
+    /// The share of today's work hours that has passed, 0 to 1.
+    public var share: Double
+
+    public init(done: Int, target: Int, share: Double) {
+        self.done = max(0, done)
+        self.target = max(0, target)
+        self.share = max(0, min(1, share))
+    }
+
+    public var expected: Double { Double(target) * share }
+
+    /// A whole break behind or ahead moves the interval. Less than that is
+    /// noise: two breaks by midday against a target of six is on pace.
+    public var standing: Standing {
+        guard target > 0 else { return .onPace }
+        if done >= target { return .ahead }
+        let gap = expected - Double(done)
+        if gap >= 1 { return .behind }
+        if gap <= -1 { return .ahead }
+        return .onPace
+    }
+
+    /// The sentence for the card when pacing moved the next break.
+    public var note: String? {
+        switch standing {
+        case .behind: return "Behind on breaks, \(done) of \(target), so the next one comes sooner"
+        case .ahead:
+            return done >= target ? "Break target met, so the next one can wait"
+                : "Ahead on breaks, \(done) of \(target), so the next one can wait"
+        case .onPace: return nil
+        }
+    }
 }
 
 // MARK: - Exercise record
@@ -156,13 +208,17 @@ public struct ExerciseHistory: Equatable, Sendable {
     public var turnedDown: Set<String>
     /// The part of `turnedDown` skipped as "Already moved".
     public var alreadyMoved: Set<String>
+    /// Sessions finished today that count toward the break target.
+    public var breaksToday: Int
 
     public init(doneToday: [String: Int] = [:], lastDone: [String: Date] = [:],
-                turnedDown: Set<String> = [], alreadyMoved: Set<String> = []) {
+                turnedDown: Set<String> = [], alreadyMoved: Set<String> = [],
+                breaksToday: Int = 0) {
         self.doneToday = doneToday
         self.lastDone = lastDone
         self.turnedDown = turnedDown
         self.alreadyMoved = alreadyMoved
+        self.breaksToday = breaksToday
     }
 
     public static let none = ExerciseHistory()
@@ -184,6 +240,7 @@ public struct ExerciseHistory: Equatable, Sendable {
                 }
                 if event.dayKey == todayKey {
                     doneToday[event.exerciseID, default: 0] += 1
+                    if event.kind.countsAsBreak { breaksToday += 1 }
                 }
             case .skipped:
                 guard event.dayKey == todayKey else { continue }
@@ -217,10 +274,12 @@ public enum BreakEngine {
 
     /// `habits` and `at` are optional context: in an hour the user usually
     /// skips as busy, the interval stretches to its upper end. A measurement
-    /// that asks for more movement still wins.
+    /// that asks for more movement still wins. `pace` moves the interval to
+    /// the short end when the break count is behind and to the long end when
+    /// it is ahead, and never outside the range the user set.
     public static func interval(_ settings: AppSettings, health: HealthSnapshot,
                                 habits: BreakHabits = .none, at date: Date? = nil,
-                                calendar: Calendar = .current) -> Int {
+                                calendar: Calendar = .current, pace: BreakPace? = nil) -> Int {
         let lo = max(20, min(settings.moveIntervalMin, settings.moveIntervalMax))
         let hi = max(lo, settings.moveIntervalMax)
         if let stress = health.stress, stress >= settings.garmin.stressHigh + 15 { return lo }
@@ -229,10 +288,13 @@ public enum BreakEngine {
         if settings.adaptToHabits, let date, habits.isBusyHour(at: date, calendar: calendar) {
             return hi
         }
+        let standing = settings.paceBreaks ? (pace?.standing ?? .onPace) : .onPace
+        if standing == .behind { return lo }
         if let sleep = health.sleepScore, settings.garmin.useSleepAndHRV, sleep >= 85,
            let battery = health.bodyBattery, battery >= 60 {
             return hi
         }
+        if standing == .ahead { return hi }
         return (lo + hi) / 2
     }
 
@@ -243,6 +305,8 @@ public enum BreakEngine {
                               breakPlan: BreakPlan? = nil,
                               habits: BreakHabits = .none,
                               history: ExerciseHistory = .none,
+                              targets: [ActivityProgress] = [],
+                              pins: [BreakPin] = [],
                               health: HealthSnapshot,
                               media: MediaState,
                               activeBreak: Bool,
@@ -259,7 +323,7 @@ public enum BreakEngine {
         let workRange = plan.map { TimeRange(start: $0.workStart, end: $0.workEnd) }
             ?? settings.workRange(for: now, calendar: calendar)
         let configuredOff = settings.isConfiguredOffDay(now, calendar: calendar)
-        let targets = day?.targets ?? settings.targets
+        let dayTargets = day?.targets ?? settings.targets
 
         func base(_ phase: EnginePhase) -> BreakDecision {
             BreakDecision(phase: phase, isDue: false, dueAt: nil, step: .none,
@@ -271,7 +335,7 @@ public enum BreakEngine {
                           waitingForMeeting: nil, gapMinutes: nil, gapEnd: nil,
                           microBreak: false, suggestedStandingCall: nil,
                           menuLabel: "", why: "", seatedMinutes: day?.seatedMinutes ?? 0,
-                          dayTargets: targets)
+                          dayTargets: dayTargets)
         }
 
         // A configured day off suppresses auto-start and prompts, but an
@@ -408,8 +472,16 @@ public enum BreakEngine {
             }
         }
 
+        let pace = BreakPace(done: history.breaksToday, target: day.targets.breaks,
+                             share: ActivityTargets.dayPace(now: now, settings: settings,
+                                                            calendar: calendar))
         let seatedInterval = interval(settings, health: health, habits: habits, at: now,
-                                      calendar: calendar)
+                                      calendar: calendar, pace: pace)
+        // Say so only when pacing is what moved the break.
+        if seatedInterval != interval(settings, health: health, habits: habits, at: now,
+                                      calendar: calendar) {
+            decision.paceNote = pace.note
+        }
 
         var dueAt: Date?
         var reason: BreakReason = .none
@@ -451,8 +523,17 @@ public enum BreakEngine {
         // early" starts it. At due time the health rules get another look.
         // The plan steps past anything held back, so a walk planned in the
         // morning does not block the gap once the moved goal is met.
-        let held = heldBack(day: day, settings: settings, health: health, history: history)
+        let held = heldBack(day: day, settings: settings, health: health, history: history,
+                            targets: targets)
         func preview(for date: Date) {
+            if let pin = BreakPin.current(pins, at: date),
+               let exercise = ExerciseLibrary.available(settings: settings)
+                .first(where: { $0.id == pin.exerciseID && $0.kind != .lunch }) {
+                decision.exercise = exercise
+                decision.kind = exercise.kind
+                decision.isPinned = true
+                return
+            }
             guard let item = BreakPlanBuilder.item(for: date, plan: planInUse,
                                                    gaps: plan?.freeGaps ?? [],
                                                    settings: settings, now: now,
@@ -469,6 +550,7 @@ public enum BreakEngine {
         guard let due = dueAt else {
             let minutesLeft = max(0, seatedInterval - day.seatedMinutes)
             decision.why = "Sitting \(day.seatedMinutes) min. Next break in \(minutesLeft) min."
+                + (decision.paceNote.map { " \($0)." } ?? "")
             decision.menuLabel = "\(minutesLeft)m"
             decision.reason = .seated(day.seatedMinutes)
             // No deadline yet, but the seated timer says when one will come.
@@ -514,6 +596,7 @@ public enum BreakEngine {
             let seconds = Int(due.timeIntervalSince(now))
             decision.menuLabel = "\(max(1, Int(ceil(Double(seconds) / 60.0))))m"
             decision.why = "Next break \(Fmt.time.string(from: due))."
+                + (decision.paceNote.map { " \($0)." } ?? "")
             preview(for: due)
             return decision
         }
@@ -526,14 +609,17 @@ public enum BreakEngine {
         let choice = chooseExercise(now: now, day: day, settings: settings, health: health,
                                     gapMinutes: gapMinutes, lunchDue: lunchDue,
                                     planPreference: planPreference, habits: habits,
-                                    history: history)
+                                    history: history, targets: targets,
+                                    pinned: BreakPin.current(pins, at: now))
         decision.exercise = choice.exercise
         decision.kind = choice.exercise?.kind
         decision.isPlanned = choice.planItem != nil
         decision.planWhy = choice.planItem?.why
         decision.planItemID = choice.planItem?.id
+        decision.isPinned = choice.reason == .pinned
         switch choice.reason {
-        case .stressHigh, .lowEnergy, .lowSleep, .standingBehind, .lunchWindow:
+        case .stressHigh, .lowEnergy, .lowSleep, .standingBehind, .lunchWindow, .activityTarget,
+             .pinned:
             decision.reason = choice.reason
         default:
             decision.reason = reason
@@ -568,9 +654,11 @@ public enum BreakEngine {
     /// turned down today, a standing or walking block once the moved-minutes
     /// goal is met or after "already moved" on one, and hard sets on a
     /// low-energy day. Held back, not removed: when nothing else fits, one of
-    /// these is still offered.
+    /// these is still offered. A block the user set a target for stays on
+    /// offer after the moved goal is met, until that target is met too.
     public static func heldBack(day: WorkDay, settings: AppSettings, health: HealthSnapshot,
-                                history: ExerciseHistory) -> Set<String> {
+                                history: ExerciseHistory,
+                                targets: [ActivityProgress] = []) -> Set<String> {
         let candidates = ExerciseLibrary.available(settings: settings)
         let movedBlocks = candidates.filter { isMovedBlock($0, settings: settings) }
         let goalMet = day.standingMinutes >= day.targets.standingMinutes
@@ -581,7 +669,13 @@ public enum BreakEngine {
             if history.turnedDownToday(exercise) { held.insert(exercise.id) }
             if lowEnergy && exercise.intensity >= 3 { held.insert(exercise.id) }
         }
-        if goalMet || saidMoved { held.formUnion(movedBlocks.map(\.id)) }
+        if saidMoved {
+            held.formUnion(movedBlocks.map(\.id))
+        } else if goalMet {
+            let wanted = Set(targets.filter { !$0.isMet }.map(\.id))
+            held.formUnion(movedBlocks.filter { !wanted.contains(ActivityTargets.key(for: $0)) }
+                .map(\.id))
+        }
         return held
     }
 
@@ -590,7 +684,7 @@ public enum BreakEngine {
     /// suggested once it is reached.
     static func isMovedBlock(_ exercise: ExerciseDef, settings: AppSettings) -> Bool {
         switch exercise.kind {
-        case .standingBlock, .walkingPad:
+        case .standingBlock, .walkingPad, .outdoorWalk:
             return true
         case .custom:
             return settings.customEquipment.contains {
@@ -619,10 +713,10 @@ public enum BreakEngine {
     /// low-energy day; otherwise it comes from a call rule or the plan.
     static func baseOrder(lowEnergy: Bool) -> [BreakKind] {
         lowEnergy
-            ? [.walkingPad, .matMobility, .standUpStretch, .boxBreathing, .custom,
-               .balanceBoard, .gripSets, .squats]
+            ? [.walkingPad, .outdoorWalk, .matMobility, .standUpStretch, .boxBreathing, .eyeRest,
+               .water, .custom, .balanceBoard, .gripSets, .squats]
             : [.squats, .gripSets, .balanceBoard, .custom, .standUpStretch, .boxBreathing,
-               .matMobility]
+               .matMobility, .water, .eyeRest, .outdoorWalk]
     }
 
     public static func chooseExercise(now: Date, day: WorkDay, settings: AppSettings,
@@ -630,7 +724,9 @@ public enum BreakEngine {
                                       lunchDue: Bool,
                                       planPreference: BreakPlanItem? = nil,
                                       habits: BreakHabits = .none,
-                                      history: ExerciseHistory = .none) -> Choice {
+                                      history: ExerciseHistory = .none,
+                                      targets: [ActivityProgress] = [],
+                                      pinned: BreakPin? = nil) -> Choice {
         // Habits only reorder the choices that are a matter of taste. Lunch,
         // stress and the standing target are decided by what was measured.
         let habits = settings.adaptToHabits ? habits : .none
@@ -655,9 +751,19 @@ public enum BreakEngine {
             return Choice(exercise: nil, reason: .none, microBreak: false)
         }
 
+        // The user's own pick for this slot. Lunch and high stress were
+        // decided above; everything else gives way, including what is held
+        // back, because this choice was made by hand for this break.
+        if let pinned,
+           let ex = candidates.first(where: { $0.id == pinned.exerciseID && $0.kind != .lunch }),
+           ex.minutesLow <= gap {
+            return Choice(exercise: ex, reason: .pinned, microBreak: false)
+        }
+
         let lowReason = lowEnergyReason(settings: settings, health: health)
         let seated = BreakReason.seated(day.seatedMinutes)
-        let held = heldBack(day: day, settings: settings, health: health, history: history)
+        let held = heldBack(day: day, settings: settings, health: health, history: history,
+                            targets: targets)
 
         // The plan's pick stands unless it is held back: a hard set on a
         // low-energy day, something turned down today, or a walk after the
@@ -681,10 +787,20 @@ public enum BreakEngine {
         // done least today, then what was done longest ago, so an exercise
         // that has never been done comes up instead of the same two repeating.
         let order = baseOrder(lowEnergy: lowReason != nil)
+        // A target that is behind its pace comes before the rotation and
+        // before learned habits: the user asked for it. The further behind,
+        // the earlier. Lunch and breathing have goals of their own.
+        var owedByKey: [String: ActivityProgress] = [:]
+        for progress in targets where progress.isBehind { owedByKey[progress.id] = progress }
+        func owed(_ ex: ExerciseDef) -> ActivityProgress? {
+            ActivityTargets.hasOwnGoal(ex.kind) ? nil : owedByKey[ActivityTargets.key(for: ex)]
+        }
         func rank(_ ex: ExerciseDef) -> [Int] {
             let repeated = ex.id == day.lastExerciseID ? 2
                 : (ex.kind == day.lastBreakKind && ex.kind != .custom ? 1 : 0)
+            let pull = owed(ex).map { -1 - Int(($0.shortfall * 1000).rounded()) } ?? 0
             return [held.contains(ex.id) ? 1 : 0,
+                    pull,
                     habits.isAvoided(ex.kind) ? 1 : 0,
                     repeated,
                     history.doneToday[ex.id] ?? 0,
@@ -692,12 +808,19 @@ public enum BreakEngine {
                     order.firstIndex(of: ex.kind) ?? order.count,
                     ex.minutesLow]
         }
-        let pool = candidates.filter { order.contains($0.kind) && $0.minutesLow <= gap }
+        // A targeted block joins the pool even though blocks are otherwise
+        // left to call rules: a walking-pad target has to be reachable.
+        let pool = candidates.filter {
+            (order.contains($0.kind) || owed($0) != nil) && $0.kind != .lunch && $0.minutesLow <= gap
+        }
         let ranked = pool.map { (rank($0), $0) }.sorted {
             $0.0 == $1.0 ? $0.1.id < $1.1.id : $0.0.lexicographicallyPrecedes($1.0)
         }
         if let ex = ranked.first?.1 {
-            return Choice(exercise: ex, reason: lowReason ?? seated, microBreak: gap < 5)
+            let wanted: BreakReason? = held.contains(ex.id) ? nil : owed(ex).map {
+                .activityTarget("\($0.title) is behind, \($0.summary)")
+            }
+            return Choice(exercise: ex, reason: lowReason ?? wanted ?? seated, microBreak: gap < 5)
         }
         if let ex = candidates.filter({ $0.kind != .lunch }).min(by: { $0.minutesLow < $1.minutesLow }) {
             return Choice(exercise: ex, reason: seated, microBreak: gap < 5)
@@ -723,6 +846,10 @@ public enum BreakEngine {
             parts.append("Sleep score \(value)")
         case .seated(let minutes):
             parts.append("\(max(minutes, 0)) min seated")
+        case .activityTarget(let sentence):
+            parts.append(sentence)
+        case .pinned:
+            parts.append("Your pick for this break")
         case .none:
             break
         }

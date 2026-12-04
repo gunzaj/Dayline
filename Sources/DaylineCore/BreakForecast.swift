@@ -1,0 +1,148 @@
+import Foundation
+
+/// What a break slot in today's plan is likely to be.
+public struct SlotForecast: Hashable, Sendable {
+    public enum Source: Hashable, Sendable {
+        /// The user's own pick for the slot.
+        case pinned
+        /// From today's AI plan, with its sentence.
+        case plan(String)
+        /// An activity that is behind its target, with the sentence for it.
+        case target(String)
+        /// A gentle pick for a low-energy day.
+        case gentle
+        /// The ordinary rotation.
+        case rotation
+    }
+
+    public var slotID: String
+    public var exercise: ExerciseDef
+    public var minutes: Int
+    public var source: Source
+
+    /// One line under the slot's title.
+    public var note: String {
+        switch source {
+        case .pinned: return "Your pick"
+        case .plan(let why): return why.isEmpty ? "From today's AI plan" : why
+        case .target(let sentence): return sentence
+        case .gentle: return "Likely pick · gentle, because energy is low"
+        case .rotation: return "Likely pick · changes with stress, energy and what you skip"
+        }
+    }
+}
+
+/// Runs the engine's choice forward through the rest of today's break slots.
+/// It is a forecast: the real pick is made when the break comes due, with the
+/// stress and Body Battery of that moment.
+public enum BreakForecast {
+
+    public static func slots(in plan: DayPlan) -> [PlanItem] {
+        plan.timeline.filter { $0.kind == .breakOpportunity }.sorted { $0.start < $1.start }
+    }
+
+    /// Minutes a break starting in this slot has, from `now` if the slot is
+    /// already running.
+    public static func room(in slot: PlanItem, now: Date) -> Int {
+        TimeRange.minutesBetween(max(slot.start, now), slot.gapEnd ?? slot.end)
+    }
+
+    /// `events` should cover the last two weeks: the rotation and the weekly
+    /// targets both read them. Each simulated pick is added to the record
+    /// before the next slot is chosen, so the plan shows a mix.
+    public static func picks(plan: DayPlan, day: WorkDay?, settings: AppSettings,
+                             events: [BreakEvent], health: HealthSnapshot,
+                             habits: BreakHabits = .none, breakPlan: BreakPlan? = nil,
+                             pins: [BreakPin] = [], offDays: Set<String> = [],
+                             now: Date, calendar: Calendar = .current) -> [String: SlotForecast] {
+        let key = DayKey.make(plan.workStart, calendar: calendar)
+        if let day, day.end != nil || day.isOff { return [:] }
+        var simDay = day ?? WorkDay(dayKey: key, date: plan.workStart, targets: settings.targets)
+        var simEvents = events
+        var simPlan = settings.ai.applyBreakPlan
+            ? breakPlan.flatMap { BreakPlanBuilder.isCurrent($0, settings: settings, now: now) ? $0 : nil }
+            : nil
+        var freePins = pins.filter { $0.dayKey == key }
+        let week = Set(ActivityTargets.weekKeys(containing: plan.workStart, calendar: calendar))
+        var picks: [String: SlotForecast] = [:]
+
+        for slot in slots(in: plan) where (slot.until ?? slot.end) > now {
+            let at = max(slot.start, now)
+            let room = room(in: slot, now: now)
+            guard room >= 2 else { continue }
+            // Stress is a reading of this moment. Body Battery and last
+            // night's sleep say something about the whole day.
+            var slotHealth = health
+            if at.timeIntervalSince(now) > 15 * 60 { slotHealth.stress = nil }
+            let history = ExerciseHistory(events: simEvents, todayKey: key)
+            let targets = ActivityTargets.progress(targets: simDay.targets.activities,
+                                                   events: simEvents.filter { week.contains($0.dayKey) },
+                                                   now: at, settings: settings, offDays: offDays,
+                                                   calendar: calendar)
+            let held = BreakEngine.heldBack(day: simDay, settings: settings, health: slotHealth,
+                                            history: history, targets: targets)
+            let preference = BreakPlanBuilder.item(for: at, plan: simPlan, gaps: plan.freeGaps,
+                                                   settings: settings, now: now, excluding: held)
+            let pin = freePins.first { $0.start == slot.start } ?? BreakPin.current(freePins, at: at)
+            let choice = BreakEngine.chooseExercise(now: at, day: simDay, settings: settings,
+                                                    health: slotHealth, gapMinutes: room,
+                                                    lunchDue: false, planPreference: preference,
+                                                    habits: habits, history: history,
+                                                    targets: targets, pinned: pin)
+            guard let exercise = choice.exercise else { continue }
+            let minutes = exercise.minutes(for: room)
+            let source: SlotForecast.Source
+            switch choice.reason {
+            case .pinned: source = .pinned
+            case .activityTarget(let sentence): source = .target(sentence)
+            case .lowEnergy, .lowSleep: source = choice.planItem.map { .plan($0.why) } ?? .gentle
+            default: source = choice.planItem.map { .plan($0.why) } ?? .rotation
+            }
+            picks[slot.id] = SlotForecast(slotID: slot.id, exercise: exercise, minutes: minutes,
+                                          source: source)
+
+            // Carry the pick forward as if it had been done.
+            let custom = settings.customEquipment.first { $0.exerciseID == exercise.id }
+            simEvents.append(BreakEvent(id: "forecast-" + slot.id, dayKey: key, exerciseID: exercise.id,
+                                        kind: exercise.kind, plannedAt: at, startedAt: at,
+                                        endedAt: at.adding(minutes: minutes), outcome: .done,
+                                        minutes: minutes,
+                                        title: exercise.kind == .custom ? exercise.name : nil,
+                                        countsAsStanding: custom?.countsAsStanding))
+            BreakAccount.rebuild(day: &simDay, breaks: simEvents.filter { $0.dayKey == key })
+            simDay.lastExerciseID = exercise.id
+            simDay.lastBreakKind = exercise.kind
+            simDay.seatedMinutes = 0
+            if choice.reason == .pinned, let pin { freePins.removeAll { $0.id == pin.id } }
+            if let used = choice.planItem?.id { simPlan?.usedItemIDs.append(used) }
+        }
+        return picks
+    }
+
+    /// What can be pinned to a slot: everything available that fits the time
+    /// the slot still has. Lunch has its own card.
+    public static func options(for slot: PlanItem, settings: AppSettings, now: Date) -> [ExerciseDef] {
+        let room = room(in: slot, now: now)
+        return ExerciseLibrary.available(settings: settings)
+            .filter { $0.kind != .lunch && $0.minutesLow <= room }
+    }
+
+    /// The break that was taken or skipped in a slot, for a slot that has
+    /// passed. Standing calls and lunch are not breaks from a slot.
+    public static func record(for slot: PlanItem, events: [BreakEvent]) -> BreakEvent? {
+        let from = slot.start.adding(minutes: -BreakPin.leadMinutes)
+        let until = slot.until ?? slot.end
+        return events
+            .filter { event in
+                guard event.kind != .lunch, event.sourceEventID == nil,
+                      event.outcome == .done || event.outcome == .skipped else { return false }
+                let at = event.startedAt ?? event.plannedAt
+                return at >= from && at < until
+            }
+            .min { lhs, rhs in
+                // A finished break says more about the slot than a skip.
+                if (lhs.outcome == .done) != (rhs.outcome == .done) { return lhs.outcome == .done }
+                return (lhs.startedAt ?? lhs.plannedAt) < (rhs.startedAt ?? rhs.plannedAt)
+            }
+    }
+}

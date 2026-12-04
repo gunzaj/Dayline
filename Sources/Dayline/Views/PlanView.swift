@@ -18,6 +18,7 @@ struct PlanView: View {
             VStack(alignment: .leading, spacing: 16) {
                 header
                 if let plan {
+                    feasibilityCard
                     morningStats(plan)
                     intensityLine(plan)
                     timelineSection(plan)
@@ -60,6 +61,32 @@ struct PlanView: View {
                 }
                 Button("Refresh") { model.refreshCalendar(force: true) }
                     .buttonStyle(LinkButtonStyle())
+            }
+        }
+    }
+
+    /// Whether the rest of today can reach the targets. One quiet line when
+    /// it can, the concerns and what to do about them when it cannot.
+    @ViewBuilder
+    private var feasibilityCard: some View {
+        if let report = model.feasibility {
+            let concerns = report.concerns
+            if concerns.isEmpty {
+                HStack(spacing: 8) {
+                    Chip(text: report.headline, style: .calm, symbol: "checkmark")
+                    Text(report.lines.map(\.text).joined(separator: " "))
+                        .font(.system(size: 11.5)).foregroundStyle(DL.muted)
+                        .lineLimit(2)
+                    Spacer()
+                }
+            } else {
+                let calls = report.standFor.count
+                NoticeCard(title: report.headline,
+                           message: concerns.map(\.text).joined(separator: "\n"),
+                           action: calls > 0 && report.standTarget != nil
+                               ? ("Stand for \(calls == 1 ? "this call" : "these \(calls) calls")",
+                                  { model.standForSuggestedCalls() })
+                               : nil)
             }
         }
     }
@@ -122,10 +149,19 @@ struct PlanView: View {
             }
             VStack(spacing: 0) {
                 let focusID = focusItemID(plan)
+                let forecast = model.breakForecast
+                let todays = model.state.breaks(on: dayKey)
                 ForEach(Array(plan.timeline.enumerated()), id: \.element.id) { index, item in
+                    let isSlot = item.kind == .breakOpportunity
+                    // A break slot stays open until the next one takes over,
+                    // so a break that is a few minutes late is not "past".
+                    let slotEnd = isSlot ? (item.until ?? item.end) : item.end
                     let current = item.start <= model.now && item.end > model.now
-                    let past = item.end <= model.now
+                    let past = slotEnd <= model.now
                     let focused = item.id == focusID
+                    let pick = isSlot ? forecast[item.id] : nil
+                    let taken = isSlot && item.start <= model.now
+                        ? BreakForecast.record(for: item, events: todays) : nil
                     HStack(alignment: .top, spacing: 10) {
                         VStack(alignment: .trailing, spacing: 1) {
                             Text(Fmt.time.string(from: item.start))
@@ -155,7 +191,7 @@ struct PlanView: View {
 
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
-                                Text(item.title)
+                                Text(slotTitle(item, pick: pick, taken: taken))
                                     .font(.system(size: 12.5, weight: focused ? .semibold : .regular))
                                     .foregroundStyle(past ? DL.muted : (focused ? DL.ink : DL.ink.opacity(0.92)))
                                 if current {
@@ -166,12 +202,25 @@ struct PlanView: View {
                                     Chip(text: "Done", style: .plain)
                                 }
                                 Spacer()
-                                if !item.chip.isEmpty {
-                                    Chip(text: item.chip, style: chipStyle(item.chipStyle))
+                                if let eventID = item.eventID, item.kind == .meeting,
+                                   canEditStanding(eventID: eventID, end: item.end) {
+                                    standingMenu(eventID: eventID, title: item.title) {
+                                        Chip(text: item.chip, style: chipStyle(item.chipStyle),
+                                             trailingSymbol: "chevron.down")
+                                    }
+                                } else if let taken {
+                                    Chip(text: taken.outcome == .done ? "Taken" : "Skipped",
+                                         style: taken.outcome == .done ? .calm : .plain)
+                                } else if isSlot, !past, day?.end == nil {
+                                    slotMenu(item, pick: pick)
+                                } else if !item.chip.isEmpty {
+                                    Chip(text: isSlot && past ? "Passed" : item.chip,
+                                         style: chipStyle(item.chipStyle))
                                 }
                             }
-                            if !item.detail.isEmpty {
-                                Text(item.detail)
+                            let detail = slotDetail(item, pick: pick, taken: taken)
+                            if !detail.isEmpty {
+                                Text(detail)
                                     .font(.system(size: 10.5))
                                     .foregroundStyle(DL.muted)
                             }
@@ -196,6 +245,60 @@ struct PlanView: View {
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
         }
+    }
+
+    // MARK: Break slots
+
+    /// A slot is named after what was done in it, or what is likely to be.
+    private func slotTitle(_ item: PlanItem, pick: SlotForecast?, taken: BreakEvent?) -> String {
+        if let taken {
+            return taken.outcome == .done ? "\(taken.displayTitle) · \(taken.minutes) min"
+                : taken.displayTitle
+        }
+        if let pick { return "\(pick.exercise.name) · \(pick.minutes) min" }
+        return item.title
+    }
+
+    private func slotDetail(_ item: PlanItem, pick: SlotForecast?, taken: BreakEvent?) -> String {
+        guard item.kind == .breakOpportunity else { return item.detail }
+        if let taken {
+            return taken.outcome == .done ? "Done" : (taken.skipReason?.label ?? "Skipped")
+        }
+        guard let pick else { return item.detail }
+        // The long-block line says why the slot is here; keep it in front.
+        return item.chip == "After long block" ? "\(item.detail) · \(pick.note)" : pick.note
+    }
+
+    /// The chip as a menu: which exercise this break should be. Only what
+    /// fits the time the slot has is offered.
+    private func slotMenu(_ item: PlanItem, pick: SlotForecast?) -> some View {
+        let pinned = model.state.breakPins(on: dayKey).first { $0.start == item.start }
+        let options = BreakForecast.options(for: item, settings: model.settings, now: model.now)
+        let time = Fmt.time.string(from: item.start)
+        return Menu {
+            ForEach(options) { exercise in
+                Toggle("\(exercise.name) · \(exercise.minutes(for: BreakForecast.room(in: item, now: model.now))) min",
+                       isOn: Binding(
+                        get: { pinned?.exerciseID == exercise.id },
+                        set: { _ in model.setBreakPin(exerciseID: exercise.id, slot: item) }))
+            }
+            if pinned != nil {
+                Divider()
+                Button("Let Dayline choose") { model.setBreakPin(exerciseID: nil, slot: item) }
+            }
+        } label: {
+            Chip(text: pinned != nil ? "Your pick" : (pick == nil ? item.chip : "Change"),
+                 style: pinned != nil ? .accent : .plain,
+                 symbol: pinned != nil ? "pin.fill" : nil,
+                 trailingSymbol: "chevron.down")
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .disabled(options.isEmpty)
+        .help("Pick the exercise for this break. Lunch and high stress still come first.")
+        .accessibilityLabel("Exercise for the \(time) break")
     }
 
     /// The model's morning plan, separate from the timetable so a planned
@@ -391,7 +494,7 @@ struct PlanView: View {
                                 .font(.system(size: 12))
                                 .lineLimit(1)
                             Spacer()
-                            Text(suggestion.rule.summary)
+                            Text(suggestion.isManual ? "Your choice" : (suggestion.rule?.summary ?? ""))
                                 .font(.system(size: 10))
                                 .foregroundStyle(DL.muted)
                             if let status {
@@ -399,7 +502,14 @@ struct PlanView: View {
                             } else if suggestion.isActive(at: model.now) {
                                 Chip(text: "Now · \(suggestion.minutesRemaining(at: model.now)) min left", style: .warn)
                             }
-                            Chip(text: suggestion.target.title, style: .accent)
+                            if canEditStanding(eventID: suggestion.event.id, end: suggestion.event.end) {
+                                standingMenu(eventID: suggestion.event.id, title: suggestion.event.title) {
+                                    Chip(text: suggestion.target.title, style: .accent,
+                                         trailingSymbol: "chevron.down")
+                                }
+                            } else {
+                                Chip(text: suggestion.target.title, style: .accent)
+                            }
                         }
                         .padding(.vertical, 5)
                         if suggestion.id != plan.standingSuggestions.last?.id {
@@ -412,6 +522,59 @@ struct PlanView: View {
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
             }
         }
+    }
+
+    /// A meeting can be moved between desk, pad and sitting until it ends or
+    /// a session for it has been started.
+    private func canEditStanding(eventID: String, end: Date) -> Bool {
+        guard end > model.now else { return false }
+        return !model.state.breaks(on: dayKey).contains { $0.sourceEventID == eventID }
+    }
+
+    /// The chip as a menu: where this one meeting is taken. Equipment that is
+    /// switched off is not offered.
+    private func standingMenu<Label: View>(eventID: String, title: String,
+                                           @ViewBuilder label: () -> Label) -> some View {
+        let override = model.state.standingOverrides[eventID]?.choice
+        let ruled = model.standingRuleTarget(eventID: eventID)
+        // What the row shows now. A rule that says "either" has no single
+        // answer, so nothing is ticked until you pick.
+        let current: StandingChoice? = override ?? {
+            switch ruled {
+            case .some(.desk): return .desk
+            case .some(.pad): return .pad
+            case .some(.either): return nil
+            case .none: return .sitting
+            }
+        }()
+        let options = StandingChoice.allCases.filter { choice in
+            switch choice {
+            case .desk: return model.settings.isEquipmentEnabled(.standingDesk) || current == .desk
+            case .pad: return model.settings.isEquipmentEnabled(.walkingPad) || current == .pad
+            case .sitting: return true
+            }
+        }
+        return Menu {
+            ForEach(options) { choice in
+                Toggle(choice.title, isOn: Binding(
+                    get: { current == choice },
+                    set: { _ in model.setStandingChoice(choice, eventID: eventID) }))
+            }
+            if override != nil {
+                Divider()
+                Button("Use my rules (\(ruled?.title ?? "Sitting"))") {
+                    model.setStandingChoice(nil, eventID: eventID)
+                }
+            }
+        } label: {
+            label()
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Change where you take this meeting. Your rules stay as they are.")
+        .accessibilityLabel("Where to take \(title)")
     }
 
     /// A standing occurrence has one of four states in the plan: waiting,

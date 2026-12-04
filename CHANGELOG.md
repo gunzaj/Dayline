@@ -12,6 +12,73 @@
   session started for the call ends with it, counting the time so far. Your
   calendar is not changed.
 
+### Edit today's plan
+
+- Each meeting in Today's plan has a menu on its chip: take it at the standing
+  desk, on the walking pad, or sitting. The choice applies to that one meeting
+  and wins over your standing rules, which stay as they are. "Use my rules"
+  puts it back. A meeting no rule matched can be picked for standing too.
+- The reminder and the popover card follow the choice. A meeting stays editable
+  until it ends or you start a session for it.
+
+### The mix you want
+
+- Activity targets. Settings → Breaks → Activity targets takes an amount for
+  each activity, in sessions or minutes, per day or per week: mat mobility once
+  a day, grips three times a week, 30 minutes on the walking pad. Whatever is
+  behind for the time of day is suggested first and the card says why. A met
+  target, or one on pace, leaves the rotation alone. Lunch, high stress and
+  anything turned down today still decide first.
+- A walking-pad or standing target makes that block a break of its own when the
+  gap is long enough, and keeps it on offer after the moved-minutes goal is met.
+- The overview lists each target with its progress, and the model behind the AI
+  plan is told what is behind.
+- Summaries → Week has an Activity mix card: sessions, minutes and a count per
+  day for every activity, with weekly targets as progress and daily targets as
+  the days they were met. A past week is judged by the targets it was lived
+  with.
+
+### Break slots you can see and change
+
+- Today's plan shows a slot where each break is expected: one interval after
+  the day starts, then one after another. A break that falls due in a meeting
+  moves to the end of it, and lunch counts as a break. Before, a three-hour gap
+  showed a single "Movement break".
+- Each slot names the exercise the engine is likely to pick, run forward
+  through the day so the plan shows a mix. It is a forecast: stress, Body
+  Battery and what you skip can change it. A passed slot shows what you did.
+- The slot's chip is a menu of the exercises that fit. Pick one and it wins
+  over the rules and the AI plan for that break. Lunch and high stress still
+  come first. "Let Dayline choose" hands the slot back. Pins are for today.
+- The popover's "Up next" names the likely exercise too.
+
+### Can today work?
+
+- A card at the top of Today's plan compares the rest of the calendar with the
+  targets: room for breaks, standing minutes, lunch, and each daily activity
+  target. When the standing goal is out of reach as planned, it names the calls
+  to stand for, longest first, and one click sets them. Your rules and your
+  calendar stay as they are.
+- The overview shows one line, and only when something does not fit.
+
+### Catch-up pacing
+
+- A whole break behind for the time of day, the next one comes at the short end
+  of "Move every". A whole break ahead, or the target met, at the long end.
+  Never outside the range. Stress, Body Battery, sleep and a usually busy hour
+  still decide first. Settings → Breaks → Learning has the switch, and the card
+  says when pacing moved a break.
+
+### Away from the screen, and your own activities
+
+- Three new exercises: Walk outside (10 to 20 minutes, counts in full as moved
+  time), Eye rest and Water refill. They take their turn in the rotation, can
+  be switched off like any exercise, and have `dayline://break/outside`,
+  `/eyes` and `/water` links.
+- An activity you added can have steps, one per line, and an intensity. With
+  steps, a short session shows them as cards. A strong activity is held back on
+  a low-energy day, like squats.
+
 ### Always-on microphones
 
 - Dictation apps that keep the microphone open all day (Hex, Wispr Flow,
@@ -181,10 +248,11 @@
 
 ### Quality
 
-- 667 behavioural checks pass on the release build, including corrupt-store
+- 1,029 behavioural checks pass on the release build, including corrupt-store
   recovery, partial call overlap, DST days, ISO week keys, retry handling,
   heatmap performance budgets, the plan parser, engine precedence, dataset
-  privacy and the scripted transport limits.
+  privacy, the scripted transport limits, activity targets, break slots and
+  pins, feasibility, pacing and the weekly mix.
 - CI builds with warnings as errors and strict concurrency, runs ShellCheck,
   plist and Python syntax checks, watches pushes to `master` on the current
   macOS runner image, and uploads a DMG only after the checks pass.

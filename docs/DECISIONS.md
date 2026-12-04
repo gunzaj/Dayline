@@ -17,7 +17,7 @@ macro plugin. Consequences:
   `@Model` all fail to compile (`external macro implementation ... not found`).
   The app uses `ObservableObject`/`@Published` and one small `ObservableObject`
   per screen instead of `@State`.
-- There is no XCTest, so `Sources/DaylineChecks` is a plain executable with 660
+- There is no XCTest, so `Sources/DaylineChecks` is a plain executable with 1,029
   assertions. `make test` runs it. A GitHub Actions workflow runs the same
   target on macOS.
 - There is no `.xcodeproj`. `scripts/build.sh` compiles with SwiftPM, copies the
@@ -271,6 +271,58 @@ beat.
 fewer, and compares mood, energy, skips or stress. A split needs five days on
 each side and a real gap before it becomes a sentence. The copy says "goes
 with", never "causes".
+
+## Activity targets and pace
+
+The five daily goals say how much to move. They never said what to do, so every
+exercise took an equal turn. A target is an amount per activity, in sessions or
+minutes, per day or per week. It is keyed by kind for built-in exercises, so
+two mat sequences share one target, and by exercise id for the user's own.
+
+The engine does not chase an unmet target all day. It compares progress with
+pace, the share of the workday or work week that has passed, and pulls an
+activity forward only while it is behind. One session of three by Tuesday
+afternoon is on pace and changes nothing. That spreads a weekly target across
+the week without a schedule. The pull sits after "held back" and before learned
+habits in the ranking: a target is the user saying they want it, which outranks
+"you usually turn this down", but not "I turned this down today" and not a hard
+set on a low-energy day.
+
+Targets are a separate list, not a sixth goal. Streaks, the heatmap and "goals
+hit" all assume five fixed goals, and a missed grip session should not break a
+streak. Breathing and lunch keep the targets they had. The targets are copied
+onto each day with the other targets, so the week summary judges a past week by
+what was wanted then.
+
+Break count gets the same pace. A whole break behind moves the interval to the
+short end of the user's range, a whole break ahead to the long end, and never
+outside it. The range is the user's answer to "how often may I be interrupted",
+and catching up is not a reason to overrule it.
+
+## The plan is a forecast
+
+Today's plan used to show one "Movement break" per free gap, so a three-hour gap
+showed one break and the engine delivered three. `Planner.breakSlots` now walks
+the day the way the engine does: one interval after the start, then one after
+each break, waiting out meetings and treating lunch as a break.
+
+`BreakForecast` names each slot by running `chooseExercise` forward, adding each
+pick to the record before choosing the next. Without that, every slot would
+name the same exercise. Stress is dropped for slots more than fifteen minutes
+away, because it is a reading of this moment; Body Battery and sleep are kept.
+The copy says "likely" because the real pick is made when the break comes due.
+
+A pin is stored by the slot's start and holds until the next slot. Real breaks
+drift with the interval, so a break up to twenty minutes early still takes the
+pin. It wins over the AI plan, the rotation and what is held back, because it is
+a choice made by hand for this break. Lunch and high stress are measurements of
+now and still come first; the pin then waits for the next break in its slot.
+
+`Feasibility` reads the same slots. For standing minutes it counts what is
+done, the calls already marked for standing, and standing blocks that fit free
+gaps of half an hour. Only when that falls short does it name more calls,
+longest first. On a light day it says nothing, which is the point: a card that
+always has advice gets ignored.
 
 ## Mood words and drivers
 

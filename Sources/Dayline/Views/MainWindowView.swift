@@ -116,6 +116,7 @@ struct OverviewView: View {
                            title: headline,
                            subtitle: model.decision.why.isEmpty ? nil : model.decision.why)
                 statusCard
+                feasibilityLine
                 HStack(alignment: .top, spacing: 12) {
                     StatCard(value: Fmt.compactDuration(metrics.movedMinutes),
                              label: "standing / walking · target \(Fmt.compactDuration(targets.standingMinutes))",
@@ -131,6 +132,7 @@ struct OverviewView: View {
                     goalsCard(metrics)
                     activitiesCard
                 }
+                activityTargetsCard
                 streaksCard
                 weekCard
             }
@@ -192,6 +194,26 @@ struct OverviewView: View {
         }
     }
 
+    /// Shown only when the calendar and the targets do not fit together, so
+    /// a normal day has nothing extra to read.
+    @ViewBuilder
+    private var feasibilityLine: some View {
+        if let report = model.feasibility, let first = report.concerns.first {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Chip(text: report.headline, style: report.level == .short ? .crit : .warn,
+                     symbol: "exclamationmark.triangle")
+                Text(first.text)
+                    .font(.system(size: 12))
+                    .foregroundStyle(DL.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button("Open plan") { model.openPlan() }
+                    .buttonStyle(LinkButtonStyle())
+                    .fixedSize()
+            }
+        }
+    }
+
     private func goalsCard(_ metrics: DayMetrics) -> some View {
         DlCard {
             VStack(alignment: .leading, spacing: 10) {
@@ -221,6 +243,52 @@ struct OverviewView: View {
             }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    /// What the user asked for of each activity, and where it stands. Behind
+    /// means the engine will suggest it first.
+    private var activityTargetsCard: some View {
+        let progress = model.activityProgress
+        return DlCard {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Eyebrow(text: "Activity targets")
+                    Spacer()
+                    Button(progress.isEmpty ? "Set targets" : "Edit") {
+                        model.openSettings(tab: .breaks)
+                    }
+                    .buttonStyle(LinkButtonStyle())
+                }
+                if progress.isEmpty {
+                    Text("No targets yet. Say how often you want each activity and Dayline suggests whatever is behind first.")
+                        .font(.system(size: 11.5)).foregroundStyle(DL.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                ForEach(progress) { item in
+                    HStack(spacing: 10) {
+                        Image(systemName: item.isMet ? "checkmark.circle.fill"
+                              : ActivityTargets.symbol(for: item.id))
+                            .font(.system(size: 12))
+                            .foregroundStyle(item.isMet ? DL.calm : DL.muted)
+                            .frame(width: 16)
+                        Text(item.title)
+                            .font(.system(size: 12.5))
+                            .frame(width: 150, alignment: .leading)
+                        Meter(progress: item.fraction, tint: item.isMet ? DL.calm : DL.accent)
+                        if item.isBehind {
+                            Chip(text: "Behind", style: .warn)
+                        }
+                        Text(item.summary)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(DL.muted)
+                            .frame(width: 150, alignment: .trailing)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("\(item.title), \(item.summary)")
+                    .accessibilityValue(item.isMet ? "Met" : (item.isBehind ? "Behind" : "On pace"))
+                }
+            }
+        }
     }
 
     private var activitiesCard: some View {

@@ -241,7 +241,7 @@ struct SessionView: View {
         switch session.kind {
         case .standingBlock: return "I'm sitting down"
         case .walkingPad: return "Done walking"
-        case .lunch: return "I'm back"
+        case .lunch, .outdoorWalk: return "I'm back"
         default: return "Done"
         }
     }
@@ -395,7 +395,7 @@ struct SessionView: View {
     private func countdownContent(_ session: BreakSession) -> some View {
         VStack(spacing: 12) {
             HStack(spacing: 10) {
-                Image(systemName: session.kind == .lunch ? "fork.knife" : (session.kind == .walkingPad ? "figure.walk" : "figure.stand"))
+                Image(systemName: session.kind == .custom ? "figure.stand" : session.kind.symbol)
                     .font(.system(size: 22))
                     .foregroundStyle(DL.accentText)
                 VStack(alignment: .leading, spacing: 1) {
@@ -419,7 +419,7 @@ struct SessionView: View {
         switch session.kind {
         case .standingBlock: return "Standing. Let the desk do the work."
         case .walkingPad: return "Easy pace. Keep it comfortable."
-        case .lunch: return "Away from the Mac."
+        case .lunch, .outdoorWalk: return "Away from the Mac."
         default: return "Keep going."
         }
     }
@@ -429,6 +429,7 @@ struct SessionView: View {
         case .standingBlock: return "Shift your weight every minute. Only the time until you confirm the end counts."
         case .walkingPad: return "2 km/h to start. Only the time until you confirm the end counts."
         case .lunch: return "Eat away from the screen. Come back when you are done; the welcome-back check-in follows."
+        case .outdoorWalk: return "Outside, phone in your pocket. Only the time until you confirm the end counts."
         default: return "The timer keeps running if you close this window."
         }
     }

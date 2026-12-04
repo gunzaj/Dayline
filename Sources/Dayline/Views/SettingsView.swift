@@ -20,6 +20,11 @@ final class SettingsUI: ObservableObject {
     @Published var newEquipmentName = ""
     @Published var newEquipmentMinutes = 10
     @Published var newEquipmentStanding = false
+    /// The own activity whose steps and intensity are open for editing.
+    @Published var expandedEquipmentID: String?
+    /// The steps as typed. The stored list drops blank lines, so binding the
+    /// editor to it would swallow every Return.
+    @Published var equipmentStepsDraft = ""
     @Published var confirmSeedDemo = false
     @Published var confirmClearDemo = false
     @Published var confirmRestoreBackup = false
@@ -347,6 +352,9 @@ struct SettingsView: View {
                     ToggleRow(title: "Adapt to what you take and skip",
                               subtitle: "Exercises you keep turning down are suggested last, and breaks are spaced further apart in hours you usually skip as busy. Uses the last four weeks, on this Mac only.",
                               isOn: bind(\.adaptToHabits))
+                    ToggleRow(title: "Catch up on breaks",
+                              subtitle: "Behind on the break target for the time of day, the next break comes at the short end of your range. Ahead or done, at the long end. Never outside the range.",
+                              isOn: bind(\.paceBreaks))
                     if model.settings.adaptToHabits {
                         let notes = model.habits.notes()
                         if notes.isEmpty {
@@ -388,6 +396,8 @@ struct SettingsView: View {
                     }
                 }
             }
+
+            activityTargetsCard
 
             DlCard {
                 VStack(alignment: .leading, spacing: 0) {

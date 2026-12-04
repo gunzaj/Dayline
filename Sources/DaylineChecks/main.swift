@@ -105,6 +105,60 @@ check(plan.timeline.allSatisfy { !$0.id.isEmpty }, "every plan item has an ID")
 check(plan.standingSuggestions.allSatisfy { !$0.id.isEmpty },
       "every standing suggestion has an ID")
 
+// A choice made in the plan wins over the rules, for that occurrence only.
+equal(Planner.standingSuggestion(for: bigSync, rules: settings.standingRules,
+                                 choices: ["b": .pad])?.target, .pad,
+      "a hand-picked walking pad replaces the rule's standing desk")
+check(Planner.standingSuggestion(for: bigSync, rules: settings.standingRules,
+                                 choices: ["b": .pad])?.isManual == true,
+      "a hand-picked target is marked as the user's choice")
+check(Planner.standingSuggestion(for: standup, rules: settings.standingRules,
+                                 choices: ["s": .sitting]) == nil,
+      "choosing to sit removes the suggestion")
+equal(Planner.standingSuggestion(for: workshop, rules: settings.standingRules,
+                                 choices: ["w": .desk])?.target, .desk,
+      "a hand-picked desk adds a suggestion no rule made")
+check(Planner.standingSuggestion(for: workshop, rules: settings.standingRules,
+                                 choices: ["w": .desk])?.rule == nil,
+      "a suggestion no rule made carries no rule")
+equal(Planner.standingSuggestion(for: bigSync, rules: settings.standingRules,
+                                 choices: ["other": .pad])?.target, .desk,
+      "a choice for another meeting changes nothing")
+
+let editedPlan = Planner.plan(events: sampleEvents(), date: day("2026-11-27"), settings: settings,
+                              standingChoices: ["m2": .pad, "m3": .sitting, "m1": .desk],
+                              calendar: cal)!
+equal(editedPlan.timeline.first { $0.eventID == "m2" }?.chip, "Walking pad",
+      "the plan row shows the hand-picked walking pad")
+equal(editedPlan.timeline.first { $0.eventID == "m3" }?.chip, "Sitting",
+      "the plan row shows a meeting moved to sitting")
+equal(editedPlan.timeline.first { $0.eventID == "m1" }?.chip, "Standing desk",
+      "the plan row shows a desk picked for an excluded meeting")
+equal(editedPlan.standingSuggestions.map(\.event.id), ["m1", "m2"],
+      "suggestions follow the edited plan")
+equal(editedPlan.standingSuggestions.first { $0.event.id == "m2" }?.target, .pad,
+      "the edited suggestion targets the walking pad")
+equal(editedPlan.freeGaps, plan.freeGaps, "editing where a meeting is taken leaves the gaps alone")
+check(plan.timeline.filter { $0.kind == .meeting }.allSatisfy { $0.eventID != nil },
+      "every meeting row knows its event")
+check(plan.timeline.filter { $0.kind != .meeting }.allSatisfy { $0.eventID == nil },
+      "only meeting rows carry an event")
+
+var choiceState = AppState()
+choiceState.setStandingChoice(.pad, for: "old", at: at("2026-11-23", 9))
+choiceState.setStandingChoice(.pad, for: "m2", at: at("2026-11-27", 9))
+equal(choiceState.standingChoices, ["m2": .pad], "choices older than three days are dropped")
+let choiceRoundTrip = try JSONDecoder().decode(AppState.self,
+                                               from: JSONEncoder().encode(choiceState))
+equal(choiceRoundTrip.standingChoices, ["m2": .pad], "standing choices survive a save")
+choiceState.setStandingChoice(nil, for: "m2", at: at("2026-11-27", 10))
+check(choiceState.standingChoices.isEmpty, "handing a meeting back to the rules clears the choice")
+let noChoices = try JSONDecoder().decode(AppState.self, from: Data(#"{"version":4}"#.utf8))
+check(noChoices.standingOverrides.isEmpty, "a state file from before standing choices still loads")
+let badChoice = try JSONDecoder().decode(AppState.self, from: Data(
+    #"{"version":4,"standingOverrides":{"a":{"choice":"hammock","setAt":0},"b":{"choice":"pad","setAt":0}}}"#.utf8))
+equal(badChoice.standingChoices, ["b": .pad], "an unknown standing choice costs only itself")
+
 let checkInJSON = """
 {"id":"c1","at":"2026-11-27T09:00:00Z","energy":9,"mood":-2,
  "word":"tired","note":"n","source":"morning","quadrant":"calm"}
@@ -2973,7 +3027,10 @@ equal(rotChoice(rotOlder + [rotDone(rotBand.exerciseID, .custom, "2026-11-26", 1
                             rotDone("breathing-box", .boxBreathing, "2026-11-26", 18),
                             rotDone("mat-mobility", .matMobility, "2026-11-26", 19),
                             rotDone("mat-hips", .matMobility, "2026-11-26", 20),
-                            rotDone("balance-intervals", .balanceBoard, "2026-11-26", 21)],
+                            rotDone("balance-intervals", .balanceBoard, "2026-11-26", 21),
+                            rotDone("water-refill", .water, "2026-11-26", 22),
+                            rotDone("eye-rest", .eyeRest, "2026-11-26", 22, minutes: 2),
+                            rotDone("walk-outside", .outdoorWalk, "2026-11-26", 23, minutes: 10)],
                 gap: 10).exercise?.id,
       "squats-10", "once everything has been done, the one done longest ago is next")
 
@@ -3055,10 +3112,767 @@ rotState.days = [rotMovedDay]
 rotState.breaks = rotWalked + [rotSkip("mat-mobility", .matMobility, .notFeelingIt)]
 let rotDataset = AIPrompt.breakDataset(state: rotState, now: rotNow, plan: rotPlan, health: rotLow)
 check(rotDataset.contains("Done today: walking-pad 2x 68 min."), "the request lists what was done today")
-check(rotDataset.contains("Do not suggest today") && rotDataset.contains("mat-mobility, squats-10, standing-block, walking-pad"),
+check(rotDataset.contains("Do not suggest today") && rotDataset.contains("mat-mobility, squats-10, standing-block, walk-outside, walking-pad"),
       "and what is held back", rotDataset)
 check(rotDataset.contains("| today 2x") && rotDataset.contains("| not in 14 days"),
       "and when each exercise was last done")
+
+// MARK: - Activity targets
+
+let tgtKey = "2026-11-27"           // a Friday, 09:00–17:30
+let tgtNow = at(tgtKey, 14)
+func tgtProgress(_ targets: [ActivityTarget], _ events: [BreakEvent] = [], now: Date = tgtNow,
+                 settings: AppSettings = rotSettings) -> [ActivityProgress] {
+    ActivityTargets.progress(targets: targets, events: events, now: now, settings: settings,
+                             calendar: cal)
+}
+func tgtChoice(_ targets: [ActivityTarget], _ events: [BreakEvent] = [], day: WorkDay? = nil,
+               health: HealthSnapshot = HealthSnapshot(), gap: Int = 60,
+               habits: BreakHabits = .none) -> BreakEngine.Choice {
+    BreakEngine.chooseExercise(now: tgtNow, day: day ?? makeDay(tgtKey), settings: rotSettings,
+                               health: health, gapMinutes: gap, lunchDue: false, habits: habits,
+                               history: ExerciseHistory(events: events, todayKey: tgtKey),
+                               targets: tgtProgress(targets, events))
+}
+
+equal(ActivityTargets.key(for: ExerciseLibrary.find("mat-hips")!), "matMobility",
+      "two mat sequences share one activity")
+equal(ActivityTargets.key(for: rotBand.exercise), rotBand.exerciseID,
+      "an activity the user added is its own")
+equal(ActivityTargets.title(for: "matMobility", settings: rotSettings), "Mat mobility",
+      "a built-in activity is named by its kind")
+equal(ActivityTargets.title(for: rotBand.exerciseID, settings: rotSettings), "Resistance band",
+      "and the user's own by the name they gave it")
+let tgtOptions = ActivityTargets.options(settings: rotSettings)
+check(!tgtOptions.contains { $0.key == "lunch" || $0.key == "boxBreathing" },
+      "lunch and breathing keep their own goals")
+equal(tgtOptions.filter { $0.key == "matMobility" }.count, 1, "one row per activity, not per exercise")
+check(tgtOptions.first { $0.key == "walkingPad" }?.suggestedTarget.unit == .minutes,
+      "a block starts as a minutes target")
+check(tgtOptions.first { $0.key == "squats" }?.suggestedTarget.unit == .sessions,
+      "a short break starts as a sessions target")
+var tgtNoMat = rotSettings
+tgtNoMat.setEquipment(.pranaMat, enabled: false)
+tgtNoMat.setActivityTarget(ActivityTarget(activity: "matMobility"))
+equal(ActivityTargets.options(settings: tgtNoMat).first { $0.key == "matMobility" }?.isAvailable, false,
+      "a target for switched-off equipment stays listed so it can be removed")
+
+// Pace is the share of the period that has passed.
+equal(ActivityTargets.dayPace(now: at(tgtKey, 9), settings: rotSettings, calendar: cal), 0,
+      "nothing is expected at the start of work hours")
+equal(ActivityTargets.dayPace(now: at(tgtKey, 13, 15), settings: rotSettings, calendar: cal), 0.5,
+      "half the day has passed at 13:15")
+equal(ActivityTargets.dayPace(now: at(tgtKey, 19), settings: rotSettings, calendar: cal), 1,
+      "the whole day has passed after work hours")
+equal(ActivityTargets.dayPace(now: at("2026-11-28", 11), settings: rotSettings, calendar: cal), 1,
+      "a day without work hours has no end to pace against")
+equal(ActivityTargets.weekPace(now: at(tgtKey, 13, 15), settings: rotSettings, calendar: cal), 0.9,
+      "Friday midday is nine tenths of a five-day week")
+equal(ActivityTargets.weekPace(now: at("2026-11-23", 9), settings: rotSettings, calendar: cal), 0,
+      "Monday morning is the start of the week")
+equal(ActivityTargets.weekPace(now: at(tgtKey, 13, 15), settings: rotSettings,
+                               offDays: ["2026-11-26"], calendar: cal), 0.875,
+      "a day off is not part of the week's pace")
+
+// Only confirmed sessions inside the target's own period count.
+let tgtEvents = [
+    rotDone("mat-mobility", .matMobility, tgtKey, 10, minutes: 7),
+    rotDone("mat-hips", .matMobility, "2026-11-25", 10, minutes: 5),
+    rotDone("mat-hips", .matMobility, "2026-11-20", 10, minutes: 5),
+    rotDone("mat-hips", .matMobility, tgtKey, 11, minutes: 0),
+    rotSkip("mat-mobility", .matMobility, .busy, tgtKey),
+    rotDone(rotBand.exerciseID, .custom, tgtKey, 12, minutes: 3),
+]
+let tgtMatDay = ActivityTarget(activity: "matMobility", amount: 2, unit: .sessions, period: .day)
+let tgtMatWeek = ActivityTarget(activity: "matMobility", amount: 20, unit: .minutes, period: .week)
+equal(tgtProgress([tgtMatDay], tgtEvents)[0].done, 1,
+      "a daily target counts today's finished sessions of either mat sequence")
+equal(tgtProgress([tgtMatWeek], tgtEvents)[0].done, 12,
+      "a weekly minutes target adds up this week and leaves last week out")
+equal(tgtProgress([ActivityTarget(activity: rotBand.exerciseID)], tgtEvents)[0].done, 1,
+      "a custom activity is counted by its own id")
+equal(tgtProgress([tgtMatDay], tgtEvents)[0].summary, "1 of 2 today", "the summary reads as a sentence")
+equal(tgtProgress([tgtMatWeek], tgtEvents)[0].summary, "12 of 20 min this week",
+      "and names minutes and the week")
+check(tgtProgress([tgtMatDay], tgtEvents)[0].isBehind, "one of two at 14:00 is behind pace")
+check(!tgtProgress([tgtMatDay], tgtEvents, now: at(tgtKey, 12))[0].isBehind,
+      "one of two at midday is on pace")
+check(!tgtProgress([ActivityTarget(activity: "matMobility")], tgtEvents)[0].isBehind,
+      "a met target is never behind")
+equal(ActivityTarget(activity: "x", amount: 0).clamped().amount, 1, "a target is at least one")
+equal(ActivityTarget(activity: "x", amount: 9000, unit: .minutes).clamped().amount, 600,
+      "and has a ceiling")
+equal(ActivityTarget(activity: "squats", amount: 3, period: .week).label, "3 sessions a week",
+      "a target describes itself")
+
+// The engine pulls what is behind ahead of the rotation.
+equal(tgtChoice([]).exercise?.id, "squats-10", "without targets the rotation is unchanged")
+let tgtMat = ActivityTarget(activity: "matMobility")
+let tgtMatPick = tgtChoice([tgtMat])
+equal(tgtMatPick.exercise?.kind, .matMobility, "an activity behind its target is suggested first")
+equal(tgtMatPick.reason, .activityTarget("Mat mobility is behind, 0 of 1 today"),
+      "and the card says why")
+equal(tgtChoice([tgtMat], [rotDone("mat-mobility", .matMobility, tgtKey)]).exercise?.id, "squats-10",
+      "a met target leaves the rotation alone")
+equal(tgtChoice([tgtMat], gap: 3).exercise?.id, "squats-10",
+      "a target cannot pull an exercise that does not fit the gap")
+
+let tgtGrips = ActivityTarget(activity: "gripSets", amount: 3)
+let tgtGripsOnce = [rotDone("grips-sets", .gripSets, tgtKey, 10)]
+let tgtGripsTwice = tgtGripsOnce + [rotDone("grips-sets", .gripSets, tgtKey, 12)]
+var tgtAfterGrips = makeDay(tgtKey)
+tgtAfterGrips.lastExerciseID = "stretch-hip-flexor"
+equal(tgtChoice([tgtGrips], tgtGripsOnce, day: tgtAfterGrips).exercise?.id, "grips-sets",
+      "one of three by 14:00 is behind, so grips come back although squats were never done")
+equal(tgtChoice([tgtGrips], tgtGripsTwice, day: tgtAfterGrips).exercise?.id, "squats-10",
+      "two of three by 14:00 is on pace, so the rotation decides")
+equal(tgtChoice([tgtGrips, tgtMat], tgtGripsOnce).exercise?.kind, .matMobility,
+      "the activity furthest behind goes first")
+equal(tgtChoice([tgtGrips, tgtMat], tgtGripsOnce, gap: 3).exercise?.id, "grips-sets",
+      "and the next one when the first does not fit")
+
+equal(tgtChoice([ActivityTarget(activity: "squats")], habits: habits).exercise?.id, "squats-10",
+      "an explicit target outranks an exercise the user usually turns down")
+check(tgtChoice([ActivityTarget(activity: "squats")],
+                [rotSkip("squats-10", .squats, .notFeelingIt, tgtKey)]).exercise?.id != "squats-10",
+      "but not one turned down today")
+let tgtLowPick = tgtChoice([ActivityTarget(activity: "squats")], health: rotLow)
+check(tgtLowPick.exercise?.id != "squats-10", "nor a hard set on a low-energy day")
+equal(tgtLowPick.reason, .lowEnergy(16), "where the measurement stays the reason")
+equal(tgtChoice([ActivityTarget(activity: "lunch")]).exercise?.id, "squats-10",
+      "lunch cannot be pulled by a target: the lunch rule owns it")
+
+// A block is offered as a break once it has a target, and stays on offer
+// after the moved goal until its own target is met.
+let tgtWalk = ActivityTarget(activity: "walkingPad", amount: 30, unit: .minutes)
+check(tgtChoice([]).exercise?.kind != .walkingPad, "the walking pad is not a break on a normal day")
+equal(tgtChoice([tgtWalk]).exercise?.kind, .walkingPad, "with a target it is")
+check(tgtChoice([tgtWalk], gap: 10).exercise?.kind != .walkingPad, "when the gap is long enough")
+var tgtMovedDay = makeDay(tgtKey)
+tgtMovedDay.standingMinutes = tgtMovedDay.targets.standingMinutes + 10
+let tgtWalkedSome = [rotDone("walking-pad", .walkingPad, tgtKey, 10, minutes: 15)]
+equal(tgtChoice([tgtWalk], tgtWalkedSome, day: tgtMovedDay, gap: 60).exercise?.kind, .walkingPad,
+      "an unmet walking target keeps the pad on offer after the moved goal is met")
+let tgtWalkedAll = tgtWalkedSome + [rotDone("walking-pad", .walkingPad, tgtKey, 12, minutes: 15)]
+check(BreakEngine.heldBack(day: tgtMovedDay, settings: rotSettings, health: HealthSnapshot(),
+                           history: ExerciseHistory(events: tgtWalkedAll, todayKey: tgtKey),
+                           targets: tgtProgress([tgtWalk], tgtWalkedAll)).contains("walking-pad"),
+      "and it is held back again once that target is met")
+let tgtSaidMoved = tgtWalkedSome + [rotSkip("walkingPad", .walkingPad, .alreadyMoved, tgtKey)]
+check(tgtChoice([tgtWalk], tgtSaidMoved, day: tgtMovedDay).exercise?.kind != .walkingPad,
+      "\"Already moved\" still ends walking suggestions for the day")
+
+// The whole decision carries the reason through to the card.
+var tgtSettings = rotSettings
+tgtSettings.setActivityTarget(tgtMat)
+var tgtDay = WorkDay(dayKey: tgtKey, date: day(tgtKey), targets: tgtSettings.targets)
+tgtDay.start = at(tgtKey, 9)
+tgtDay.startSource = .auto
+tgtDay.nextBreakDue = at(tgtKey, 13, 55)
+let tgtDecision = BreakEngine.decide(now: tgtNow, day: tgtDay, settings: tgtSettings,
+                                     plan: Planner.plan(events: [], date: tgtNow,
+                                                        settings: tgtSettings, calendar: cal),
+                                     targets: tgtProgress(tgtDay.targets.activities),
+                                     health: HealthSnapshot(), media: .clear, activeBreak: false,
+                                     calendar: cal)
+equal(tgtDecision.exercise?.kind, .matMobility, "a due break is the activity that is behind")
+check(tgtDecision.why.hasPrefix("Mat mobility is behind, 0 of 1 today"),
+      "and the card opens with that", tgtDecision.why)
+
+// Stored with the settings, copied to the day, and tolerant of old files.
+equal(tgtDay.targets.activities, [tgtMat], "a day keeps the activity targets it was started with")
+var tgtDupes = rotSettings
+tgtDupes.activityTargets = [tgtMat, ActivityTarget(activity: "matMobility", amount: 5),
+                            ActivityTarget(activity: "", amount: 1),
+                            ActivityTarget(activity: "squats", amount: -4)]
+equal(tgtDupes.clamped().activityTargets,
+      [tgtMat, ActivityTarget(activity: "squats", amount: 1)],
+      "one target per activity, no empty key, no impossible amount")
+tgtDupes.removeActivityTarget("matMobility")
+check(tgtDupes.activityTarget(for: "matMobility") == nil, "a target can be removed")
+let tgtRoundTrip = try! JSONDecoder().decode(AppSettings.self,
+                                             from: JSONEncoder().encode(tgtSettings))
+equal(tgtRoundTrip.activityTargets, [tgtMat], "targets survive a save")
+var tgtOldSettings = jsonObject(tgtSettings)
+tgtOldSettings["activityTargets"] = nil
+let tgtFromOld = try! JSONDecoder().decode(
+    AppSettings.self, from: JSONSerialization.data(withJSONObject: tgtOldSettings))
+check(tgtFromOld.activityTargets.isEmpty, "settings from before targets open with none")
+var tgtDamaged = jsonObject(tgtSettings)
+tgtDamaged["activityTargets"] = [["activity": "squats", "amount": 2, "unit": "furlongs"],
+                                 ["amount": 3], "nonsense"] as [Any]
+let tgtFromDamaged = try! JSONDecoder().decode(
+    AppSettings.self, from: JSONSerialization.data(withJSONObject: tgtDamaged))
+equal(tgtFromDamaged.activityTargets, [ActivityTarget(activity: "squats", amount: 2)],
+      "a damaged row costs that row, and an unknown unit falls back to sessions")
+var tgtOldDay = jsonObject(tgtDay.targets)
+tgtOldDay["activities"] = nil
+let tgtDayFromOld = try! JSONDecoder().decode(
+    DayTargets.self, from: JSONSerialization.data(withJSONObject: tgtOldDay))
+check(tgtDayFromOld.activities.isEmpty, "a day from before targets has none")
+
+// The state reads the week, and the model is told what is wanted.
+var tgtState = AppState()
+tgtState.settings = tgtSettings
+tgtState.settings.setActivityTarget(tgtMatWeek)
+tgtState.days = [tgtDay]
+tgtState.breaks = tgtEvents
+equal(tgtState.activityProgress(now: tgtNow, calendar: cal).map(\.done), [1],
+      "today's own copy of the targets is the one that counts")
+tgtState.days = []
+equal(tgtState.activityProgress(now: tgtNow, calendar: cal).map(\.done), [12],
+      "and the settings stand in before the day has a record")
+let tgtDataset = AIPrompt.breakDataset(state: tgtState, now: tgtNow,
+                                       plan: Planner.plan(events: [], date: tgtNow,
+                                                          settings: tgtState.settings, calendar: cal)!,
+                                       health: HealthSnapshot())
+check(tgtDataset.contains("Activity targets (kind or exercise id): matMobility 12 of 20 min this week (behind)."),
+      "the model is told what is behind", tgtDataset)
+
+// MARK: - Break slots, pins and the forecast
+
+func slotTimes(_ plan: DayPlan) -> [String] {
+    BreakForecast.slots(in: plan).map { Fmt.time24.string(from: $0.start) }
+}
+let slotEmptyPlan = Planner.plan(events: [], date: day(tgtKey), settings: rotSettings, calendar: cal)!
+let slotEmpty = BreakForecast.slots(in: slotEmptyPlan)
+equal(slotTimes(slotEmptyPlan), ["09:52", "10:49", "12:52", "13:49", "14:46", "15:43", "16:40"],
+      "an empty day has a slot every interval, and lunch takes the place of one")
+let slotLunch = slotEmptyPlan.timeline.first { $0.kind == .lunch }!
+check(slotEmpty.allSatisfy { $0.end <= slotLunch.start || $0.start >= slotLunch.end },
+      "no slot sits on top of lunch")
+equal(slotEmpty.first?.until, slotEmpty[1].start, "a slot holds until the next one starts")
+equal(slotEmpty.last?.until, slotEmptyPlan.workEnd, "and the last one until the gap ends")
+equal(slotEmpty.first?.gapEnd, slotEmptyPlan.workEnd, "a slot knows when its free time runs out")
+
+// 10:00–11:00 design review, 13:00–15:00 back to back.
+equal(slotTimes(plan), ["09:52", "11:00", "12:52", "15:00", "15:57", "16:54"],
+      "a break that falls due in a meeting waits for the gap after it")
+let slotAfterBlock = BreakForecast.slots(in: plan).first { Fmt.time24.string(from: $0.start) == "15:00" }!
+equal(slotAfterBlock.chip, "After long block", "the slot after a long run of calls says so")
+equal(slotAfterBlock.detail, "120 min of calls", "with the length of the run")
+equal(BreakForecast.room(in: BreakForecast.slots(in: plan)[0], now: at("2026-11-27", 8)), 8,
+      "a slot before a meeting has only the time until it")
+equal(BreakForecast.room(in: slotAfterBlock, now: at("2026-11-27", 15, 20)), 130,
+      "a slot that is already running has the time from now")
+let slotTight = Planner.breakSlots(
+    window: TimeRange(start: at(tgtKey, 9), end: at(tgtKey, 12)),
+    gaps: [TimeRange(start: at(tgtKey, 9), end: at(tgtKey, 9, 30)),
+           TimeRange(start: at(tgtKey, 11, 59), end: at(tgtKey, 12))],
+    lunch: nil, blocks: [], interval: 50)
+check(slotTight.isEmpty, "a gap too short for any break gets no slot")
+let slotLongInterval = Planner.breakSlots(
+    window: TimeRange(start: at(tgtKey, 9), end: at(tgtKey, 17)),
+    gaps: [TimeRange(start: at(tgtKey, 10), end: at(tgtKey, 17))],
+    lunch: nil, blocks: [TimeRange(start: at(tgtKey, 9), end: at(tgtKey, 10))], interval: 120)
+equal(slotLongInterval.first?.start, at(tgtKey, 10),
+      "the end of a long block asks for a break before the interval is up")
+
+// Pins.
+let pinSlot = slotEmpty[2]                       // 12:52, holds until 13:49
+let pin = BreakPin(dayKey: tgtKey, start: pinSlot.start, until: pinSlot.until!, exerciseID: "mat-hips")
+check(pin.covers(at(tgtKey, 12, 40)), "a break a little early still belongs to the slot")
+check(pin.covers(at(tgtKey, 13, 30)), "and so does one later in it")
+check(!pin.covers(at(tgtKey, 13, 49)), "but not one in the next slot")
+check(!pin.covers(at(tgtKey, 12, 20)), "nor one long before")
+let pinNext = BreakPin(dayKey: tgtKey, start: slotEmpty[3].start, until: slotEmpty[3].until!,
+                       exerciseID: "grips-sets")
+equal(BreakPin.current([pinNext, pin], at: at(tgtKey, 13, 35))?.exerciseID, "mat-hips",
+      "where two slots could claim a break, the earlier one does")
+var pinState = AppState()
+pinState.setBreakPin(exerciseID: "squats-10", dayKey: "2026-11-26", start: at("2026-11-26", 10),
+                     until: at("2026-11-26", 11))
+pinState.setBreakPin(exerciseID: "mat-hips", dayKey: tgtKey, start: pinSlot.start, until: pinSlot.until!)
+equal(pinState.breakPins.map(\.exerciseID), ["mat-hips"], "a pin is for today only")
+pinState.setBreakPin(exerciseID: "grips-sets", dayKey: tgtKey, start: pinSlot.start, until: pinSlot.until!)
+equal(pinState.breakPins.map(\.exerciseID), ["grips-sets"], "a slot has one pin")
+let pinRoundTrip = try! JSONDecoder().decode(AppState.self, from: JSONEncoder().encode(pinState))
+equal(pinRoundTrip.breakPins, pinState.breakPins, "pins survive a save")
+var pinOldState = jsonObject(pinState)
+pinOldState["breakPins"] = nil
+check(decodeStateObject(pinOldState)?.breakPins.isEmpty == true, "a file from before pins opens with none")
+pinState.useBreakPin(at: at(tgtKey, 9, 30), dayKey: tgtKey)
+equal(pinState.breakPins.count, 1, "a break outside the slot leaves the pin alone")
+pinState.useBreakPin(at: at(tgtKey, 13), dayKey: tgtKey)
+check(pinState.breakPins.isEmpty, "a break in the slot uses the pin up")
+pinState.setBreakPin(exerciseID: "mat-hips", dayKey: tgtKey, start: pinSlot.start, until: pinSlot.until!)
+pinState.setBreakPin(exerciseID: nil, dayKey: tgtKey, start: pinSlot.start, until: pinSlot.until!)
+check(pinState.breakPins.isEmpty, "\"Let Dayline choose\" removes the pin")
+
+// The engine honours a pin over everything but lunch and high stress.
+func pinChoice(_ pin: BreakPin?, _ events: [BreakEvent] = [], targets: [ActivityTarget] = [],
+               health: HealthSnapshot = HealthSnapshot(), gap: Int = 60,
+               lunchDue: Bool = false) -> BreakEngine.Choice {
+    BreakEngine.chooseExercise(now: at(tgtKey, 13), day: makeDay(tgtKey), settings: rotSettings,
+                               health: health, gapMinutes: gap, lunchDue: lunchDue,
+                               history: ExerciseHistory(events: events, todayKey: tgtKey),
+                               targets: tgtProgress(targets, events, now: at(tgtKey, 13)),
+                               pinned: pin)
+}
+equal(pinChoice(pin).exercise?.id, "mat-hips", "a pinned exercise is the break")
+equal(pinChoice(pin).reason, .pinned, "and the reason is the pin")
+equal(pinChoice(pin, targets: [ActivityTarget(activity: "squats")]).exercise?.id, "mat-hips",
+      "a pin wins over an activity target")
+equal(pinChoice(pin, [rotSkip("mat-hips", .matMobility, .notFeelingIt, tgtKey, 10)]).exercise?.id,
+      "mat-hips", "and over something turned down earlier: the pin is the later word")
+check(pinChoice(pin, gap: 3).exercise?.id != "mat-hips", "a pin that does not fit the gap is not forced")
+equal(pinChoice(pin, health: HealthSnapshot(stress: 90)).exercise?.kind, .boxBreathing,
+      "high stress still gets breathing first")
+equal(pinChoice(pin, lunchDue: true).exercise?.kind, .lunch, "and lunch stays with the lunch rule")
+equal(pinChoice(BreakPin(dayKey: tgtKey, start: pinSlot.start, until: pinSlot.until!,
+                         exerciseID: "lunch-away")).exercise?.id, "squats-10",
+      "lunch cannot be pinned to a break slot")
+
+let pinDay: WorkDay = {
+    var d = makeDay(tgtKey)
+    d.nextBreakDue = at(tgtKey, 13)
+    d.lunchMinutes = 30
+    return d
+}()
+func pinDecide(_ now: Date, pins: [BreakPin]) -> BreakDecision {
+    BreakEngine.decide(now: now, day: pinDay, settings: rotSettings, plan: slotEmptyPlan,
+                       pins: pins, health: HealthSnapshot(), media: .clear, activeBreak: false,
+                       calendar: cal)
+}
+let pinBefore = pinDecide(at(tgtKey, 12, 50), pins: [pin])
+check(!pinBefore.isDue && pinBefore.exercise?.id == "mat-hips" && pinBefore.isPinned,
+      "the card previews the pinned exercise before the break is due")
+let pinDue = pinDecide(at(tgtKey, 13, 1), pins: [pin])
+check(pinDue.isDue && pinDue.exercise?.id == "mat-hips" && pinDue.isPinned, "a due break is the pinned one")
+check(pinDue.why.hasPrefix("Your pick for this break"), "and says it was picked by hand", pinDue.why)
+check(!pinDecide(at(tgtKey, 13, 1), pins: []).isPinned, "nothing is pinned without a pin")
+
+// The forecast names every slot that is still ahead.
+func forecast(_ settings: AppSettings = rotSettings, events: [BreakEvent] = [], pins: [BreakPin] = [],
+              health: HealthSnapshot = HealthSnapshot(), day: WorkDay? = nil,
+              now: Date = at(tgtKey, 9)) -> [SlotForecast] {
+    let p = Planner.plan(events: [], date: at(tgtKey, 9),
+                         settings: settings, calendar: cal)!
+    let picks = BreakForecast.picks(plan: p, day: day, settings: settings, events: events,
+                                    health: health, pins: pins, now: now, calendar: cal)
+    return BreakForecast.slots(in: p).compactMap { picks[$0.id] }
+}
+let fcPlain = forecast()
+equal(fcPlain.count, 7, "every slot ahead gets a likely exercise")
+equal(fcPlain.first?.exercise.id, "squats-10", "the first is what the engine would pick now")
+equal(Set(fcPlain.map(\.exercise.id)).count, 7, "each pick counts as done for the next, so the plan is a mix")
+check(fcPlain.allSatisfy { $0.source == .rotation }, "without targets or pins every pick is the rotation's")
+check(fcPlain.first!.note.hasPrefix("Likely pick"), "and is described as likely, not certain")
+
+var fcTargetSettings = rotSettings
+fcTargetSettings.setActivityTarget(tgtMat)
+let fcTarget = forecast(fcTargetSettings)
+equal(fcTarget.first?.exercise.kind, .matMobility, "an activity with a target is planned first")
+equal(fcTarget.first?.source, .target("Mat mobility is behind, 0 of 1 today"), "and says why")
+equal(fcTarget.filter { $0.exercise.kind == .matMobility && $0.source != .rotation }.count, 1,
+      "once is enough: the simulated session meets the target")
+
+let fcPinned = forecast(pins: [pin])
+equal(fcPinned[2].exercise.id, "mat-hips", "a pinned slot shows the pinned exercise")
+equal(fcPinned[2].source, .pinned, "marked as the user's pick")
+equal(fcPinned[2].note, "Your pick", "in words")
+equal(fcPinned[0].exercise.id, fcPlain[0].exercise.id, "the slots before it are untouched")
+equal(fcPinned.filter { $0.source == .pinned }.count, 1, "and one pin fills one slot")
+
+let fcAfternoon = forecast(now: at(tgtKey, 14))
+equal(fcAfternoon.count, 4, "slots that have passed get no forecast")
+let fcLow = forecast(health: rotLow)
+check(fcLow.allSatisfy { $0.exercise.intensity < 3 }, "a low-energy day is planned without hard sets")
+check(fcLow.contains { $0.source == .gentle }, "and says the picks are gentle")
+var fcEnded = makeDay(tgtKey)
+fcEnded.end = at(tgtKey, 12)
+check(forecast(day: fcEnded).isEmpty, "a day that has ended has nothing ahead")
+let fcBusyPicks = BreakForecast.picks(plan: plan, day: nil, settings: rotSettings, events: [],
+                                      health: HealthSnapshot(), now: at("2026-11-27", 9), calendar: cal)
+let fcFirstSlot = BreakForecast.slots(in: plan)[0]
+check((fcBusyPicks[fcFirstSlot.id]?.exercise.minutesLow ?? 99) <= 8,
+      "a slot is only given an exercise that fits before the next meeting")
+
+// What can be pinned, and what a passed slot shows.
+let fcOptions = BreakForecast.options(for: fcFirstSlot, settings: rotSettings, now: at("2026-11-27", 9))
+check(!fcOptions.contains { $0.kind == .lunch }, "lunch is not offered for a break slot")
+check(!fcOptions.contains { $0.minutesLow > 8 }, "nor anything longer than the slot")
+check(fcOptions.contains { $0.id == rotBand.exerciseID }, "the user's own activities are offered")
+let fcTaken = [rotDone("grips-sets", .gripSets, tgtKey, 13),
+               rotSkip("squats-10", .squats, .busy, tgtKey, 13)]
+equal(BreakForecast.record(for: pinSlot, events: fcTaken)?.exerciseID, "grips-sets",
+      "a passed slot shows the break taken in it, ahead of a skip")
+check(BreakForecast.record(for: slotEmpty[0], events: fcTaken) == nil,
+      "and nothing for a slot no break landed in")
+var fcStanding = rotDone("standing-block", .standingBlock, tgtKey, 13, minutes: 30)
+fcStanding.sourceEventID = "call"
+check(BreakForecast.record(for: pinSlot, events: [fcStanding]) == nil,
+      "a standing call is not a break from a slot")
+
+// MARK: - Feasibility
+
+func feasMeeting(_ id: String, _ title: String, _ from: (Int, Int), _ to: (Int, Int),
+                 people: Int = 3) -> CalendarEvent {
+    CalendarEvent(id: id, title: title, start: at(tgtKey, from.0, from.1), end: at(tgtKey, to.0, to.1),
+                  attendeeCount: people)
+}
+func feasibility(_ events: [CalendarEvent], settings: AppSettings = rotSettings, day: WorkDay? = nil,
+                 done: [BreakEvent] = [], targets: [ActivityTarget] = [],
+                 choices: [String: StandingChoice] = [:], now: Date = at(tgtKey, 9)) -> FeasibilityReport? {
+    let p = Planner.plan(events: events, date: at(tgtKey, 9), settings: settings,
+                         standingChoices: choices, calendar: cal)!
+    return Feasibility.report(plan: p, day: day, settings: settings, events: done,
+                              targets: tgtProgress(targets, done, now: now, settings: settings),
+                              standingChoices: choices, now: now)
+}
+func feasLine(_ report: FeasibilityReport?, _ topic: FeasibilityReport.Topic) -> FeasibilityReport.Line? {
+    report?.lines.first { $0.topic == topic }
+}
+
+equal(Fmt.list(["A"]), "A", "one name is itself")
+equal(Fmt.list(["A", "B"]), "A and B", "two names are joined with and")
+equal(Fmt.list(["A", "B", "C"]), "A, B and C", "three with a comma first")
+
+let feasOpen = feasibility([])
+equal(feasOpen?.level, .fits, "an empty calendar fits the default targets")
+check(feasOpen?.concerns.isEmpty == true, "and raises nothing")
+equal(feasOpen?.headline, "Today fits your targets", "the card says so in one line")
+equal(feasLine(feasOpen, .breaks)?.text, "6 breaks to go, room for 7.", "with the room for breaks")
+equal(feasLine(feasOpen, .moved)?.text,
+      "120 min of standing or walking to go. Standing blocks fit your free time.",
+      "and how the standing goal is reached")
+equal(feasibility([], now: at(tgtKey, 7)), feasOpen, "before work hours it reads the whole day")
+check(feasibility([], now: at(tgtKey, 18)) == nil, "after work hours there is nothing left to check")
+var feasEnded = makeDay(tgtKey)
+feasEnded.end = at(tgtKey, 12)
+check(feasibility([], day: feasEnded) == nil, "nor on a day that has ended")
+
+// A day of calls: 30 free minutes at lunch and 20 in the afternoon.
+let feasHeavy = [feasMeeting("a", "Roadmap", (9, 0), (11, 30)),
+                 feasMeeting("b", "Planning", (12, 0), (15, 0)),
+                 feasMeeting("c", "Review board", (15, 20), (17, 30))]
+let feasBusy = feasibility(feasHeavy)
+equal(feasBusy?.level, .short, "a day of calls cannot reach every target")
+equal(feasLine(feasBusy, .breaks)?.text, "The calendar leaves room for 1 of 6 breaks today.",
+      "it says how many breaks the calendar leaves room for")
+equal(feasLine(feasBusy, .moved)?.level, .tight, "the standing goal is reachable with a change")
+equal(feasBusy?.standFor.map(\.id), ["b"], "the longest call that closes the gap is named")
+equal(feasLine(feasBusy, .moved)?.text,
+      "120 min short of the standing goal as planned. Stand for Planning (180 min) to close it.",
+      "with what to do")
+equal(feasBusy?.standTarget, .desk, "and where: the standing desk")
+check(feasLine(feasBusy, .lunch) == nil, "lunch still has its half hour")
+equal(feasibility(feasHeavy, choices: ["b": .sitting])?.standFor.map(\.id), ["a"],
+      "a call the user chose to sit for is not suggested again")
+equal(feasLine(feasibility(feasHeavy, choices: ["b": .desk]), .moved)?.text,
+      "120 min of standing or walking to go. The calls you stand for cover it.",
+      "once the call is taken standing, the goal fits")
+var feasNoDesk = rotSettings
+feasNoDesk.setEquipment(.standingDesk, enabled: false)
+equal(feasibility(feasHeavy, settings: feasNoDesk)?.standTarget, .pad,
+      "without a desk the walking pad is the place")
+feasNoDesk.setEquipment(.walkingPad, enabled: false)
+let feasNothing = feasibility(feasHeavy, settings: feasNoDesk)
+check(feasNothing?.standFor.isEmpty == true && feasLine(feasNothing, .moved)?.level == .short,
+      "with neither, there is no call to stand for and the goal is out of reach")
+
+var feasHalf = makeDay(tgtKey)
+feasHalf.standingMinutes = 60
+let feasLater = feasibility(feasHeavy, day: feasHalf, now: at(tgtKey, 14))
+equal(feasLater?.standFor.map(\.id), ["c"],
+      "later in the day a call counts for the minutes it has left")
+equal(feasLater?.standFor.first?.minutes, 130, "which the suggestion shows")
+var feasMet = makeDay(tgtKey)
+feasMet.standingMinutes = 130
+check(feasLine(feasibility(feasHeavy, day: feasMet), .moved) == nil, "a met standing goal needs no line")
+
+let feasShortCalls = [feasMeeting("a", "Roadmap", (9, 0), (10, 0)),
+                      feasMeeting("solo", "Focus", (10, 0), (17, 30), people: 0)]
+let feasFew = feasibility(feasShortCalls)
+equal(feasFew?.standFor.map(\.id), ["a"], "a focus block is not a call to stand for")
+check(feasLine(feasFew, .moved)?.text.hasSuffix("still leaves 60 min.") == true,
+      "and when the calls are not enough it says what is left", feasLine(feasFew, .moved)?.text ?? "")
+equal(feasLine(feasFew, .lunch)?.text, "No free 30 minutes for lunch before 14:00.",
+      "a calendar with no room for lunch says so")
+
+// Break room: tight when only the short end of the interval reaches the target.
+var feasEight = rotSettings
+feasEight.breaksTarget = 8
+equal(feasLine(feasibility([], settings: feasEight), .breaks)?.level, .tight,
+      "eight breaks fit an empty day only at the short interval")
+feasEight.breaksTarget = 12
+equal(feasLine(feasibility([], settings: feasEight), .breaks)?.text,
+      "The calendar leaves room for 9 of 12 breaks today.", "twelve do not fit at all")
+let feasTaken = (0..<6).map { rotDone("squats-10", .squats, tgtKey, 9 + $0) }
+check(feasLine(feasibility([], done: feasTaken, now: at(tgtKey, 15)), .breaks) == nil,
+      "a met break target needs no line")
+
+// Activity targets for today.
+check(feasLine(feasibility(feasHeavy, targets: [tgtMat]), .activity) == nil,
+      "a five-minute activity fits a day of calls")
+let feasBoard = ActivityTarget(activity: rotBoard.exerciseID, amount: 3)
+equal(feasLine(feasibility(feasHeavy, targets: [feasBoard]), .activity)?.level, .tight,
+      "three twenty-minute sessions do not fit two short gaps")
+let feasSolid = [feasMeeting("a", "Roadmap", (9, 0), (17, 27))]
+equal(feasLine(feasibility(feasSolid, targets: [tgtMat]), .activity)?.text,
+      "No free 5 minutes left today for Mat mobility.", "no gap long enough is said plainly")
+equal(feasLine(feasibility([], settings: tgtNoMat, targets: [tgtMat]), .activity)?.text,
+      "Mat mobility has a target but is switched off.", "and so is a target for switched-off equipment")
+check(feasLine(feasibility(feasSolid, targets: [ActivityTarget(activity: "matMobility", period: .week)]),
+               .activity) == nil, "a weekly target has other days")
+
+// MARK: - Catch-up pacing
+
+equal(BreakPace(done: 2, target: 6, share: 0.6).standing, .behind, "two of six at 60% of the day is behind")
+equal(BreakPace(done: 3, target: 6, share: 0.6).standing, .onPace, "three of six is within a break of pace")
+equal(BreakPace(done: 5, target: 6, share: 0.6).standing, .ahead, "five of six is ahead")
+equal(BreakPace(done: 6, target: 6, share: 0.2).standing, .ahead, "a met target is ahead at any hour")
+equal(BreakPace(done: 0, target: 6, share: 0.1).standing, .onPace, "nothing is expected in the first hour")
+equal(BreakPace(done: 0, target: 0, share: 0.9).standing, .onPace, "no target, no pace")
+equal(BreakPace(done: 2, target: 6, share: 0.6).note,
+      "Behind on breaks, 2 of 6, so the next one comes sooner", "the note says which way and why")
+check(BreakPace(done: 3, target: 6, share: 0.6).note == nil, "on pace there is nothing to say")
+
+let paceBehind = BreakPace(done: 1, target: 6, share: 0.6)
+let paceAhead = BreakPace(done: 5, target: 6, share: 0.6)
+let paceAt = at(tgtKey, 10, 20)
+func paceInterval(_ pace: BreakPace?, settings: AppSettings = settings,
+                  health: HealthSnapshot = HealthSnapshot(), habits: BreakHabits = .none,
+                  at date: Date = paceAt) -> Int {
+    BreakEngine.interval(settings, health: health, habits: habits, at: date, calendar: cal, pace: pace)
+}
+equal(paceInterval(nil), 52, "without a pace the interval is the middle of the range")
+equal(paceInterval(paceBehind), 45, "behind, the next break comes at the short end")
+equal(paceInterval(paceAhead), 60, "ahead, at the long end")
+equal(paceInterval(BreakPace(done: 3, target: 6, share: 0.6)), 52, "on pace changes nothing")
+var paceWide = settings
+paceWide.moveIntervalMin = 30
+paceWide.moveIntervalMax = 90
+equal(paceInterval(paceBehind, settings: paceWide), 30, "it follows the range the user set")
+equal(paceInterval(paceAhead, settings: paceWide), 90, "at both ends, and never beyond")
+var paceOff = settings
+paceOff.paceBreaks = false
+equal(paceInterval(paceBehind, settings: paceOff), 52, "switched off, the break count is ignored")
+equal(paceInterval(paceAhead, health: HealthSnapshot(stress: 95)), 45,
+      "high stress still shortens the interval when ahead")
+equal(paceInterval(paceBehind, habits: habits, at: at(tgtKey, 14, 20)), 60,
+      "a usually busy hour still stretches it when behind")
+equal(paceInterval(paceBehind, health: HealthSnapshot(bodyBattery: 80, sleepScore: 90)), 45,
+      "behind outranks a well-rested day")
+
+let paceHistory = ExerciseHistory(events: [
+    rotDone("squats-10", .squats, tgtKey, 10),
+    rotDone("grips-sets", .gripSets, tgtKey, 11),
+    rotDone("standing-block", .standingBlock, tgtKey, 12, minutes: 30),
+    rotDone("lunch-away", .lunch, tgtKey, 12, minutes: 30),
+    rotDone("squats-10", .squats, "2026-11-26", 10),
+    rotDone("squats-10", .squats, tgtKey, 13, minutes: 0),
+    rotSkip("squats-10", .squats, .busy, tgtKey),
+], todayKey: tgtKey)
+equal(paceHistory.breaksToday, 2, "only today's finished breaks count: no standing block, lunch or skip")
+
+func paceDecide(done: Int) -> BreakDecision {
+    var day = makeDay(tgtKey, startHour: 13)
+    day.lunchMinutes = 30
+    let events = (0..<done).map { rotDone("squats-10", .squats, tgtKey, 9 + $0) }
+    return BreakEngine.decide(now: at(tgtKey, 13, 40), day: day, settings: settings,
+                              plan: Planner.plan(events: [], date: at(tgtKey, 9), settings: settings,
+                                                 calendar: cal),
+                              history: ExerciseHistory(events: events, todayKey: tgtKey),
+                              health: HealthSnapshot(), media: .clear, activeBreak: false,
+                              calendar: cal)
+}
+equal(paceDecide(done: 0).menuLabel, "45m", "behind at 13:40, the next break is 45 minutes of sitting away")
+check(paceDecide(done: 0).why.contains("Behind on breaks, 0 of 6, so the next one comes sooner"),
+      "and the card says why", paceDecide(done: 0).why)
+equal(paceDecide(done: 3).menuLabel, "52m", "on pace it is 52")
+check(paceDecide(done: 3).paceNote == nil, "with nothing to explain")
+equal(paceDecide(done: 5).menuLabel, "60m", "ahead, it waits for the long end")
+check(paceDecide(done: 5).why.contains("Ahead on breaks, 5 of 6"), "and says so", paceDecide(done: 5).why)
+var paceOldSettings = jsonObject(settings)
+paceOldSettings["paceBreaks"] = nil
+check((try! JSONDecoder().decode(AppSettings.self,
+                                 from: JSONSerialization.data(withJSONObject: paceOldSettings))).paceBreaks,
+      "settings from before pacing have it on")
+
+// MARK: - Off-screen breaks and own activities
+
+let offWalk = ExerciseLibrary.find("walk-outside")!
+let offEyes = ExerciseLibrary.find("eye-rest")!
+let offWater = ExerciseLibrary.find("water-refill")!
+check(ExerciseLibrary.available(settings: settings).contains { $0.id == "walk-outside" }
+      && ExerciseLibrary.available(settings: settings).contains { $0.id == "eye-rest" }
+      && ExerciseLibrary.available(settings: settings).contains { $0.id == "water-refill" },
+      "the off-screen breaks need no equipment and are available by default")
+check(offWalk.isBlock && !offEyes.isBlock && !offWater.isBlock,
+      "a walk outside is a block of time; eye rest and water are short breaks")
+check(BreakKind.outdoorWalk.countsAsBreak && BreakKind.eyeRest.countsAsBreak && BreakKind.water.countsAsBreak,
+      "all three count toward the break target")
+check(BreakKind.outdoorWalk.isAwayFromMac && BreakKind.lunch.isAwayFromMac && !BreakKind.walkingPad.isAwayFromMac,
+      "a walk outside is away from the Mac, like lunch")
+equal(BreakKind.outdoorWalk.sessionLabel, "Out for a walk", "and is not labelled a break at the desk")
+var offScreenDay = makeDay(tgtKey)
+BreakAccount.rebuild(day: &offScreenDay, breaks: [rotDone("walk-outside", .outdoorWalk, tgtKey, 10, minutes: 15),
+                                            rotDone("eye-rest", .eyeRest, tgtKey, 11, minutes: 2),
+                                            rotDone("water-refill", .water, tgtKey, 12, minutes: 3)])
+equal(offScreenDay.standingMinutes, 17, "a walk outside counts in full as moved time, the short ones by half")
+let offEventJSON = jsonObject(rotDone("walk-outside", .outdoorWalk, tgtKey, 10, minutes: 15))
+equal(offEventJSON["kind"] as? String, "outdoorWalk", "the new kinds are stored by name")
+equal(command("dayline://break/outside"), .startBreak(kind: .outdoorWalk, minutes: nil), "a link can start a walk outside")
+equal(command("dayline://break/eyes"), .startBreak(kind: .eyeRest, minutes: nil), "or an eye rest")
+equal(command("dayline://break/water"), .startBreak(kind: .water, minutes: nil), "or a water refill")
+equal(ActivityTargets.options(settings: settings).first { $0.key == "outdoorWalk" }?.suggestedTarget,
+      ActivityTarget(activity: "outdoorWalk", amount: 10, unit: .minutes, period: .day),
+      "a walk outside can carry a minutes target")
+
+// Never done, so they get their turn ahead of what was done this week.
+let offAllOld = ["squats-10": BreakKind.squats, "grips-sets": .gripSets, "balance-intervals": .balanceBoard,
+                 "stretch-neck-shoulders": .standUpStretch, "stretch-hip-flexor": .standUpStretch,
+                 "breathing-box": .boxBreathing, "mat-mobility": .matMobility, "mat-hips": .matMobility,
+                 rotBand.exerciseID: .custom]
+    .map { rotDone($0.key, $0.value, "2026-11-26") }
+equal(rotChoice(offAllOld, gap: 5).exercise?.id, "water-refill",
+      "an off-screen break that was never done comes up in the rotation")
+equal(rotChoice(offAllOld + [rotDone("water-refill", .water, "2026-11-26"),
+                             rotDone("eye-rest", .eyeRest, "2026-11-26")], gap: 12).exercise?.id,
+      "walk-outside", "and the walk outside when the gap is long enough")
+check(rotChoice(offAllOld + [rotDone("water-refill", .water, "2026-11-26"),
+                             rotDone("eye-rest", .eyeRest, "2026-11-26")], gap: 8).exercise?.id != "walk-outside",
+      "but not in a gap shorter than ten minutes")
+var offNoWalk = rotSettings
+offNoWalk.disabledExerciseIDs = ["walk-outside"]
+check(!ExerciseLibrary.available(settings: offNoWalk).contains { $0.id == "walk-outside" },
+      "each can be switched off like any exercise")
+
+// Own activities: steps and intensity.
+let ownPlain = CustomEquipment(id: "bar", name: "Pull-up bar", minutes: 3)
+equal(ownPlain.exercise.guidance, .countdown, "without steps an own activity is a countdown")
+equal(ownPlain.exercise.intensity, 2, "and moderate unless said otherwise")
+let ownSteps = CustomEquipment(id: "bar", name: "Pull-up bar", minutes: 3,
+                               steps: ["  Dead hang, 20 s ", "", "Three slow pulls", "   "], intensity: 3)
+equal(ownSteps.steps, ["Dead hang, 20 s", "Three slow pulls"], "blank steps are dropped and the rest trimmed")
+equal(ownSteps.exercise.guidance, .stepCards, "with steps a short activity is shown as cards")
+equal(ownSteps.exercise.steps.count, 2, "one card per step")
+check(!ownSteps.exercise.isBlock, "and is a short break in the picker")
+equal(CustomEquipment(id: "row", name: "Rower", minutes: 20, steps: ["Warm up", "Steady"]).exercise.guidance,
+      .countdown, "a long activity stays a countdown even with steps")
+equal(CustomEquipment(name: "x", intensity: 9).intensity, 3, "intensity stays between one and three")
+equal(CustomEquipment(name: "x", steps: (1...30).map { "Step \($0)" }).steps.count, CustomEquipment.maxSteps,
+      "no more steps than a session can show")
+equal(CustomEquipment(name: "x", steps: [String(repeating: "a", count: 300)]).steps[0].count,
+      CustomEquipment.maxStepLength, "and a step is one line, not an essay")
+equal(CustomEquipment.steps(fromText: "Hang\n\nPull\n"), ["Hang", "Pull"], "steps are typed one per line")
+equal(ownSteps.stepsText, "Dead hang, 20 s\nThree slow pulls", "and read back the same way")
+let ownRoundTrip = try! JSONDecoder().decode(CustomEquipment.self, from: JSONEncoder().encode(ownSteps))
+equal(ownRoundTrip, ownSteps, "steps and intensity survive a save")
+var ownOld = jsonObject(ownSteps)
+ownOld["steps"] = nil
+ownOld["intensity"] = nil
+let ownFromOld = try! JSONDecoder().decode(CustomEquipment.self,
+                                           from: JSONSerialization.data(withJSONObject: ownOld))
+check(ownFromOld.steps.isEmpty && ownFromOld.intensity == 2 && ownFromOld.name == "Pull-up bar",
+      "equipment from before steps opens as it was")
+
+var ownSettings = baseSettings()
+ownSettings.customEquipment = [ownSteps]
+ownSettings.disabledExerciseIDs = ExerciseLibrary.all.map(\.id).filter { $0 != "stretch-hip-flexor" }
+equal(BreakEngine.chooseExercise(now: rotNow, day: makeDay(rotKey), settings: ownSettings,
+                                 health: HealthSnapshot(), gapMinutes: 10, lunchDue: false,
+                                 history: ExerciseHistory(events: [rotDone("stretch-hip-flexor", .standUpStretch)],
+                                                          todayKey: rotKey)).exercise?.id,
+      ownSteps.exercise.id, "a strong own activity is offered on a normal day")
+equal(BreakEngine.chooseExercise(now: rotNow, day: makeDay(rotKey), settings: ownSettings,
+                                 health: rotLow, gapMinutes: 10, lunchDue: false,
+                                 history: ExerciseHistory(events: [rotDone("stretch-hip-flexor", .standUpStretch)],
+                                                          todayKey: rotKey)).exercise?.id,
+      "stretch-hip-flexor", "and held back on a low-energy day, like squats")
+var ownChanged = ownSettings
+ownChanged.customEquipment[0].intensity = 1
+check(BreakPlanBuilder.settingsFingerprint(ownChanged) != BreakPlanBuilder.settingsFingerprint(ownSettings),
+      "changing an activity's intensity makes a stored AI plan stale")
+ownChanged = ownSettings
+ownChanged.customEquipment[0].steps.append("Shake out the arms")
+check(BreakPlanBuilder.settingsFingerprint(ownChanged) != BreakPlanBuilder.settingsFingerprint(ownSettings),
+      "and so does changing its steps")
+
+// MARK: - Weekly mix
+
+// Week of Mon 23 Nov 2026. Wednesday is today and still running.
+let mixNow = at("2026-11-25", 15)
+let mixKeys = ["2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27"]
+func mixState(_ targets: [ActivityTarget], _ events: [BreakEvent], wednesdayEnded: Bool = false) -> AppState {
+    var s = AppState()
+    s.settings = rotSettings
+    s.settings.activityTargets = targets
+    s.days = ["2026-11-23", "2026-11-24", "2026-11-25"].map { key in
+        var d = WorkDay(dayKey: key, date: day(key), targets: s.settings.targets)
+        d.start = at(key, 9)
+        d.end = key == "2026-11-25" && !wednesdayEnded ? nil : at(key, 17, 30)
+        return d
+    }
+    s.breaks = events
+    return s
+}
+func mix(_ state: AppState, now: Date = mixNow) -> ActivityMix {
+    // Always the week of 23 November, looked at from `now`.
+    ActivityTargets.mix(days: Summarizer.week(containing: mixNow, state: state, calendar: cal).days,
+                        state: state, now: now, calendar: cal)
+}
+func mixRow(_ mix: ActivityMix, _ key: String) -> ActivityMixRow? { mix.rows.first { $0.key == key } }
+
+let mixEvents = [
+    rotDone("mat-mobility", .matMobility, "2026-11-23", 10, minutes: 7),
+    rotDone("mat-hips", .matMobility, "2026-11-23", 15, minutes: 5),
+    rotDone("mat-mobility", .matMobility, "2026-11-24", 10, minutes: 7),
+    rotDone("grips-sets", .gripSets, "2026-11-23", 11),
+    rotDone("grips-sets", .gripSets, "2026-11-25", 11),
+    rotDone("walking-pad", .walkingPad, "2026-11-24", 14, minutes: 25),
+    rotDone("lunch-away", .lunch, "2026-11-24", 12, minutes: 30),
+    rotDone("squats-10", .squats, "2026-11-20", 10),
+    rotSkip("squats-10", .squats, .busy, "2026-11-24"),
+]
+let mixTargets = [ActivityTarget(activity: "gripSets", amount: 3, period: .week),
+                  ActivityTarget(activity: "matMobility", amount: 1, period: .day),
+                  ActivityTarget(activity: "walkingPad", amount: 60, unit: .minutes, period: .week),
+                  ActivityTarget(activity: "squats", amount: 1, period: .day)]
+let mixWeek = mix(mixState(mixTargets, mixEvents))
+equal(mixWeek.dayKeys, mixKeys, "the mix has the week's columns")
+equal(mixWeek.rows.map(\.key), ["gripSets", "matMobility", "walkingPad", "squats"],
+      "targets come first, in the order they were set")
+check(mixRow(mixWeek, "lunch") == nil, "lunch has its own column in the week table")
+equal(mixRow(mixWeek, "matMobility")?.sessions, 3, "both mat sequences count as one activity")
+equal(mixRow(mixWeek, "matMobility")?.minutes, 19, "with their minutes added up")
+equal(mixRow(mixWeek, "matMobility")?.perDay, [2, 1, 0, 0, 0], "and a count per day")
+equal(mixRow(mixWeek, "matMobility")?.targetSummary, "met on 2 of 2 days",
+      "a daily target is judged on worked days, and today is left out while it is open")
+check(mixRow(mixWeek, "matMobility")?.isMet == true, "so two of two is met")
+equal(mixRow(mixWeek, "gripSets")?.targetSummary, "2 of 3 sessions", "a weekly target shows the week's count")
+check(mixRow(mixWeek, "gripSets")?.isMet == false, "two of three is not met")
+equal(mixRow(mixWeek, "walkingPad")?.targetSummary, "25 of 60 min", "a minutes target shows minutes")
+equal(mixRow(mixWeek, "squats")?.sessions, 0, "a target with nothing done still has a row")
+equal(mixRow(mixWeek, "squats")?.targetSummary, "met on 0 of 2 days", "and shows the days it was missed")
+equal(mixRow(mix(mixState(mixTargets, mixEvents, wednesdayEnded: true)), "matMobility")?.targetSummary,
+      "met on 2 of 3 days", "once today has ended it counts")
+equal(mixRow(mix(mixState(mixTargets, mixEvents + [rotDone("mat-hips", .matMobility, "2026-11-25", 14, minutes: 5)])),
+             "matMobility")?.targetSummary,
+      "met on 3 of 3 days", "and today counts as soon as it is met")
+
+let mixNoTargets = mix(mixState([], mixEvents))
+equal(mixNoTargets.rows.map(\.key), ["walkingPad", "matMobility", "gripSets"],
+      "without targets, whatever took the most time comes first")
+check(mixNoTargets.targeted.isEmpty && mixRow(mixNoTargets, "gripSets")?.targetSummary == "",
+      "and no row claims a target")
+check(mix(mixState([], [])).rows.isEmpty, "a week with nothing done and no targets is empty")
+
+// A past week is judged by the targets it was lived with.
+var mixLater = mixState(mixTargets, mixEvents, wednesdayEnded: true)
+mixLater.settings.activityTargets = [ActivityTarget(activity: "gripSets", amount: 10, period: .week)]
+equal(mixRow(mix(mixLater, now: at("2026-12-02", 10)), "gripSets")?.targetSummary, "2 of 3 sessions",
+      "changing a target later does not rewrite last week")
+equal(ActivityTargets.targets(forWeek: ["2026-12-07", "2026-12-08"], state: mixLater,
+                              todayKey: "2026-12-07").map(\.amount), [10],
+      "a week with no day on record yet uses the settings")
+check(ActivityTargets.targets(forWeek: ["2026-11-09", "2026-11-10"], state: mixLater,
+                              todayKey: "2026-12-07").isEmpty,
+      "and a past week with no record has no targets")
+var mixRemoved = mixState([], [rotDone("custom-gone", .custom, "2026-11-23", 10, minutes: 12)])
+mixRemoved.breaks[0].title = "Kettlebell"
+equal(mix(mixRemoved).rows.first?.title, "Kettlebell", "a removed activity keeps the name it was logged with")
 
 // MARK: - Result
 

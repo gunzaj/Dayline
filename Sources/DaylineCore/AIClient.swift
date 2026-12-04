@@ -559,8 +559,19 @@ public enum AIPrompt {
             }
             lines.append("Done today: " + rendered.joined(separator: ", ") + ".")
         }
+        // What the person asked for, so the answer can close the gap that
+        // matters to them and not just the one the numbers show.
+        let wanted = state.activityProgress(now: now)
+        if !wanted.isEmpty {
+            let rendered = wanted.map { progress -> String in
+                let state = progress.isMet ? "met" : (progress.isBehind ? "behind" : "on pace")
+                return "\(progress.id) \(progress.summary) (\(state))"
+            }
+            lines.append("Activity targets (kind or exercise id): " + rendered.joined(separator: ", ") + ".")
+        }
         let held = state.day(key).map {
-            BreakEngine.heldBack(day: $0, settings: settings, health: health, history: history)
+            BreakEngine.heldBack(day: $0, settings: settings, health: health, history: history,
+                                 targets: wanted)
         } ?? []
         if !held.isEmpty {
             lines.append("Do not suggest today (turned down, target reached or too hard for today's energy): "

@@ -163,6 +163,9 @@ struct PopoverView: View {
                     if decision.isPlanned {
                         Chip(text: "AI", style: .accent, symbol: "sparkles")
                     }
+                    if decision.isPinned {
+                        Chip(text: "Your pick", style: .accent, symbol: "pin.fill")
+                    }
                     if decision.microBreak {
                         Chip(text: "Micro-break", style: .plain)
                     }
@@ -716,6 +719,7 @@ struct PopoverView: View {
                     Text("Nothing left on the calendar. A good moment for a walk.")
                         .font(.system(size: 11.5)).foregroundStyle(DL.muted)
                 } else {
+                    let forecast = model.breakForecast
                     VStack(spacing: 0) {
                         ForEach(Array(items)) { item in
                             HStack(spacing: 8) {
@@ -724,12 +728,15 @@ struct PopoverView: View {
                                     .foregroundStyle(DL.muted)
                                     .frame(minWidth: 38, alignment: .leading)
                                     .fixedSize()
-                                Text(item.title)
+                                Text(forecast[item.id].map { "\($0.exercise.name) · \($0.minutes) min" }
+                                     ?? item.title)
                                     .font(.system(size: 11.5))
                                     .foregroundStyle(DL.ink)
                                     .lineLimit(1)
                                 Spacer(minLength: 4)
-                                if !item.chip.isEmpty {
+                                if forecast[item.id]?.source == .pinned {
+                                    Chip(text: "Your pick", style: .accent, symbol: "pin.fill")
+                                } else if !item.chip.isEmpty {
                                     Chip(text: item.chip, style: chipStyle(item.chipStyle))
                                 }
                             }

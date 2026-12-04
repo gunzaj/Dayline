@@ -15,15 +15,25 @@ the lunch hold. Everything except optional AI requests stays on the Mac.
   Escalates from a quiet banner to a full-screen overlay on every display and
   Space. Pauses while the mic, camera or a conferencing app is in use.
 - **Guided breaks.** Box breathing with a moving square, rep counters, step
-  cards, pose sequences, balance intervals, grip sets with rest, 30-minute
-  lunch away from the desk. Every session starts and ends with your explicit
+  cards, pose sequences, balance intervals, grip sets with rest, a walk
+  outside, eye rest, a water refill and a 30-minute lunch away from the desk. Every session starts and ends with your explicit
   confirmation; a suggestion never counts on its own. Standing and walking
   share one moved-minutes bucket, so a session is never counted twice.
 - **Learns from you.** Exercises you keep turning down are suggested last, and
   breaks are spaced further apart in hours you usually skip as busy. Four weeks
   of history, computed locally, with a switch and a plain list of what changed.
+- **Activity targets.** Say how much of each activity you want, in sessions or
+  minutes, per day or per week. Whatever is behind is suggested first. The week
+  summary shows the mix you did against the mix you wanted.
+- **A plan you can edit.** Today's plan shows where each break will land and
+  which exercise is likely. Pin a different one to a slot, or pick where to
+  take a meeting. A card says whether the day can reach your targets and which
+  calls to stand for when it cannot.
+- **Catch-up pacing.** Behind on breaks, they come sooner. Ahead, they spread
+  out. Always inside the range you set.
 - **Your equipment.** Switch the built-in equipment on or off, remove what you
-  do not own, and add your own with a name and a session length.
+  do not own, and add your own with a name, a session length, steps and an
+  intensity.
 - **Editable activities.** Change the time, exercise, length or outcome of
   anything logged, delete it, or add what was missed. Totals and goals follow.
 - **Journal.** Free entries plus a 4×4 mood grid (energy × pleasantness), with
@@ -63,7 +73,7 @@ Requires macOS 14+ and the Swift toolchain. This project builds with the
 Command Line Tools alone; no Xcode project, no external Swift packages.
 
 ```sh
-make test     # swift build + 774 behavioural checks + release build
+make test     # swift build + 1,029 behavioural checks + release build
 make build    # dist/Dayline.app, ad-hoc signed
 make install  # copy to /Applications and launch
 make dmg      # dist/Dayline-<version>-<arch>.dmg, drag to Applications
