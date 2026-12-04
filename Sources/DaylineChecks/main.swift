@@ -3587,7 +3587,9 @@ let feasFew = feasibility(feasShortCalls)
 equal(feasFew?.standFor.map(\.id), ["a"], "a focus block is not a call to stand for")
 check(feasLine(feasFew, .moved)?.text.hasSuffix("still leaves 60 min.") == true,
       "and when the calls are not enough it says what is left", feasLine(feasFew, .moved)?.text ?? "")
-equal(feasLine(feasFew, .lunch)?.text, "No free 30 minutes for lunch before 14:00.",
+// The time is written the way this Mac writes times, 14:00 or 2:00 PM.
+equal(feasLine(feasFew, .lunch)?.text,
+      "No free 30 minutes for lunch before \(Fmt.time.string(from: at(tgtKey, 14))).",
       "a calendar with no room for lunch says so")
 
 // Break room: tight when only the short end of the interval reaches the target.
