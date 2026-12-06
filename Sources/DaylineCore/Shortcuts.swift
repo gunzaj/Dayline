@@ -53,6 +53,8 @@ public enum MenuCommand: String, CaseIterable, Sendable {
     case showOverview, showPlan, showActivities, showJournal, showSummaries, showMeetings
     // Window
     case minimize, closeWindow, showMainWindow
+    // Help
+    case help
 
     /// The standard macOS meaning this command carries, if it is one of the
     /// shortcuts in `ShortcutTable.reserved`. None of Dayline's commands is
@@ -88,6 +90,8 @@ public enum ShortcutTable {
         (.minimize, KeyShortcut("m")),
         (.closeWindow, KeyShortcut("w")),
         (.showMainWindow, KeyShortcut("0")),
+
+        (.help, KeyShortcut("?")),
     ]
 
     public static func shortcut(for command: MenuCommand) -> KeyShortcut? {

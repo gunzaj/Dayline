@@ -41,6 +41,7 @@ struct CheckInView: View {
                 .buttonStyle(PressableIconStyle())
                 .foregroundStyle(DL.muted)
                 .accessibilityLabel("Close")
+                .help("Close")
             }
 
             if ui.saved {

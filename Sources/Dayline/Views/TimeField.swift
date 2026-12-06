@@ -231,6 +231,7 @@ struct TimeField: View {
                 }
                 .buttonStyle(PressableIconStyle())
                 .accessibilityLabel("Clear filter")
+                .help("Clear the filter")
             }
         }
         .padding(.horizontal, Space.xs)

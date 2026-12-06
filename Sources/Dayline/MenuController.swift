@@ -93,8 +93,13 @@ final class MenuController: NSObject, NSMenuDelegate {
 
         let window = windowMenu()
         main.addItem(wrap(window))
+        let help = helpMenu()
+        main.addItem(wrap(help))
         NSApp.mainMenu = main
         NSApp.windowsMenu = window
+        // Naming the Help menu is what makes macOS add its search field,
+        // which finds every menu command by name.
+        NSApp.helpMenu = help
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -106,6 +111,12 @@ final class MenuController: NSObject, NSMenuDelegate {
         let item = NSMenuItem(title: menu.title, action: nil, keyEquivalent: "")
         item.submenu = menu
         return item
+    }
+
+    private func helpMenu() -> NSMenu {
+        let menu = NSMenu(title: "Help")
+        menu.addItem(item("Dayline Help", #selector(menuHelp), command: .help))
+        return menu
     }
 
     private func appMenu() -> NSMenu {
@@ -395,6 +406,12 @@ final class MenuController: NSObject, NSMenuDelegate {
     // MARK: - Actions
 
     @objc private func menuAbout() { showAbout() }
+    /// The README is the manual for now.
+    @objc private func menuHelp() {
+        guard let url = URL(string: MenuController.helpURL) else { return }
+        NSWorkspace.shared.open(url)
+    }
+    static let helpURL = "https://github.com/gunzaj/Dayline#readme"
     @objc private func menuSettings() { model.openSettings(tab: model.settingsTab) }
     @objc private func menuOpen() { show(.main) }
 

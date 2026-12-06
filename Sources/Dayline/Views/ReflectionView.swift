@@ -331,5 +331,6 @@ struct CloseButton: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Close")
+        .help("Close")
     }
 }

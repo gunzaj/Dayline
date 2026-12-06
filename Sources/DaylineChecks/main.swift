@@ -4050,6 +4050,7 @@ equal(ShortcutTable.shortcut(for: .checkIn)?.display, "⇧⌘K", "Check In is �
 equal(ShortcutTable.shortcut(for: .toggleSidebar)?.display, "⌃⌘S", "Hide Sidebar is ⌃⌘S")
 equal(ShortcutTable.shortcut(for: .hideOthers)?.display, "⌥⌘H", "modifiers are written in macOS order")
 equal(ShortcutTable.shortcut(for: .redo)?.display, "⇧⌘Z", "Redo is ⇧⌘Z")
+equal(ShortcutTable.shortcut(for: .help)?.display, "⌘?", "Dayline Help is ⌘?, as in every Mac app")
 equal([MenuCommand.showOverview, .showPlan, .showActivities, .showJournal, .showSummaries, .showMeetings]
         .map { ShortcutTable.shortcut(for: $0)?.display ?? "" },
       ["⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘6"], "the sections are ⌘1 to ⌘6 in sidebar order")
