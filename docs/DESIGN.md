@@ -255,8 +255,9 @@ with its length beside it, and switching off dims the list with its ticks
 still showing. Each row has its own remove button (trash, and Remove on
 right-click); a removed built-in piece can be added back. Under the list, Add
 Equipment… adds equipment of your own. Once a built-in piece has been removed,
-it becomes a menu that offers that piece first. Clicking a row of your own
-opens its details below.
+it becomes a menu that offers that piece first. A row of your own has its
+name as a text field, which takes the cursor when the row is added, and a
+Details… button that opens its length, intensity and steps below the list.
 
 ## Empty, loading and error states
 

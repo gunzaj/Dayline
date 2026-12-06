@@ -76,14 +76,14 @@ extension SettingsView {
         }
     }
 
-    /// Something of the user's own: it gets a timed activity, named and set
-    /// up in the section that opens under the list.
+    /// Something of the user's own: it gets a timed activity, and the new
+    /// row's name field takes the cursor so it can be named straight away.
     func addNewEquipment() {
         let before = Set(model.settings.customEquipment.map(\.id))
         model.addCustomEquipment(name: "New Equipment", minutes: 10, countsAsStanding: false)
         if let added = model.settings.customEquipment.first(where: { !before.contains($0.id) }) {
-            ui.equipmentStepsDraft = added.stepsText
-            ui.selectedEquipmentID = added.id
+            // The row has to exist before its name field can take focus.
+            DispatchQueue.main.async { focusedEquipmentID = added.id }
         }
     }
 
@@ -100,29 +100,6 @@ extension SettingsView {
         .foregroundStyle(DL.muted)
         .accessibilityLabel(label)
         .help(label)
-    }
-
-    /// A row of equipment you added: clicking it opens its details below.
-    private func equipmentRow<Content: View>(id: String, onSelect: @escaping () -> Void = {},
-                                             @ViewBuilder content: () -> Content) -> some View {
-        let selected = ui.selectedEquipmentID == id
-        let toggle = {
-            ui.selectedEquipmentID = selected ? nil : id
-            if !selected { onSelect() }
-        }
-        return HStack(spacing: Space.xs) {
-            content()
-        }
-        .padding(.vertical, Space.xxs)
-        .background(
-            RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
-                .fill(selected ? DL.accentSoft : Color.clear)
-                .padding(.horizontal, -Space.xs)
-        )
-        .contentShape(Rectangle())
-        .onTapGesture(perform: toggle)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityAction(named: selected ? "Deselect" : "Select", toggle)
     }
 
     /// "30 min" or "5–10 min": the lengths of the exercises this needs.
@@ -171,18 +148,42 @@ extension SettingsView {
         Array(Set([5, 10, 15, 20, 30, 45, 60, 90, current])).sorted()
     }
 
+    /// Equipment of your own: its name is edited right in the row, and
+    /// Details opens the length, intensity and steps below the list.
     func customEquipmentRow(_ item: CustomEquipment) -> some View {
-        equipmentRow(id: item.id, onSelect: { ui.equipmentStepsDraft = item.stepsText }) {
-            Toggle(isOn: Binding(
+        let title = item.name.isEmpty ? "Unnamed" : item.name
+        let open = ui.selectedEquipmentID == item.id
+        let toggleDetails = {
+            if open {
+                ui.selectedEquipmentID = nil
+            } else {
+                ui.equipmentStepsDraft = item.stepsText
+                ui.selectedEquipmentID = item.id
+            }
+        }
+        return HStack(spacing: Space.xs) {
+            Toggle("Use \(title)", isOn: Binding(
                 get: { item.enabled },
                 set: { value in model.updateCustomEquipment(id: item.id) { $0.enabled = value } }
-            )) {
-                Text(item.name.isEmpty ? "Unnamed" : item.name)
-                Text(item.countsAsStanding ? "Your equipment, counts as movement" : "Your equipment")
-            }
+            ))
             .toggleStyle(.checkbox)
+            .labelsHidden()
+            VStack(alignment: .leading, spacing: 2) {
+                TextField("Name", text: Binding(
+                    get: { item.name },
+                    set: { value in model.updateCustomEquipment(id: item.id) { $0.name = value } }
+                ), prompt: Text("Name"))
+                .textFieldStyle(.roundedBorder)
+                .labelsHidden()
+                .focused($focusedEquipmentID, equals: item.id)
+                .frame(maxWidth: 220)
+                .accessibilityLabel("Name of your equipment")
+                Text(item.countsAsStanding ? "Your equipment, counts as movement" : "Your equipment")
+                    .font(.dlCaption)
+                    .foregroundStyle(DL.muted)
+            }
             Spacer(minLength: Space.xs)
-            Picker("Length of \(item.name)", selection: Binding(
+            Picker("Length of \(title)", selection: Binding(
                 get: { item.minutes },
                 set: { value in model.updateCustomEquipment(id: item.id) { $0.minutes = value } }
             )) {
@@ -192,24 +193,19 @@ extension SettingsView {
             }
             .labelsHidden()
             .fixedSize()
-            removeButton("Remove \(item.name.isEmpty ? "Unnamed" : item.name)") {
-                removeCustomEquipment(item)
-            }
+            Button(open ? "Hide Details" : "Details…", action: toggleDetails)
+                .help(open ? "Hide the length, intensity and steps" : "Set the length, intensity and steps")
+            removeButton("Remove \(title)") { removeCustomEquipment(item) }
         }
-        .contextMenu {
-            Button("Remove \(item.name.isEmpty ? "Unnamed" : item.name)") { removeCustomEquipment(item) }
-        }
+        .padding(.vertical, Space.xxs)
+        .contextMenu { Button("Remove \(title)") { removeCustomEquipment(item) } }
     }
 
-    /// Name, intensity and steps for the selected item the user added. Steps
+    /// Length, intensity and steps for the item whose details are open. Steps
     /// turn a short activity into cards; a strong one is held back on a
     /// low-energy day.
     private func customEquipmentDetails(_ item: CustomEquipment) -> some View {
-        Section(item.name.isEmpty ? "Selected Equipment" : item.name) {
-            TextField("Name", text: Binding(
-                get: { item.name },
-                set: { value in model.updateCustomEquipment(id: item.id) { $0.name = value } }
-            ))
+        Section("\(item.name.isEmpty ? "Unnamed" : item.name): Details") {
             FormRow("Length", subtitle: "One session, from 1 to 240 minutes.") {
                 HStack(spacing: Space.xs) {
                     numberField(Binding(

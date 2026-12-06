@@ -34,6 +34,8 @@ struct SettingsView: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @ObservedObject var ui = SettingsUI.shared
+    /// The equipment of your own whose name field has the cursor.
+    @FocusState var focusedEquipmentID: String?
 
     private var selection: Binding<SettingsTab?> {
         Binding(get: { model.settingsTab },

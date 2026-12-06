@@ -51,8 +51,10 @@
 - Equipment: one Use built-in equipment switch over the list of what you own.
   Switching it off dims the list and keeps your ticks for when you switch it
   back on. Each row has a trash button, and Remove on right-click. Add
-  Equipment… adds equipment of your own; once a built-in piece is removed, it
-  is offered back there first.
+  Equipment… adds equipment of your own and puts the cursor in its name, which
+  is edited right in the row; Details… opens its length, intensity and steps.
+  Once a built-in piece is removed, it is offered back under Add Equipment
+  first.
 - Standing-call rules choose Include or Exclude from a pop-up.
 - If calendar access was refused, Settings offers Open Privacy Settings…,
   the only place macOS lets you change it.
