@@ -307,6 +307,7 @@ public enum BreakEngine {
                               history: ExerciseHistory = .none,
                               targets: [ActivityProgress] = [],
                               pins: [BreakPin] = [],
+                              skips: [BreakSkip] = [],
                               health: HealthSnapshot,
                               media: MediaState,
                               activeBreak: Bool,
@@ -519,6 +520,13 @@ public enum BreakEngine {
             reason = .seated(day.seatedMinutes)
         }
 
+        // A planned break the user dropped ahead of time: nothing comes due
+        // inside its slot. The break moves to the slot's end, where the next
+        // planned break was expected anyway. Lunch has its own skip.
+        if !lunchDue, let due = dueAt {
+            dueAt = BreakSkip.deferred(due, skips: skips)
+        }
+
         // Preview the planned exercise so the card can name it and "Start
         // early" starts it. At due time the health rules get another look.
         // The plan steps past anything held back, so a walk planned in the
@@ -548,7 +556,12 @@ public enum BreakEngine {
         }
 
         guard let due = dueAt else {
-            let minutesLeft = max(0, seatedInterval - day.seatedMinutes)
+            var minutesLeft = max(0, seatedInterval - day.seatedMinutes)
+            if !lunchDue {
+                let expected = now.adding(minutes: minutesLeft)
+                let moved = BreakSkip.deferred(expected, skips: skips)
+                if moved > expected { minutesLeft = TimeRange.minutesBetween(now, moved) }
+            }
             decision.why = "Sitting \(day.seatedMinutes) min. Next break in \(minutesLeft) min."
                 + (decision.paceNote.map { " \($0)." } ?? "")
             decision.menuLabel = "\(minutesLeft)m"

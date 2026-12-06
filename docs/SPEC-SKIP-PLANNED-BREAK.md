@@ -1,6 +1,6 @@
 # Skip a break that is still ahead
 
-Dec 6, 2026 · Gunther · Status: approved, ready to build
+Dec 6, 2026 · Gunther · Status: built
 
 Let me take one planned break out of today, before it comes due, without
 moving anything else.
@@ -85,7 +85,14 @@ me then.
    ("you usually skip at 3 pm"). It is the same signal, given earlier.
    Decided Dec 6, 2026.
 
-## Open questions
+2. The reason is asked, as a submenu of Skip This Break, so it stays one
+   gesture. Built that way Dec 6, 2026.
 
-1. Should the reason be asked at all for a skip ahead? Recommendation: yes, as
-   a submenu, so it stays one gesture.
+## As built
+
+- A break "belongs" to a slot from 20 minutes before its start until the next
+  slot takes over, the same window a pinned exercise uses. A break that would
+  come due in that window moves to the slot's end.
+- A skip whose slot disappears from the plan before it starts is removed
+  together with its record. One whose slot has passed stays as history.
+- Ending the day clears the skips; their records stay in the day's numbers.

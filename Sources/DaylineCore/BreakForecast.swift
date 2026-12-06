@@ -53,7 +53,8 @@ public enum BreakForecast {
     public static func picks(plan: DayPlan, day: WorkDay?, settings: AppSettings,
                              events: [BreakEvent], health: HealthSnapshot,
                              habits: BreakHabits = .none, breakPlan: BreakPlan? = nil,
-                             pins: [BreakPin] = [], offDays: Set<String> = [],
+                             pins: [BreakPin] = [], skips: [BreakSkip] = [],
+                             offDays: Set<String> = [],
                              now: Date, calendar: Calendar = .current) -> [String: SlotForecast] {
         let key = DayKey.make(plan.workStart, calendar: calendar)
         if let day, day.end != nil || day.isOff { return [:] }
@@ -67,6 +68,9 @@ public enum BreakForecast {
         var picks: [String: SlotForecast] = [:]
 
         for slot in slots(in: plan) where (slot.until ?? slot.end) > now {
+            // A break the user dropped has no pick, and leaves the rotation
+            // for the slots after it as it was.
+            if skips.contains(where: { $0.dayKey == key && $0.start == slot.start }) { continue }
             let at = max(slot.start, now)
             let room = room(in: slot, now: now)
             guard room >= 2 else { continue }
