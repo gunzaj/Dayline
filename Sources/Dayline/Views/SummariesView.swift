@@ -77,9 +77,14 @@ struct SummariesView: View {
                     .tracking(-0.4)
             }
             Spacer()
-            SegmentedPicker(options: SummaryTab.allCases.map { ($0, $0.rawValue) },
-                            selection: $model.summaryTab)
-                .frame(width: 400)
+            Picker("Period", selection: $model.summaryTab) {
+                ForEach(SummaryTab.allCases) { tab in
+                    Text(tab.rawValue).tag(tab)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
             Button("Journal") { model.openJournal() }
                 .buttonStyle(LinkButtonStyle())
         }
@@ -709,9 +714,14 @@ struct SummariesView: View {
                         .foregroundStyle(DL.muted)
                 }
                 Spacer()
-                SegmentedPicker(options: HeatmapMetric.allCases.map { ($0, $0.shortTitle) },
-                                selection: $ui.heatMetric)
-                    .frame(width: 390)
+                Picker("Metric", selection: $ui.heatMetric) {
+                    ForEach(HeatmapMetric.allCases, id: \.self) { metric in
+                        Text(metric.shortTitle).tag(metric)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
             }
 
             HStack(alignment: .top, spacing: Space.sm) {
@@ -995,9 +1005,14 @@ struct SummariesView: View {
             HStack {
                 SectionHeader(text: "Ask Your Own Question")
                 Spacer()
-                SegmentedPicker(options: InsightRange.allCases.map { ($0, $0.rawValue) },
-                                selection: $ui.insightRange)
-                    .frame(width: 340)
+                Picker("Range", selection: $ui.insightRange) {
+                    ForEach(InsightRange.allCases, id: \.self) { range in
+                        Text(range.rawValue).tag(range)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
             }
             HStack(spacing: Space.xs) {
                 TextField("What has been draining me lately?", text: $ui.question)

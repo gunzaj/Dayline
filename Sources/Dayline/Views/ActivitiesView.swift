@@ -155,12 +155,16 @@ struct ActivitiesView: View {
                 get: { item.minutes },
                 set: { value in model.updateActivity(id: item.id) { $0.minutes = max(0, min(600, value)) } }
             ))
-            SegmentedPicker(options: [(BreakOutcome.done, "Done"), (BreakOutcome.skipped, "Skipped")],
-                            selection: Binding(
-                                get: { item.outcome },
-                                set: { value in model.updateActivity(id: item.id) { $0.outcome = value } }
-                            ))
-                .frame(width: 150)
+            Picker("Outcome", selection: Binding(
+                get: { item.outcome },
+                set: { value in model.updateActivity(id: item.id) { $0.outcome = value } }
+            )) {
+                Text("Done").tag(BreakOutcome.done)
+                Text("Skipped").tag(BreakOutcome.skipped)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
             Button {
                 model.confirmDeleteActivity(id: item.id)
             } label: {

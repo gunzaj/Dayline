@@ -549,7 +549,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             window = makeWindow(title: "Dayline Settings", size: NSSize(width: 900, height: 700), route: route)
             // The widest settings controls need more than the generic minimum.
             window.minSize = NSSize(width: 820, height: 640)
-            window.contentView = NSHostingView(rootView: SettingsView().environmentObject(model).daylineTheme())
+            window.styleMask.insert(.fullSizeContentView)
+            window.toolbarStyle = .unified
+            let host = NSHostingView(rootView: SettingsView().environmentObject(model).daylineTheme())
+            // The pane's name in the toolbar comes from the SwiftUI side.
+            host.sceneBridgingOptions = [.title, .toolbars]
+            window.contentView = host
         case .checkIn:
             window = makeWindow(title: "How are you doing?", size: NSSize(width: 540, height: 800), route: route)
             window.minSize = NSSize(width: 520, height: 620)

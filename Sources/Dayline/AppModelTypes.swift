@@ -101,7 +101,9 @@ struct AdviceCacheKey: Hashable {
     var lastExerciseID: String
 }
 
+/// The Settings panes, in sidebar order.
 enum SettingsTab: String, CaseIterable, Identifiable {
+    case general = "General"
     case schedule = "Schedule"
     case breaks = "Breaks"
     case equipment = "Equipment"
@@ -109,7 +111,6 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case garmin = "Garmin"
     case journal = "Journal"
     case ai = "AI"
-    case general = "General"
 
     var id: String { rawValue }
 

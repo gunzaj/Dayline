@@ -335,9 +335,14 @@ struct MeetingsView: View {
                 Text("\(weeks.count) completed weeks · dashed line at \(limitMinutes / 60) h")
                     .font(.dlCaption)
                     .foregroundStyle(DL.muted)
-                SegmentedPicker(options: [(12, "12"), (26, "26"), (52, "52")],
-                                selection: $ui.meetingHistoryWeeks)
-                    .frame(width: 132)
+                Picker("Weeks shown", selection: $ui.meetingHistoryWeeks) {
+                    Text("12").tag(12)
+                    Text("26").tag(26)
+                    Text("52").tag(52)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
             }
             if weeks.isEmpty {
                 Text("No completed weeks yet.")

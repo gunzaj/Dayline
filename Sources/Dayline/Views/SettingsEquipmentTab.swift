@@ -5,78 +5,96 @@ import SwiftUI
 // MARK: - Equipment tab
 
 extension SettingsView {
-    // MARK: - Equipment
-
+    /// The switch turns the whole built-in list on or off; each item in the
+    /// list is a checkbox. Switching off dims the list and keeps its ticks.
+    @ViewBuilder
     var equipmentTab: some View {
-        VStack(alignment: .leading, spacing: Space.md) {
-            DlCard {
-                VStack(alignment: .leading, spacing: Space.xs) {
-                    SectionHeader(text: "At Your Desk")
-                    if model.settings.equipment.isEmpty && model.settings.customEquipment.isEmpty {
-                        Text("No equipment. Bodyweight breaks and breathing are still suggested.")
-                            .font(.dlCaption)
-                            .foregroundStyle(DL.muted)
-                    }
-                    ForEach(model.settings.equipment) { item in
-                        builtInEquipmentRow(item)
-                    }
-                    ForEach(model.settings.customEquipment) { item in
-                        customEquipmentRow(item)
-                    }
-                }
-            }
-            DlCard {
-                VStack(alignment: .leading, spacing: Space.sm) {
-                    SectionHeader(text: "Add Equipment")
-                    if !model.settings.missingBuiltInEquipment.isEmpty {
-                        HStack(spacing: Space.xs) {
-                            ForEach(model.settings.missingBuiltInEquipment) { kind in
-                                Button {
-                                    model.updateSettings { $0.addEquipment(kind) }
-                                } label: {
-                                    Label(kind.title, systemImage: "plus")
-                                }
-                                .buttonStyle(SecondaryButtonStyle())
-                            }
-                            Spacer()
-                        }
-                    }
-                    Text("Something else? Give it a name and a session length. It gets a timed activity of its own.")
-                        .font(.dlCaption)
-                        .foregroundStyle(DL.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: Space.xs) {
-                        TextField("Name, for example Pull-up bar", text: $ui.newEquipmentName)
-                            .textFieldStyle(.plain)
-                            .padding(.horizontal, Space.xs).padding(.vertical, Space.xxs)
-                            .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(DL.field))
-                            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
-                            .frame(width: 230)
-                            .onSubmit { addNewEquipment() }
-                        numberField($ui.newEquipmentMinutes, width: 46)
-                        Text("min").font(.dlCaption).foregroundStyle(DL.muted)
-                        Toggle("Counts as movement", isOn: $ui.newEquipmentStanding)
-                            .toggleStyle(.checkbox)
-                            .font(.dlCaption)
-                        Spacer()
-                        Button("Add") { addNewEquipment() }
-                            .buttonStyle(PrimaryButtonStyle())
-                            .disabled(ui.newEquipmentName.trimmingCharacters(in: .whitespaces).isEmpty)
-                    }
-                }
-            }
-            NoticeCard(title: "Why this matters",
-                       message: "Switching off or removing a piece of equipment takes every exercise that needs it out of the picker. Activities you already logged stay in your history. Bodyweight breaks and breathing stay available.")
+        Section {
+            FormSwitch(title: "Use built-in equipment",
+                       subtitle: "Dayline suggests exercises for the equipment you own. Off, it keeps to bodyweight breaks, breathing and equipment you added yourself.",
+                       isOn: Binding(
+                        get: { model.usesBuiltInEquipment },
+                        set: { model.setUsesBuiltInEquipment($0) }
+                       ))
+        }
+        equipmentListSection
+        if let item = selectedCustomEquipment {
+            customEquipmentDetails(item)
         }
     }
 
+    private static let builtInPrefix = "builtin."
+
+    private var selectedCustomEquipment: CustomEquipment? {
+        model.settings.customEquipment.first { $0.id == ui.selectedEquipmentID }
+    }
+
+    /// False for nothing picked, and for a pick that has since been removed.
+    private var hasEquipmentSelection: Bool {
+        guard let id = ui.selectedEquipmentID else { return false }
+        if selectedCustomEquipment != nil { return true }
+        return model.settings.equipment.contains { Self.builtInPrefix + $0.id.rawValue == id }
+    }
+
+    private var equipmentListSection: some View {
+        Section {
+            if model.settings.equipment.isEmpty && model.settings.customEquipment.isEmpty {
+                caption("No equipment. Bodyweight breaks and breathing are still suggested.")
+            }
+            ForEach(model.settings.equipment) { item in
+                builtInEquipmentRow(item)
+            }
+            ForEach(model.settings.customEquipment) { item in
+                customEquipmentRow(item)
+            }
+            HStack(spacing: Space.xs) {
+                Menu("Add Equipment…") {
+                    ForEach(model.settings.missingBuiltInEquipment) { kind in
+                        Button(kind.title) {
+                            model.updateSettings { $0.addEquipment(kind) }
+                            ui.selectedEquipmentID = Self.builtInPrefix + kind.rawValue
+                        }
+                        .disabled(!model.usesBuiltInEquipment)
+                    }
+                    if !model.settings.missingBuiltInEquipment.isEmpty {
+                        Divider()
+                    }
+                    Button("Something Else") { addNewEquipment() }
+                }
+                .fixedSize()
+                Button("Remove") { removeSelectedEquipment() }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .disabled(!hasEquipmentSelection)
+                    .help(hasEquipmentSelection ? "Remove the selected equipment" : "Click a row to select it first")
+                Spacer()
+            }
+        } header: {
+            Text("Your Equipment")
+        } footer: {
+            Text("Unticking or removing a piece of equipment takes every exercise that needs it out of the picker. Activities you already logged stay in your history. Bodyweight breaks and breathing stay available.")
+        }
+    }
+
+    /// Something of the user's own: it gets a timed activity, named and set
+    /// up in the section that opens under the list.
     func addNewEquipment() {
-        model.addCustomEquipment(name: ui.newEquipmentName,
-                                 minutes: max(1, min(240, ui.newEquipmentMinutes)),
-                                 countsAsStanding: ui.newEquipmentStanding)
-        ui.newEquipmentName = ""
-        ui.newEquipmentMinutes = 10
-        ui.newEquipmentStanding = false
+        let before = Set(model.settings.customEquipment.map(\.id))
+        model.addCustomEquipment(name: "New Equipment", minutes: 10, countsAsStanding: false)
+        if let added = model.settings.customEquipment.first(where: { !before.contains($0.id) }) {
+            ui.equipmentStepsDraft = added.stepsText
+            ui.selectedEquipmentID = added.id
+        }
+    }
+
+    func removeSelectedEquipment() {
+        guard let id = ui.selectedEquipmentID else { return }
+        if let custom = selectedCustomEquipment {
+            model.removeCustomEquipment(id: custom.id)
+        } else if id.hasPrefix(Self.builtInPrefix),
+                  let kind = EquipmentKind(rawValue: String(id.dropFirst(Self.builtInPrefix.count))) {
+            model.updateSettings { $0.removeEquipment(kind) }
+        }
+        ui.selectedEquipmentID = nil
     }
 
     func removeButton(_ label: String, action: @escaping () -> Void) -> some View {
@@ -89,150 +107,151 @@ extension SettingsView {
         .help(label)
     }
 
-    func builtInEquipmentRow(_ item: Equipment) -> some View {
-        let kind = item.id
-        return HStack(alignment: .top, spacing: Space.xs) {
-            Toggle(kind.title, isOn: Binding(
-                get: { model.settings.isEquipmentEnabled(kind) },
-                set: { value in model.updateSettings { $0.setEquipment(kind, enabled: value) } }
-            ))
-            .toggleStyle(.switch)
-            .labelsHidden()
-            .controlSize(.small)
-            .tint(DL.calm)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(kind.title).font(.dlBody.weight(.semibold))
-                Text(kind.defaultNote)
-                    .font(.dlCaption)
-                    .foregroundStyle(DL.muted)
-            }
-            Spacer()
-            if item.enabled {
-                CategoryPill(title: kind.breakKind.shortTitle)
-            } else {
-                Chip(text: "Off", style: .plain)
-            }
-            removeButton("Remove \(kind.title)") {
-                model.updateSettings { $0.removeEquipment(kind) }
-            }
+    /// A row that can be picked, so Remove knows what to act on.
+    private func equipmentRow<Content: View>(id: String, onSelect: @escaping () -> Void = {},
+                                             @ViewBuilder content: () -> Content) -> some View {
+        let selected = ui.selectedEquipmentID == id
+        let toggle = {
+            ui.selectedEquipmentID = selected ? nil : id
+            if !selected { onSelect() }
+        }
+        return HStack(spacing: Space.xs) {
+            content()
         }
         .padding(.vertical, Space.xxs)
+        .background(
+            RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                .fill(selected ? DL.accentSoft : Color.clear)
+                .padding(.horizontal, -Space.xs)
+        )
+        .contentShape(Rectangle())
+        .onTapGesture(perform: toggle)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityAction(named: selected ? "Deselect" : "Select", toggle)
+    }
+
+    /// "30 min" or "5–10 min": the lengths of the exercises this needs.
+    private func builtInLength(_ kind: EquipmentKind) -> String {
+        let exercises = ExerciseLibrary.everything(settings: model.settings)
+            .filter { $0.equipment == kind }
+            .map { model.settings.resolved($0) }
+        guard let low = exercises.map(\.minutesLow).min(),
+              let high = exercises.map(\.minutesHigh).max() else { return "" }
+        return low == high ? "\(low) min" : "\(low)–\(high) min"
+    }
+
+    func builtInEquipmentRow(_ item: Equipment) -> some View {
+        let kind = item.id
+        let inUse = model.usesBuiltInEquipment
+        // While the switch is off the list shows the ticks it will come back
+        // with.
+        let ticked = inUse ? item.enabled : model.parkedEquipment.contains(kind)
+        return equipmentRow(id: Self.builtInPrefix + kind.rawValue) {
+            Toggle(isOn: Binding(
+                get: { ticked },
+                set: { value in model.updateSettings { $0.setEquipment(kind, enabled: value) } }
+            )) {
+                Text(kind.title)
+                Text(kind.defaultNote)
+            }
+            .toggleStyle(.checkbox)
+            Spacer(minLength: Space.xs)
+            Text(builtInLength(kind))
+                .font(.dlCaption.monospacedDigit())
+                .foregroundStyle(DL.muted)
+                .help("Set the length of each exercise in Breaks")
+        }
+        .disabled(!inUse)
+    }
+
+    /// The usual session lengths, plus whatever this item is set to.
+    private func lengthChoices(including current: Int) -> [Int] {
+        Array(Set([5, 10, 15, 20, 30, 45, 60, 90, current])).sorted()
     }
 
     func customEquipmentRow(_ item: CustomEquipment) -> some View {
-        let expanded = ui.expandedEquipmentID == item.id
-        return VStack(alignment: .leading, spacing: 0) {
-            customEquipmentHeader(item, expanded: expanded)
-            if expanded {
-                customEquipmentDetails(item)
-                    .padding(.top, Space.xxs)
-                    .padding(.bottom, Space.xxs)
-            }
-        }
-    }
-
-    /// Intensity and steps for an activity the user added. Steps turn a short
-    /// activity into cards; a strong one is held back on a low-energy day.
-    private func customEquipmentDetails(_ item: CustomEquipment) -> some View {
-        VStack(alignment: .leading, spacing: Space.xs) {
-            HStack(spacing: Space.xs) {
-                Text("Intensity")
-                    .font(.dlCaption.weight(.semibold))
-                    .foregroundStyle(DL.muted)
-                    .frame(width: 60, alignment: .leading)
-                SegmentedPicker(options: [(1, "Light"), (2, "Moderate"), (3, "Strong")],
-                                selection: Binding(
-                                    get: { item.intensity },
-                                    set: { value in
-                                        model.updateCustomEquipment(id: item.id) { $0.intensity = value }
-                                    }))
-                    .frame(width: 250)
-                Spacer()
-            }
-            HStack(alignment: .top, spacing: Space.xs) {
-                Text("Steps")
-                    .font(.dlCaption.weight(.semibold))
-                    .foregroundStyle(DL.muted)
-                    .frame(width: 60, alignment: .leading)
-                    .padding(.top, Space.xxs)
-                VStack(alignment: .leading, spacing: Space.xxs) {
-                    TextEditor(text: Binding(
-                        get: { ui.equipmentStepsDraft },
-                        set: { value in
-                            ui.equipmentStepsDraft = value
-                            model.updateCustomEquipment(id: item.id) {
-                                $0.steps = CustomEquipment.steps(fromText: value)
-                            }
-                        }))
-                        .font(.dlBody)
-                        .scrollContentBackground(.hidden)
-                        .padding(Space.xxs)
-                        .frame(height: 84)
-                        .background(RoundedRectangle(cornerRadius: Radius.inner(outer: Radius.card, padding: Space.md), style: .continuous).fill(DL.panel))
-                        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
-                            .strokeBorder(DL.line, lineWidth: 1))
-                        .accessibilityLabel("Steps for \(item.name), one per line")
-                    Text(item.minutes >= CustomEquipment.blockMinutes
-                         ? "One step per line. From \(CustomEquipment.blockMinutes) minutes on, the session stays a countdown and lists the steps beside it."
-                         : "One step per line. The session shows them as cards and moves you on.")
-                        .font(.dlCaption)
-                        .foregroundStyle(DL.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-        }
-        .padding(Space.sm)
-        .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(DL.field))
-        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
-    }
-
-    private func customEquipmentHeader(_ item: CustomEquipment, expanded: Bool) -> some View {
-        HStack(alignment: .center, spacing: Space.xs) {
-            Toggle(item.name, isOn: Binding(
+        equipmentRow(id: item.id, onSelect: { ui.equipmentStepsDraft = item.stepsText }) {
+            Toggle(isOn: Binding(
                 get: { item.enabled },
                 set: { value in model.updateCustomEquipment(id: item.id) { $0.enabled = value } }
-            ))
-            .toggleStyle(.switch)
+            )) {
+                Text(item.name.isEmpty ? "Unnamed" : item.name)
+                Text(item.countsAsStanding ? "Your equipment, counts as movement" : "Your equipment")
+            }
+            .toggleStyle(.checkbox)
+            Spacer(minLength: Space.xs)
+            Picker("Length of \(item.name)", selection: Binding(
+                get: { item.minutes },
+                set: { value in model.updateCustomEquipment(id: item.id) { $0.minutes = value } }
+            )) {
+                ForEach(lengthChoices(including: item.minutes), id: \.self) { minutes in
+                    Text("\(minutes) min").tag(minutes)
+                }
+            }
             .labelsHidden()
-            .controlSize(.small)
-            .tint(DL.calm)
+            .fixedSize()
+        }
+    }
+
+    /// Name, intensity and steps for the selected item the user added. Steps
+    /// turn a short activity into cards; a strong one is held back on a
+    /// low-energy day.
+    private func customEquipmentDetails(_ item: CustomEquipment) -> some View {
+        Section(item.name.isEmpty ? "Selected Equipment" : item.name) {
             TextField("Name", text: Binding(
                 get: { item.name },
                 set: { value in model.updateCustomEquipment(id: item.id) { $0.name = value } }
             ))
-            .textFieldStyle(.plain)
-            .font(.dlBody.weight(.semibold))
-            .padding(.horizontal, Space.xs).padding(.vertical, Space.xxs)
-            .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(DL.field))
-            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
-            .frame(width: 200)
-            numberField(Binding(
-                get: { item.minutes },
-                set: { value in model.updateCustomEquipment(id: item.id) { $0.minutes = value } }
-            ), width: 46)
-            Text("min").font(.dlCaption).foregroundStyle(DL.muted)
-            Toggle("Counts as movement", isOn: Binding(
-                get: { item.countsAsStanding },
-                set: { value in model.updateCustomEquipment(id: item.id) { $0.countsAsStanding = value } }
-            ))
-            .toggleStyle(.checkbox)
-            .font(.dlCaption)
-            Spacer()
-            if !item.enabled {
-                Chip(text: "Off", style: .plain)
+            FormRow("Length", subtitle: "One session, from 1 to 240 minutes.") {
+                HStack(spacing: Space.xs) {
+                    numberField(Binding(
+                        get: { item.minutes },
+                        set: { value in model.updateCustomEquipment(id: item.id) { $0.minutes = value } }
+                    ))
+                    .accessibilityLabel("Length of \(item.name) in minutes")
+                    unitLabel("min")
+                }
             }
-            Button(expanded ? "Done" : (item.steps.isEmpty ? "Steps" : Fmt.count(item.steps.count, "step"))) {
-                ui.equipmentStepsDraft = item.stepsText
-                ui.expandedEquipmentID = expanded ? nil : item.id
+            FormCheckbox(title: "Counts as movement",
+                         subtitle: "A session counts in full toward the standing and walking goal.",
+                         isOn: Binding(
+                            get: { item.countsAsStanding },
+                            set: { value in model.updateCustomEquipment(id: item.id) { $0.countsAsStanding = value } }
+                         ))
+            Picker(selection: Binding(
+                get: { item.intensity },
+                set: { value in model.updateCustomEquipment(id: item.id) { $0.intensity = value } }
+            )) {
+                Text("Light").tag(1)
+                Text("Moderate").tag(2)
+                Text("Strong").tag(3)
+            } label: {
+                Text("Intensity")
+                Text("A strong activity is held back on a low-energy day.")
             }
-            .buttonStyle(LinkButtonStyle())
-            .fixedSize()
-            .accessibilityLabel(expanded ? "Close the details for \(item.name)"
-                                : "Edit steps and intensity for \(item.name)")
-            removeButton("Remove \(item.name)") {
-                model.removeCustomEquipment(id: item.id)
+            .pickerStyle(.segmented)
+            VStack(alignment: .leading, spacing: Space.xxs) {
+                Text("Steps")
+                TextEditor(text: Binding(
+                    get: { ui.equipmentStepsDraft },
+                    set: { value in
+                        ui.equipmentStepsDraft = value
+                        model.updateCustomEquipment(id: item.id) {
+                            $0.steps = CustomEquipment.steps(fromText: value)
+                        }
+                    }))
+                    .font(.dlBody)
+                    .scrollContentBackground(.hidden)
+                    .padding(Space.xxs)
+                    .frame(height: 84)
+                    .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(DL.field))
+                    .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                        .strokeBorder(DL.line, lineWidth: 1))
+                    .accessibilityLabel("Steps for \(item.name), one per line")
+                caption(item.minutes >= CustomEquipment.blockMinutes
+                        ? "One step per line. From \(CustomEquipment.blockMinutes) minutes on, the session stays a countdown and lists the steps beside it."
+                        : "One step per line. The session shows them as cards and moves you on.")
             }
         }
-        .padding(.vertical, Space.xxs)
     }
 }
