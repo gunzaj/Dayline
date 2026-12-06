@@ -67,29 +67,16 @@ enum DL {
 
 // MARK: - Building blocks
 
-/// Card header: "AT YOUR DESK".
-struct Eyebrow: View {
+/// The heading of a card or a group of rows: "At Your Desk". Title Case,
+/// never uppercase.
+struct SectionHeader: View {
     var text: String
     var color: Color = .textSecondary
 
     var body: some View {
-        Text(text.uppercased())
-            .font(.system(size: 11, weight: .semibold))
-            .tracking(0.6)
+        Text(text)
+            .font(.dlBody.weight(.semibold))
             .foregroundStyle(color)
-    }
-}
-
-/// Page kicker: "EQUIPMENT". One per screen, in dark ink so it clears AA at
-/// 11 pt; orange is reserved for actions and due breaks.
-struct Kicker: View {
-    var text: String
-
-    var body: some View {
-        Text(text.uppercased())
-            .font(.system(size: 11, weight: .bold))
-            .tracking(0.8)
-            .foregroundStyle(Color.textPrimary)
     }
 }
 
@@ -135,7 +122,7 @@ struct Chip: View {
     var trailingSymbol: String?
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Space.xxs) {
             if let symbol {
                 Image(systemName: symbol).font(.system(size: 9.5, weight: .semibold))
             }
@@ -144,10 +131,10 @@ struct Chip: View {
                 Image(systemName: trailingSymbol).font(.system(size: 8, weight: .bold))
             }
         }
-        .font(.system(size: 11.5, weight: .semibold))
+        .font(.dlCaption.weight(.semibold))
         .foregroundStyle(style.foreground)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 3)
+        .padding(.horizontal, Space.sm)
+        .padding(.vertical, Space.xxs)
         .background(Capsule().fill(style.background))
         .overlay(Capsule().strokeBorder(style.border, lineWidth: 1))
         .fixedSize()
@@ -172,20 +159,20 @@ struct StatCard: View {
     var tint: Color = Color.textPrimary
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: Space.xxs) {
             Text(value)
-                .font(.system(size: 20, weight: .semibold, design: .rounded))
+                .font(.dlTitle)
                 .monospacedDigit()
                 .foregroundStyle(tint)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             Text(label)
-                .font(.system(size: 11.5))
+                .font(.dlCaption)
                 .foregroundStyle(Color.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
+        .padding(Space.sm)
         .daylineCard()
     }
 }
@@ -193,10 +180,10 @@ struct StatCard: View {
 struct LinkButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 12.5, weight: .semibold))
+            .font(.dlBody.weight(.semibold))
             .foregroundStyle(configuration.isPressed ? Color.accentText : Color.textPrimary)
-            .padding(.horizontal, 4)
-            .padding(.vertical, 2)
+            .padding(.horizontal, Space.xxs)
+            .padding(.vertical, Space.xxs)
             .contentShape(Rectangle())
             .pressFeedback(configuration.isPressed)
     }
@@ -211,7 +198,7 @@ struct Ring: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(spacing: 4) {
+        VStack(spacing: Space.xxs) {
             ZStack {
                 Circle()
                     .stroke(Color.borderHairline, lineWidth: 4)
@@ -223,7 +210,7 @@ struct Ring: View {
                     // a break lands. Reduce Motion keeps the instant update.
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.45), value: progress)
                 Text(value)
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(.dlCaption.weight(.semibold))
                     .monospacedDigit()
                     .foregroundStyle(Color.textPrimary)
             }
@@ -240,7 +227,7 @@ struct Ring: View {
                        value: progress >= 1)
             .frame(width: size, height: size)
             Text(label)
-                .font(.system(size: 10.5))
+                .font(.dlCaption)
                 .foregroundStyle(Color.textSecondary)
                 .lineLimit(1)
         }
@@ -304,11 +291,11 @@ struct ToggleRow: View {
     @Binding var isOn: Bool
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 13))
+        HStack(alignment: .center, spacing: Space.sm) {
+            VStack(alignment: .leading, spacing: Space.xxs) {
+                Text(title).font(.dlBody)
                 if let subtitle {
-                    Text(subtitle).font(.system(size: 12.5)).foregroundStyle(Color.textSecondary)
+                    Text(subtitle).font(.dlBody).foregroundStyle(Color.textSecondary)
                 }
             }
             Spacer(minLength: 8)
@@ -319,7 +306,7 @@ struct ToggleRow: View {
                 .tint(Color.semanticCalm)
                 .accessibilityLabel(title)
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, Space.xxs)
         .overlay(alignment: .bottom) { Rectangle().fill(Color.borderHairline).frame(height: 1) }
     }
 }
@@ -336,17 +323,17 @@ struct SettingRow<Trailing: View>: View {
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 13))
+        HStack(alignment: .center, spacing: Space.sm) {
+            VStack(alignment: .leading, spacing: Space.xxs) {
+                Text(title).font(.dlBody)
                 if let subtitle {
-                    Text(subtitle).font(.system(size: 12.5)).foregroundStyle(Color.textSecondary)
+                    Text(subtitle).font(.dlBody).foregroundStyle(Color.textSecondary)
                 }
             }
             Spacer(minLength: 8)
             trailing
         }
-        .padding(.vertical, 9)
+        .padding(.vertical, Space.xs)
         .overlay(alignment: .bottom) { Rectangle().fill(Color.borderHairline).frame(height: 1) }
     }
 }
@@ -364,10 +351,10 @@ struct SegmentedPicker<T: Hashable>: View {
                     selection = option.0
                 } label: {
                     Text(option.1)
-                        .font(.system(size: 12.5, weight: selection == option.0 ? .semibold : .regular))
+                        .font(.dlBody.weight(selection == option.0 ? .semibold : .regular))
                         .foregroundStyle(selection == option.0 ? Color.textOnAccent : Color.textPrimary)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 5)
+                        .padding(.horizontal, Space.sm)
+                        .padding(.vertical, Space.xxs)
                         .frame(maxWidth: .infinity)
                         .background {
                             // One pill that slides between segments reads as a
@@ -449,28 +436,28 @@ struct NoticeCard: View {
     var secondary: (String, () -> Void)?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: Space.xxs) {
+            HStack(spacing: Space.xs) {
                 Image(systemName: "info.circle")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(tone.text)
-                Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.textPrimary)
+                Text(title).font(.dlBody.weight(.semibold)).foregroundStyle(Color.textPrimary)
             }
             Text(message)
-                .font(.system(size: 12.5))
+                .font(.dlBody)
                 .foregroundStyle(tone.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             if let action {
-                HStack(spacing: 8) {
+                HStack(spacing: Space.xs) {
                     Button(action.0, action: action.1).buttonStyle(PrimaryButtonStyle())
                     if let secondary {
                         Button(secondary.0, action: secondary.1).buttonStyle(SecondaryButtonStyle())
                     }
                 }
-                .padding(.top, 3)
+                .padding(.top, Space.xxs)
             }
         }
-        .padding(14)
+        .padding(Space.md)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(tone.fill))
         .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
@@ -559,17 +546,17 @@ struct MoodGridView: View {
     private let side = MoodGrid.tileSize * 4 + MoodGrid.tileGap * 2 + MoodGrid.quadrantGap
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Space.sm) {
             grid
 
             if let previous, let previousCaption {
-                HStack(spacing: 6) {
+                HStack(spacing: Space.xs) {
                     RoundedRectangle(cornerRadius: 3, style: .continuous)
                         .strokeBorder(Color.textPrimary.opacity(0.6),
                                       style: StrokeStyle(lineWidth: 1.5, dash: [3, 2]))
                         .frame(width: 12, height: 12)
                     Text("\(previousCaption): \(previous.title)")
-                        .font(.system(size: 11.5))
+                        .font(.dlCaption)
                         .foregroundStyle(Color.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -578,7 +565,7 @@ struct MoodGridView: View {
 
             if let selection {
                 wordPicker(selection)
-                    .padding(.top, 2)
+                    .padding(.top, Space.xxs)
                     .transition(.opacity)
             }
         }
@@ -593,12 +580,12 @@ struct MoodGridView: View {
     /// Only the squares take the arrow keys, Space and Return. The word field
     /// sits outside, so a space typed into it is a space.
     private var grid: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 10) {
+        VStack(alignment: .leading, spacing: Space.sm) {
+            HStack(alignment: .top, spacing: Space.xs) {
                 VStack(alignment: .trailing) {
-                    Text("High").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.textPrimary)
+                    Text("High").font(.dlBody.weight(.semibold)).foregroundStyle(Color.textPrimary)
                     Spacer()
-                    Text("Low").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.textPrimary)
+                    Text("Low").font(.dlBody.weight(.semibold)).foregroundStyle(Color.textPrimary)
                 }
                 .frame(height: side)
 
@@ -609,12 +596,12 @@ struct MoodGridView: View {
             }
 
             HStack {
-                Text("Unpleasant").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.textPrimary)
+                Text("Unpleasant").font(.dlBody.weight(.semibold)).foregroundStyle(Color.textPrimary)
                 Spacer()
-                Text("Pleasant").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.textPrimary)
+                Text("Pleasant").font(.dlBody.weight(.semibold)).foregroundStyle(Color.textPrimary)
             }
             .frame(width: side)
-            .padding(.leading, 36)
+            .padding(.leading, Space.xl)
         }
         .focusable(!disabled)
         .onMoveCommand { direction in
@@ -781,12 +768,12 @@ struct MoodGridView: View {
     }
 
     private func sectionHeader(_ title: String, _ hint: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
             Text(title)
-                .font(.system(size: 12, weight: .semibold))
+                .font(.dlBody.weight(.semibold))
                 .foregroundStyle(Color.textPrimary)
             Text(hint)
-                .font(.system(size: 11.5))
+                .font(.dlCaption)
                 .foregroundStyle(Color.textSecondary)
         }
     }
@@ -795,16 +782,16 @@ struct MoodGridView: View {
                       dimmed: Bool = false, quiet: Bool = false,
                       action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 4) {
+            HStack(spacing: Space.xxs) {
                 if let symbol {
                     Image(systemName: symbol).font(.system(size: 9.5, weight: .semibold))
                 }
                 Text(text)
             }
-            .font(.system(size: 12, weight: selected ? .semibold : .regular))
+            .font(.dlBody.weight(selected ? .semibold : .regular))
             .foregroundStyle(selected ? Color.textOnAccent : (quiet ? Color.textSecondary : Color.textPrimary))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
+            .padding(.horizontal, Space.sm)
+            .padding(.vertical, Space.xxs)
             .background(Capsule().fill(selected ? Color.semanticCalm : Color.bgCard))
             .overlay(Capsule().strokeBorder(
                 selected ? Color.clear : Color.borderHairline,
@@ -823,21 +810,21 @@ struct MoodGridView: View {
         let words = MoodVocabulary.suggestions(energy: selection.energy, mood: selection.mood,
                                                history: history, selected: selection.words)
         let full = selection.words.count >= MoodVocabulary.maxWords
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 6) {
+        return VStack(alignment: .leading, spacing: Space.sm) {
+            HStack(spacing: Space.xs) {
                 Circle().fill(DL.quadrant(q)).frame(width: 8, height: 8)
                 Text(q.name)
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.dlBody.weight(.semibold))
                     .foregroundStyle(Color.textPrimary)
                 Text("energy \(selection.energy) of 4 · pleasantness \(selection.mood) of 4")
-                    .font(.system(size: 11.5))
+                    .font(.dlCaption)
                     .foregroundStyle(Color.textSecondary)
             }
 
-            VStack(alignment: .leading, spacing: 7) {
+            VStack(alignment: .leading, spacing: Space.xs) {
                 sectionHeader("Which words fit?",
                               full ? "Three picked. Tap one to drop it." : "Optional, up to three.")
-                FlowLayout(spacing: 6) {
+                FlowLayout(spacing: Space.xs) {
                     ForEach(words.primary + (ui.showMore ? words.more : []), id: \.self) { word in
                         let picked = selection.words.contains(word)
                         pill(word, selected: picked, dimmed: full && !picked) {
@@ -853,10 +840,10 @@ struct MoodGridView: View {
                     if ui.addingWord {
                         TextField("Your word", text: $ui.draft)
                             .textFieldStyle(.plain)
-                            .font(.system(size: 12))
+                            .font(.dlBody)
                             .frame(width: 120)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
+                            .padding(.horizontal, Space.sm)
+                            .padding(.vertical, Space.xxs)
                             .background(Capsule().fill(Color.bgCard))
                             .overlay(Capsule().strokeBorder(Color.semanticCalm, lineWidth: 1))
                             .focused($draftFocused)
@@ -879,9 +866,9 @@ struct MoodGridView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 7) {
+            VStack(alignment: .leading, spacing: Space.xs) {
                 sectionHeader("What is driving it?", "Optional.")
-                FlowLayout(spacing: 6) {
+                FlowLayout(spacing: Space.xs) {
                     ForEach(MoodDriver.allCases) { driver in
                         pill(driver.label, selected: selection.drivers.contains(driver)) {
                             toggle(driver: driver, in: selection)
@@ -904,20 +891,18 @@ struct QuadrantDot: View {
 // MARK: - Layout helpers
 
 struct PageHeader: View {
-    var eyebrow: String
     var title: String
     var subtitle: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Kicker(text: eyebrow)
+        VStack(alignment: .leading, spacing: Space.xxs) {
             Text(title)
-                .font(.system(size: 26, weight: .bold, design: .rounded))
+                .font(.dlTitle)
                 .tracking(-0.4)
                 .foregroundStyle(Color.textPrimary)
             if let subtitle {
                 Text(subtitle)
-                    .font(.system(size: 14))
+                    .font(.dlBody)
                     .foregroundStyle(Color.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -932,14 +917,14 @@ struct EmptyStateView: View {
     var message: String
 
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: Space.xs) {
             Image(systemName: symbol).font(.system(size: 26)).foregroundStyle(Color.textSecondary.opacity(0.7))
-            Text(title).font(.system(size: 14, weight: .semibold))
-            Text(message).font(.system(size: 12)).foregroundStyle(Color.textSecondary)
+            Text(title).font(.dlHeadline)
+            Text(message).font(.dlBody).foregroundStyle(Color.textSecondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 320)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 36)
+        .padding(.vertical, Space.xl)
     }
 }

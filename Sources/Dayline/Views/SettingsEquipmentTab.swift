@@ -8,13 +8,13 @@ extension SettingsView {
     // MARK: - Equipment
 
     var equipmentTab: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: Space.md) {
             DlCard {
-                VStack(alignment: .leading, spacing: 8) {
-                    Eyebrow(text: "At your desk")
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    SectionHeader(text: "At Your Desk")
                     if model.settings.equipment.isEmpty && model.settings.customEquipment.isEmpty {
                         Text("No equipment. Bodyweight breaks and breathing are still suggested.")
-                            .font(.system(size: 11.5))
+                            .font(.dlCaption)
                             .foregroundStyle(DL.muted)
                     }
                     ForEach(model.settings.equipment) { item in
@@ -26,10 +26,10 @@ extension SettingsView {
                 }
             }
             DlCard {
-                VStack(alignment: .leading, spacing: 10) {
-                    Eyebrow(text: "Add equipment")
+                VStack(alignment: .leading, spacing: Space.sm) {
+                    SectionHeader(text: "Add Equipment")
                     if !model.settings.missingBuiltInEquipment.isEmpty {
-                        HStack(spacing: 8) {
+                        HStack(spacing: Space.xs) {
                             ForEach(model.settings.missingBuiltInEquipment) { kind in
                                 Button {
                                     model.updateSettings { $0.addEquipment(kind) }
@@ -42,22 +42,22 @@ extension SettingsView {
                         }
                     }
                     Text("Something else? Give it a name and a session length. It gets a timed activity of its own.")
-                        .font(.system(size: 11.5))
+                        .font(.dlCaption)
                         .foregroundStyle(DL.muted)
                         .fixedSize(horizontal: false, vertical: true)
-                    HStack(spacing: 8) {
+                    HStack(spacing: Space.xs) {
                         TextField("Name, for example Pull-up bar", text: $ui.newEquipmentName)
                             .textFieldStyle(.plain)
-                            .padding(.horizontal, 8).padding(.vertical, 5)
-                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
-                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+                            .padding(.horizontal, Space.xs).padding(.vertical, Space.xxs)
+                            .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(DL.field))
+                            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
                             .frame(width: 230)
                             .onSubmit { addNewEquipment() }
                         numberField($ui.newEquipmentMinutes, width: 46)
-                        Text("min").font(.system(size: 11)).foregroundStyle(DL.muted)
+                        Text("min").font(.dlCaption).foregroundStyle(DL.muted)
                         Toggle("Counts as movement", isOn: $ui.newEquipmentStanding)
                             .toggleStyle(.checkbox)
-                            .font(.system(size: 11.5))
+                            .font(.dlCaption)
                         Spacer()
                         Button("Add") { addNewEquipment() }
                             .buttonStyle(PrimaryButtonStyle())
@@ -91,7 +91,7 @@ extension SettingsView {
 
     func builtInEquipmentRow(_ item: Equipment) -> some View {
         let kind = item.id
-        return HStack(alignment: .top, spacing: 10) {
+        return HStack(alignment: .top, spacing: Space.xs) {
             Toggle(kind.title, isOn: Binding(
                 get: { model.settings.isEquipmentEnabled(kind) },
                 set: { value in model.updateSettings { $0.setEquipment(kind, enabled: value) } }
@@ -101,9 +101,9 @@ extension SettingsView {
             .controlSize(.small)
             .tint(DL.calm)
             VStack(alignment: .leading, spacing: 1) {
-                Text(kind.title).font(.system(size: 12.5, weight: .medium))
+                Text(kind.title).font(.dlBody.weight(.semibold))
                 Text(kind.defaultNote)
-                    .font(.system(size: 11))
+                    .font(.dlCaption)
                     .foregroundStyle(DL.muted)
             }
             Spacer()
@@ -116,7 +116,7 @@ extension SettingsView {
                 model.updateSettings { $0.removeEquipment(kind) }
             }
         }
-        .padding(.vertical, 5)
+        .padding(.vertical, Space.xxs)
     }
 
     func customEquipmentRow(_ item: CustomEquipment) -> some View {
@@ -125,8 +125,8 @@ extension SettingsView {
             customEquipmentHeader(item, expanded: expanded)
             if expanded {
                 customEquipmentDetails(item)
-                    .padding(.top, 4)
-                    .padding(.bottom, 6)
+                    .padding(.top, Space.xxs)
+                    .padding(.bottom, Space.xxs)
             }
         }
     }
@@ -134,10 +134,10 @@ extension SettingsView {
     /// Intensity and steps for an activity the user added. Steps turn a short
     /// activity into cards; a strong one is held back on a low-energy day.
     private func customEquipmentDetails(_ item: CustomEquipment) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: Space.xs) {
+            HStack(spacing: Space.xs) {
                 Text("Intensity")
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.dlCaption.weight(.semibold))
                     .foregroundStyle(DL.muted)
                     .frame(width: 60, alignment: .leading)
                 SegmentedPicker(options: [(1, "Light"), (2, "Moderate"), (3, "Strong")],
@@ -149,13 +149,13 @@ extension SettingsView {
                     .frame(width: 250)
                 Spacer()
             }
-            HStack(alignment: .top, spacing: 8) {
+            HStack(alignment: .top, spacing: Space.xs) {
                 Text("Steps")
-                    .font(.system(size: 10.5, weight: .medium))
+                    .font(.dlCaption.weight(.semibold))
                     .foregroundStyle(DL.muted)
                     .frame(width: 60, alignment: .leading)
-                    .padding(.top, 5)
-                VStack(alignment: .leading, spacing: 4) {
+                    .padding(.top, Space.xxs)
+                VStack(alignment: .leading, spacing: Space.xxs) {
                     TextEditor(text: Binding(
                         get: { ui.equipmentStepsDraft },
                         set: { value in
@@ -164,30 +164,30 @@ extension SettingsView {
                                 $0.steps = CustomEquipment.steps(fromText: value)
                             }
                         }))
-                        .font(.system(size: 12))
+                        .font(.dlBody)
                         .scrollContentBackground(.hidden)
-                        .padding(5)
+                        .padding(Space.xxs)
                         .frame(height: 84)
-                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.panel))
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .background(RoundedRectangle(cornerRadius: Radius.inner(outer: Radius.card, padding: Space.md), style: .continuous).fill(DL.panel))
+                        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
                             .strokeBorder(DL.line, lineWidth: 1))
                         .accessibilityLabel("Steps for \(item.name), one per line")
                     Text(item.minutes >= CustomEquipment.blockMinutes
                          ? "One step per line. From \(CustomEquipment.blockMinutes) minutes on, the session stays a countdown and lists the steps beside it."
                          : "One step per line. The session shows them as cards and moves you on.")
-                        .font(.system(size: 10.5))
+                        .font(.dlCaption)
                         .foregroundStyle(DL.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+        .padding(Space.sm)
+        .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(DL.field))
+        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
     }
 
     private func customEquipmentHeader(_ item: CustomEquipment, expanded: Bool) -> some View {
-        HStack(alignment: .center, spacing: 10) {
+        HStack(alignment: .center, spacing: Space.xs) {
             Toggle(item.name, isOn: Binding(
                 get: { item.enabled },
                 set: { value in model.updateCustomEquipment(id: item.id) { $0.enabled = value } }
@@ -201,22 +201,22 @@ extension SettingsView {
                 set: { value in model.updateCustomEquipment(id: item.id) { $0.name = value } }
             ))
             .textFieldStyle(.plain)
-            .font(.system(size: 12.5, weight: .medium))
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+            .font(.dlBody.weight(.semibold))
+            .padding(.horizontal, Space.xs).padding(.vertical, Space.xxs)
+            .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(DL.field))
+            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
             .frame(width: 200)
             numberField(Binding(
                 get: { item.minutes },
                 set: { value in model.updateCustomEquipment(id: item.id) { $0.minutes = value } }
             ), width: 46)
-            Text("min").font(.system(size: 11)).foregroundStyle(DL.muted)
+            Text("min").font(.dlCaption).foregroundStyle(DL.muted)
             Toggle("Counts as movement", isOn: Binding(
                 get: { item.countsAsStanding },
                 set: { value in model.updateCustomEquipment(id: item.id) { $0.countsAsStanding = value } }
             ))
             .toggleStyle(.checkbox)
-            .font(.system(size: 11.5))
+            .font(.dlCaption)
             Spacer()
             if !item.enabled {
                 Chip(text: "Off", style: .plain)
@@ -233,6 +233,6 @@ extension SettingsView {
                 model.removeCustomEquipment(id: item.id)
             }
         }
-        .padding(.vertical, 5)
+        .padding(.vertical, Space.xxs)
     }
 }

@@ -15,7 +15,7 @@ struct PlanView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: Space.md) {
                 header
                 if let plan {
                     feasibilityCard
@@ -31,8 +31,8 @@ struct PlanView: View {
                 }
                 footer
             }
-            .padding(.horizontal, 32)
-            .padding(.vertical, 28)
+            .padding(.horizontal, Space.xl)
+            .padding(.vertical, Space.lg)
         }
         .background(DL.window)
         .onAppear { model.evaluate(forceTick: true) }
@@ -40,18 +40,17 @@ struct PlanView: View {
 
     private var header: some View {
         HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 3) {
-                Kicker(text: "Today's plan")
+            VStack(alignment: .leading, spacing: Space.xxs) {
                 Text("\(Fmt.weekdayLong.string(from: model.now)), \(Fmt.dayMonth.string(from: model.now))")
-                    .font(.system(size: 26, weight: .bold, design: .rounded))
+                    .font(.dlTitle)
                     .tracking(-0.4)
                     .foregroundStyle(DL.ink)
                 Text(subtitle)
-                    .font(.system(size: 14))
+                    .font(.dlBody)
                     .foregroundStyle(DL.muted)
             }
             Spacer()
-            HStack(spacing: 8) {
+            HStack(spacing: Space.xs) {
                 if day?.start == nil {
                     Button("Start Day") { model.startDay() }
                         .buttonStyle(PrimaryButtonStyle())
@@ -72,10 +71,10 @@ struct PlanView: View {
         if let report = model.feasibility {
             let concerns = report.concerns
             if concerns.isEmpty {
-                HStack(spacing: 8) {
+                HStack(spacing: Space.xs) {
                     Chip(text: report.headline, style: .calm, symbol: "checkmark")
                     Text(report.lines.map(\.text).joined(separator: " "))
-                        .font(.system(size: 11.5)).foregroundStyle(DL.muted)
+                        .font(.dlCaption).foregroundStyle(DL.muted)
                         .lineLimit(2)
                     Spacer()
                 }
@@ -99,7 +98,7 @@ struct PlanView: View {
 
     private func morningStats(_ plan: DayPlan) -> some View {
         let daily = model.state.dailyHealth(dayKey)
-        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Space.xs), count: 4), spacing: Space.xs) {
             StatCard(value: daily?.sleepMinutes.map { Fmt.compactDuration($0) } ?? "—",
                      label: "sleep" + (daily?.sleepScore.map { " · score \($0)" } ?? ""))
             StatCard(value: daily?.hrvStatus ?? "—", label: "overnight HRV")
@@ -128,19 +127,19 @@ struct PlanView: View {
             detail = "Box breathing is offered before movement breaks."
             style = .calm
         }
-        return HStack(spacing: 8) {
+        return HStack(spacing: Space.xs) {
             Chip(text: label, style: style)
-            Text(detail).font(.system(size: 11.5)).foregroundStyle(DL.muted)
+            Text(detail).font(.dlCaption).foregroundStyle(DL.muted)
             Spacer()
         }
     }
 
     private func timelineSection(_ plan: DayPlan) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Space.xs) {
             HStack {
-                Eyebrow(text: "The day")
+                SectionHeader(text: "The Day")
                 Spacer()
-                HStack(spacing: 10) {
+                HStack(spacing: Space.xs) {
                     legend(DL.muted, "meeting")
                     legend(DL.accent, "break")
                     legend(DL.warnFill, "lunch")
@@ -162,12 +161,12 @@ struct PlanView: View {
                     let pick = isSlot ? forecast[item.id] : nil
                     let taken = isSlot && item.start <= model.now
                         ? BreakForecast.record(for: item, events: todays) : nil
-                    HStack(alignment: .top, spacing: 10) {
+                    HStack(alignment: .top, spacing: Space.xs) {
                         VStack(alignment: .trailing, spacing: 1) {
                             Text(Fmt.time.string(from: item.start))
-                                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                                .font(.dlCaption.weight(.semibold).monospacedDigit())
                             Text(Fmt.time.string(from: item.end))
-                                .font(.system(size: 9).monospacedDigit())
+                                .font(.dlCaption.monospacedDigit())
                                 .foregroundStyle(DL.muted.opacity(0.7))
                         }
                         .frame(width: 42, alignment: .trailing)
@@ -187,12 +186,12 @@ struct PlanView: View {
                                     .frame(minHeight: 22)
                             }
                         }
-                        .padding(.top, 2)
+                        .padding(.top, Space.xxs)
 
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
+                        VStack(alignment: .leading, spacing: Space.xxs) {
+                            HStack(spacing: Space.xs) {
                                 Text(slotTitle(item, pick: pick, taken: taken))
-                                    .font(.system(size: 12.5, weight: focused ? .semibold : .regular))
+                                    .font(.dlBody.weight(focused ? .semibold : .regular))
                                     .foregroundStyle(past ? DL.muted : (focused ? DL.ink : DL.ink.opacity(0.92)))
                                 if current {
                                     Chip(text: "Now", style: .accent)
@@ -221,29 +220,29 @@ struct PlanView: View {
                             let detail = slotDetail(item, pick: pick, taken: taken)
                             if !detail.isEmpty {
                                 Text(detail)
-                                    .font(.system(size: 10.5))
+                                    .font(.dlCaption)
                                     .foregroundStyle(DL.muted)
                             }
                         }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
+                        .padding(.horizontal, Space.xs)
+                        .padding(.vertical, Space.xxs)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
                                 .fill(focused ? DL.accentSoft : Color.clear)
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
                                 .strokeBorder(focused ? DL.accentBorder : Color.clear, lineWidth: 1)
                         )
-                        .padding(.bottom, 8)
+                        .padding(.bottom, Space.xs)
                     }
                     .opacity(past ? 0.55 : 1)
                 }
             }
-            .padding(12)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+            .padding(Space.sm)
+            .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.panel))
+            .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
         }
     }
 
@@ -307,13 +306,13 @@ struct PlanView: View {
     private var plannedBreaksSection: some View {
         if model.settings.ai.breakPlanning {
             let stored = model.state.breakPlans[dayKey]
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    Eyebrow(text: "Planned breaks")
+            VStack(alignment: .leading, spacing: Space.xs) {
+                HStack(spacing: Space.xs) {
+                    SectionHeader(text: "Planned Breaks")
                     Spacer()
                     if model.planBusy {
                         Text("Planning…")
-                            .font(.system(size: 10.5))
+                            .font(.dlCaption)
                             .foregroundStyle(DL.muted)
                     } else if let stored, !stored.items.isEmpty {
                         // "Outdated" is about today's plan only. A plan from a
@@ -329,14 +328,14 @@ struct PlanView: View {
                     }
                 }
                 if let stored, !stored.items.isEmpty {
-                    VStack(spacing: 6) {
+                    VStack(spacing: Space.xxs) {
                         ForEach(stored.items) { item in
                             plannedBreakRow(item, plan: stored)
                         }
                     }
                     if let note = stored.note, !note.isEmpty {
                         Text(note)
-                            .font(.system(size: 11))
+                            .font(.dlCaption)
                             .foregroundStyle(DL.muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -344,7 +343,7 @@ struct PlanView: View {
                           attempt.dayKey == dayKey, case .failed(let message) = attempt.outcome {
                     // A failed request used to be visible only in Settings → AI.
                     Text("The plan request failed: \(message). The rules pick each break.")
-                        .font(.system(size: 11.5))
+                        .font(.dlCaption)
                         .foregroundStyle(DL.muted)
                         .fixedSize(horizontal: false, vertical: true)
                     Button("Try Again") { model.runBreakPlan() }
@@ -354,14 +353,14 @@ struct PlanView: View {
                     Text(dayKey == DayKey.make(model.now)
                          ? "No plan yet today. The rules pick each break until one arrives."
                          : "No plan for this day. The rules picked each break.")
-                        .font(.system(size: 11.5))
+                        .font(.dlCaption)
                         .foregroundStyle(DL.muted)
                 }
             }
-            .padding(12)
+            .padding(Space.sm)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.panel))
+            .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
                 .strokeBorder(DL.line, lineWidth: 1))
         }
     }
@@ -370,15 +369,15 @@ struct PlanView: View {
         let exercise = ExerciseLibrary.find(item.exerciseID, settings: model.settings)
         let used = plan.isUsed(item.id)
         let past = item.gapEnd <= model.now
-        return HStack(alignment: .top, spacing: 8) {
+        return HStack(alignment: .top, spacing: Space.xs) {
             Text(Fmt.time.string(from: item.gapStart))
-                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                .font(.dlCaption.weight(.semibold).monospacedDigit())
                 .foregroundStyle(DL.muted)
                 .frame(width: 44, alignment: .leading)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: Space.xxs) {
+                HStack(spacing: Space.xs) {
                     Text(exercise?.name ?? item.exerciseID)
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.dlBody.weight(.semibold))
                         .foregroundStyle(used || past ? DL.muted : DL.ink)
                     if used {
                         Chip(text: "Done", style: .calm, symbol: "checkmark")
@@ -389,21 +388,21 @@ struct PlanView: View {
                 }
                 if !item.why.isEmpty {
                     Text(item.why)
-                        .font(.system(size: 10.5))
+                        .font(.dlCaption)
                         .foregroundStyle(DL.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Text("Gap \(Fmt.time.string(from: item.gapStart))–\(Fmt.time.string(from: item.gapEnd))"
                      + (exercise.map { " · from \($0.minutesLow) min" } ?? ""))
-                    .font(.system(size: 10))
+                    .font(.dlCaption)
                     .foregroundStyle(DL.muted.opacity(0.8))
             }
         }
-        .padding(8)
+        .padding(Space.xs)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+        .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
             .fill(used ? Color.clear : DL.accentSoft.opacity(0.45)))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
             .strokeBorder(used ? DL.line : DL.accentBorder, lineWidth: 1))
     }
 
@@ -418,54 +417,54 @@ struct PlanView: View {
     }
 
     private func protectionCards(_ plan: DayPlan) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            VStack(alignment: .leading, spacing: 6) {
-                Eyebrow(text: "Lunch")
+        HStack(alignment: .top, spacing: Space.xs) {
+            VStack(alignment: .leading, spacing: Space.xxs) {
+                SectionHeader(text: "Lunch")
                 if let lunch = plan.lunchGap {
                     Text("Protected · \(lunch.minutes >= 60 ? "\(lunch.minutes / 60) h" : "\(lunch.minutes) min") free")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.dlHeadline)
                     Text("Around \(Fmt.time.string(from: max(lunch.start, model.settings.lunchWindowStart.date(on: model.now)))). The engine will not book a break over it.")
-                        .font(.system(size: 12))
+                        .font(.dlBody)
                         .foregroundStyle(DL.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
                     Text("No protected gap")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.dlHeadline)
                         .foregroundStyle(DL.warn)
                     Text("The calendar has no \(model.settings.lunchTargetMinutes)-minute gap between \(model.settings.lunchWindowStart.display) and \(model.settings.lunchWindowEnd.display). The engine still offers lunch when a gap opens.")
-                        .font(.system(size: 12))
+                        .font(.dlBody)
                         .foregroundStyle(DL.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                HStack(spacing: 6) {
+                HStack(spacing: Space.xs) {
                     Chip(text: metrics.lunchMinutes >= model.settings.lunchTargetMinutes ? "Taken" : "Not yet",
                          style: metrics.lunchMinutes >= model.settings.lunchTargetMinutes ? .calm : .plain)
                     if metrics.lunchMinutes > 0 {
-                        Text("\(metrics.lunchMinutes) min").font(.system(size: 10.5)).foregroundStyle(DL.muted)
+                        Text("\(metrics.lunchMinutes) min").font(.dlCaption).foregroundStyle(DL.muted)
                     }
                 }
             }
-            .padding(12)
+            .padding(Space.sm)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.panel))
+            .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
 
-            VStack(alignment: .leading, spacing: 6) {
-                Eyebrow(text: "Long blocks")
+            VStack(alignment: .leading, spacing: Space.xxs) {
+                SectionHeader(text: "Long Blocks")
                 Text(longBlockText(plan))
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.dlHeadline)
                 Text("A meeting of \(model.settings.longMeetingMinutes)+ min or \(model.settings.backToBackMinutes)+ min back-to-back asks for a break in the next gap.")
-                    .font(.system(size: 11))
+                    .font(.dlCaption)
                     .foregroundStyle(DL.muted)
                     .fixedSize(horizontal: false, vertical: true)
                 if let run = plan.events.isEmpty ? nil : plan.longestBackToBackMinutes, run > 0 {
                     Chip(text: "Longest run \(Fmt.compactDuration(run))", style: run >= model.settings.backToBackMinutes ? .warn : .plain)
                 }
             }
-            .padding(12)
+            .padding(Space.sm)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.panel))
+            .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
         }
     }
 
@@ -480,32 +479,32 @@ struct PlanView: View {
     }
 
     private func standingSection(_ plan: DayPlan) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Space.xs) {
             HStack {
-                Eyebrow(text: "Standing calls")
+                SectionHeader(text: "Standing Calls")
                 Spacer()
                 Button("Edit Rules") { model.openSettings(tab: .calendar) }
                     .buttonStyle(LinkButtonStyle())
             }
             if plan.standingSuggestions.isEmpty {
                 Text("No calls match your standing rules today.")
-                    .font(.system(size: 11.5))
+                    .font(.dlCaption)
                     .foregroundStyle(DL.muted)
             } else {
                 VStack(spacing: 0) {
                     ForEach(plan.standingSuggestions) { suggestion in
                         let status = standingStatus(suggestion)
-                        HStack(spacing: 8) {
+                        HStack(spacing: Space.xs) {
                             Text(Fmt.time.string(from: suggestion.event.start))
-                                .font(.system(size: 11).monospacedDigit())
+                                .font(.dlCaption.monospacedDigit())
                                 .foregroundStyle(DL.muted)
                                 .frame(width: 40, alignment: .leading)
                             Text(suggestion.event.title)
-                                .font(.system(size: 12))
+                                .font(.dlBody)
                                 .lineLimit(1)
                             Spacer()
                             Text(suggestion.isManual ? "Your choice" : (suggestion.rule?.summary ?? ""))
-                                .font(.system(size: 10))
+                                .font(.dlCaption)
                                 .foregroundStyle(DL.muted)
                             if let status {
                                 Chip(text: status.0, style: status.1)
@@ -521,15 +520,15 @@ struct PlanView: View {
                                 Chip(text: suggestion.target.title, style: .accent)
                             }
                         }
-                        .padding(.vertical, 5)
+                        .padding(.vertical, Space.xxs)
                         if suggestion.id != plan.standingSuggestions.last?.id {
                             Rectangle().fill(DL.line.opacity(0.6)).frame(height: 1)
                         }
                     }
                 }
-                .padding(12)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+                .padding(Space.sm)
+                .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.panel))
+                .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
             }
         }
     }
@@ -614,16 +613,16 @@ struct PlanView: View {
             Button("Settings") { model.openSettings(tab: .schedule) }.buttonStyle(LinkButtonStyle())
             Spacer()
             if let toast = model.toast {
-                Text(toast).font(.system(size: 10.5)).foregroundStyle(DL.muted)
+                Text(toast).font(.dlCaption).foregroundStyle(DL.muted)
             }
         }
-        .padding(.top, 4)
+        .padding(.top, Space.xxs)
     }
 
     private func legend(_ color: Color, _ label: String) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Space.xxs) {
             Circle().fill(color).frame(width: 6, height: 6)
-            Text(label).font(.system(size: 9.5)).foregroundStyle(DL.muted)
+            Text(label).font(.dlCaption).foregroundStyle(DL.muted)
         }
     }
 

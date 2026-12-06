@@ -18,7 +18,7 @@ struct NoticeCardView: View {
                 planReady(notice)
             }
         }
-        .padding(14)
+        .padding(Space.md)
         .frame(width: Self.width, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: Radius.overlayCard, style: .continuous)
             .fill(Color.bgCard))
@@ -28,15 +28,15 @@ struct NoticeCardView: View {
     }
 
     private func dayStart(_ question: DayStartQuestion) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Space.xs) {
             Chip(text: "Dayline", style: .accent, symbol: "sunrise")
             Text("Has your workday started?")
-                .font(.system(size: 15, weight: .semibold))
+                .font(.dlHeadline)
             Text("You have been active since \(Fmt.time.string(from: question.activeSince)). The day will start from then.")
-                .font(.system(size: 12))
+                .font(.dlBody)
                 .foregroundStyle(DL.muted)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
+            HStack(spacing: Space.xs) {
                 Button("Start Day") { model.confirmDayStart() }
                     .buttonStyle(PrimaryButtonStyle())
                 Button("Not Yet") { model.snoozeDayStart() }
@@ -47,31 +47,31 @@ struct NoticeCardView: View {
                     .buttonStyle(LinkButtonStyle())
                     .help("No prompts today.")
             }
-            .padding(.top, 2)
+            .padding(.top, Space.xxs)
         }
     }
 
     private func planReady(_ notice: PlanReadyNotice) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Space.xs) {
             Chip(text: "AI", style: .accent, symbol: "sparkles")
             Text("Today's plan is ready")
-                .font(.system(size: 15, weight: .semibold))
+                .font(.dlHeadline)
             if let note = notice.note {
                 Text(note)
-                    .font(.system(size: 12))
+                    .font(.dlBody)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Text(summary(notice))
-                .font(.system(size: 12))
+                .font(.dlBody)
                 .foregroundStyle(DL.muted)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
+            HStack(spacing: Space.xs) {
                 Button("Open Plan") { model.openPlanFromNotice() }
                     .buttonStyle(PrimaryButtonStyle())
                 Button("Dismiss") { model.planReadyNotice = nil }
                     .buttonStyle(SecondaryButtonStyle())
             }
-            .padding(.top, 2)
+            .padding(.top, Space.xxs)
         }
     }
 

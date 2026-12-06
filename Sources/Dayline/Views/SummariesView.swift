@@ -56,8 +56,8 @@ struct SummariesView: View {
                     }
                 }
                 .id(model.summaryTab)
-                .padding(.horizontal, 32)
-                .padding(.vertical, 28)
+                .padding(.horizontal, Space.xl)
+                .padding(.vertical, Space.lg)
             }
         }
         .background(DL.window)
@@ -70,11 +70,10 @@ struct SummariesView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 2) {
-                Kicker(text: "Summaries and insights")
+        HStack(spacing: Space.md) {
+            VStack(alignment: .leading, spacing: Space.xxs) {
                 Text("The shape of the work")
-                    .font(.system(size: 26, weight: .bold, design: .rounded))
+                    .font(.dlTitle)
                     .tracking(-0.4)
             }
             Spacer()
@@ -84,8 +83,8 @@ struct SummariesView: View {
             Button("Journal") { model.openJournal() }
                 .buttonStyle(LinkButtonStyle())
         }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 16)
+        .padding(.horizontal, Space.lg)
+        .padding(.vertical, Space.md)
         .background(DL.titlebar)
     }
 
@@ -99,22 +98,22 @@ struct SummariesView: View {
         let breaks = model.state.breaks(on: ui.dayKey).filter { $0.outcome != .planned }
         let checkIns = model.state.checkIns(on: ui.dayKey)
         let entries = model.state.journal(on: ui.dayKey)
-        return VStack(alignment: .leading, spacing: 16) {
+        return VStack(alignment: .leading, spacing: Space.md) {
             HStack(alignment: .center) {
                 Button { shiftDay(-1) } label: { Image(systemName: "chevron.left") }
                     .buttonStyle(PressableIconStyle()).foregroundStyle(DL.muted)
                     .accessibilityLabel("Previous day")
                 VStack(alignment: .leading, spacing: 1) {
                     Text("\(Fmt.weekdayLong.string(from: date)), \(Fmt.dayMonthYear.string(from: date))")
-                        .font(.system(size: 20, weight: .semibold, design: .rounded))
+                        .font(.dlTitle)
                     Text(daySubtitle(metrics))
-                        .font(.system(size: 11.5))
+                        .font(.dlCaption)
                         .foregroundStyle(DL.muted)
                     // A day lived in another zone keeps its date, but its
                     // clock times are drawn in the zone the Mac is in now.
                     if let zone = day?.timeZoneID, zone != TimeZone.current.identifier {
                         Text("Recorded in \(zone.replacingOccurrences(of: "_", with: " ")). Times below are shown in your current time zone.")
-                            .font(.system(size: 11))
+                            .font(.dlCaption)
                             .foregroundStyle(DL.warn)
                     }
                 }
@@ -132,7 +131,7 @@ struct SummariesView: View {
                     .buttonStyle(SecondaryButtonStyle())
             }
 
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Space.xs), count: 4), spacing: Space.xs) {
                 StatCard(value: Fmt.compactDuration(metrics.movedMinutes),
                          label: "standing / walking · \(targets.standingMinutes) min target",
                          tint: metrics.standingGoalHit ? DL.calm : Color.textPrimary)
@@ -146,10 +145,10 @@ struct SummariesView: View {
                          label: "Body Battery", tint: DL.calm)
             }
 
-            HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .top, spacing: Space.xs) {
+                VStack(alignment: .leading, spacing: Space.xs) {
                     HStack {
-                        Eyebrow(text: "Stress and Body Battery")
+                        SectionHeader(text: "Stress and Body Battery")
                         Spacer()
                         if let mood = metrics.moodWord { Chip(text: mood, style: .accent) }
                     }
@@ -158,52 +157,52 @@ struct SummariesView: View {
                                   start: day?.start ?? date.adding(minutes: 9 * 60),
                                   end: day?.end ?? date.adding(minutes: 17 * 60 + 30))
                 }
-                .padding(12)
+                .padding(Space.sm)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+                .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.panel))
+                .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
 
-                VStack(alignment: .leading, spacing: 8) {
-                    Eyebrow(text: "Daily goals")
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    SectionHeader(text: "Daily Goals")
                     GoalRows(metrics: metrics, targets: targets)
                     Divider().overlay(DL.line)
-                    HStack(spacing: 5) {
-                        Text("\(metrics.goalsHit) of \(GoalKind.allCases.count)").font(.system(size: 12, weight: .semibold))
-                        Text("goals hit").font(.system(size: 11)).foregroundStyle(DL.muted)
+                    HStack(spacing: Space.xxs) {
+                        Text("\(metrics.goalsHit) of \(GoalKind.allCases.count)").font(.dlBody.weight(.semibold))
+                        Text("goals hit").font(.dlCaption).foregroundStyle(DL.muted)
                     }
                 }
-                .padding(12)
+                .padding(Space.sm)
                 .frame(width: 250, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+                .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.panel))
+                .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
             }
 
-            HStack(alignment: .top, spacing: 10) {
+            HStack(alignment: .top, spacing: Space.xs) {
                 breaksCard(breaks)
                 checkInsCard(checkIns)
             }
 
             if !entries.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Eyebrow(text: "Journal")
+                VStack(alignment: .leading, spacing: Space.xxs) {
+                    SectionHeader(text: "Journal")
                     ForEach(entries) { entry in
-                        HStack(alignment: .top, spacing: 8) {
+                        HStack(alignment: .top, spacing: Space.xs) {
                             Text(Fmt.time.string(from: entry.at))
-                                .font(.system(size: 10).monospacedDigit())
+                                .font(.dlCaption.monospacedDigit())
                                 .foregroundStyle(DL.muted)
                                 .frame(width: 38, alignment: .leading)
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: Space.xxs) {
                                 Text(entry.promptAnswers.isEmpty ? entry.text : (entry.promptAnswers.first?.answer ?? entry.text))
-                                    .font(.system(size: 12))
+                                    .font(.dlBody)
                                     .lineLimit(3)
                                 if entry.kind == .reflection {
-                                    Text("End-of-day reflection").font(.system(size: 9.5)).foregroundStyle(DL.muted)
+                                    Text("End-of-day reflection").font(.dlCaption).foregroundStyle(DL.muted)
                                 }
                             }
                             Spacer()
                         }
-                        .padding(9)
-                        .background(RoundedRectangle(cornerRadius: 8).fill(DL.panel))
+                        .padding(Space.xs)
+                        .background(RoundedRectangle(cornerRadius: Radius.inner(outer: Radius.card, padding: Space.md)).fill(DL.panel))
                     }
                 }
             }
@@ -225,12 +224,12 @@ struct SummariesView: View {
     }
 
     private func breaksCard(_ breaks: [BreakEvent]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Space.xxs) {
             HStack {
-                Eyebrow(text: "Breaks and reasons")
+                SectionHeader(text: "Breaks and Reasons")
                 Spacer()
                 Text("\(breaks.filter { $0.outcome == .done }.count) done")
-                    .font(.system(size: 10.5))
+                    .font(.dlCaption)
                     .foregroundStyle(DL.muted)
                 Button(ui.showAddBreak ? "Cancel" : "+ Add") {
                     ui.showAddBreak.toggle()
@@ -247,20 +246,20 @@ struct SummariesView: View {
                 addBreakEditor
             }
             if breaks.isEmpty {
-                Text("No breaks recorded.").font(.system(size: 11)).foregroundStyle(DL.muted)
+                Text("No breaks recorded.").font(.dlCaption).foregroundStyle(DL.muted)
             } else {
                 ForEach(breaks.sorted { ($0.startedAt ?? $0.plannedAt) < ($1.startedAt ?? $1.plannedAt) }) { brk in
-                    HStack(spacing: 7) {
+                    HStack(spacing: Space.xs) {
                         Text(Fmt.time.string(from: brk.startedAt ?? brk.plannedAt))
-                            .font(.system(size: 10).monospacedDigit())
+                            .font(.dlCaption.monospacedDigit())
                             .foregroundStyle(DL.muted)
                         Image(systemName: brk.outcome == .done ? "checkmark.circle.fill" : (brk.outcome == .skipped ? "xmark.circle" : "zzz.circle"))
                             .font(.system(size: 10))
                             .foregroundStyle(brk.outcome == .done ? DL.calm : DL.muted)
                         Text(brk.displayTitle)
-                            .font(.system(size: 11.5))
+                            .font(.dlCaption)
                         if brk.minutes > 0 {
-                            Text("\(brk.minutes)m").font(.system(size: 10)).foregroundStyle(DL.muted)
+                            Text("\(brk.minutes)m").font(.dlCaption).foregroundStyle(DL.muted)
                         }
                         Spacer()
                         if let reason = brk.skipReason {
@@ -283,7 +282,7 @@ struct SummariesView: View {
                         .accessibilityLabel("Edit session")
                     }
                     if ui.editingBreakID == brk.id {
-                        HStack(spacing: 8) {
+                        HStack(spacing: Space.xs) {
                             Stepper("Minutes: \(brk.minutes)", value: Binding(
                                 get: { ui.editMinutes },
                                 set: { next in
@@ -299,20 +298,20 @@ struct SummariesView: View {
                             .foregroundStyle(DL.critText)
                             Spacer()
                         }
-                        .padding(.leading, 44)
+                        .padding(.leading, Space.xl)
                     }
                 }
             }
         }
-        .padding(12)
+        .padding(Space.sm)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.panel))
+        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
     }
 
     private var addBreakEditor: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: Space.xs) {
+            HStack(spacing: Space.xs) {
                 Picker("", selection: $ui.addKind) {
                     ForEach(BreakKind.allCases.filter { $0 != .custom }) { kind in
                         Text(kind.title).tag(kind)
@@ -323,7 +322,7 @@ struct SummariesView: View {
                 Stepper("\(ui.addMinutes) min", value: $ui.addMinutes, in: 1...240)
                     .fixedSize()
             }
-            HStack(spacing: 8) {
+            HStack(spacing: Space.xs) {
                 DatePicker("", selection: $ui.addStart, displayedComponents: [.hourAndMinute])
                     .labelsHidden()
                     .datePickerStyle(.compact)
@@ -343,43 +342,43 @@ struct SummariesView: View {
                 Spacer()
             }
             Text("Use this to correct a forgotten session. It is marked manual and counted once.")
-                .font(.system(size: 10))
+                .font(.dlCaption)
                 .foregroundStyle(DL.muted)
         }
-        .padding(9)
-        .background(RoundedRectangle(cornerRadius: 8).fill(DL.field))
+        .padding(Space.xs)
+        .background(RoundedRectangle(cornerRadius: Radius.control).fill(DL.field))
     }
 
     private func checkInsCard(_ checkIns: [CheckIn]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Eyebrow(text: "Mood and energy")
+        VStack(alignment: .leading, spacing: Space.xxs) {
+            SectionHeader(text: "Mood and Energy")
             if checkIns.isEmpty {
-                Text("No check-ins.").font(.system(size: 11)).foregroundStyle(DL.muted)
+                Text("No check-ins.").font(.dlCaption).foregroundStyle(DL.muted)
             }
             ForEach(checkIns) { checkIn in
-                HStack(spacing: 7) {
+                HStack(spacing: Space.xs) {
                     QuadrantDot(quadrant: checkIn.quadrant)
-                    Text(checkIn.label).font(.system(size: 12, weight: .medium))
+                    Text(checkIn.label).font(.dlBody.weight(.semibold))
                     if !checkIn.drivers.isEmpty {
                         Text(checkIn.drivers.map(\.label).joined(separator: ", "))
-                            .font(.system(size: 10.5))
+                            .font(.dlCaption)
                             .foregroundStyle(DL.muted)
                             .lineLimit(1)
                     }
                     Text("E\(checkIn.energy) · P\(checkIn.mood)")
-                        .font(.system(size: 10).monospacedDigit())
+                        .font(.dlCaption.monospacedDigit())
                         .foregroundStyle(DL.muted)
                     Spacer()
                     Text(Fmt.time.string(from: checkIn.at))
-                        .font(.system(size: 10).monospacedDigit())
+                        .font(.dlCaption.monospacedDigit())
                         .foregroundStyle(DL.muted)
                 }
             }
         }
-        .padding(12)
+        .padding(Space.sm)
         .frame(width: 270, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.panel))
+        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
     }
 
     private func stressTint(_ stress: Int?) -> Color {
@@ -409,16 +408,16 @@ struct SummariesView: View {
         let goalsHit = worked.reduce(0) { $0 + $1.goalsHit }
         let goalsPossible = worked.count * 5
         let insight = week.insights.max { $0.createdAt < $1.createdAt }
-        return VStack(alignment: .leading, spacing: 16) {
+        return VStack(alignment: .leading, spacing: Space.md) {
             HStack {
                 Button { ui.weekOffset -= 1 } label: { Image(systemName: "chevron.left") }
                     .buttonStyle(PressableIconStyle()).foregroundStyle(DL.muted)
                     .accessibilityLabel("Previous week")
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Week of \(Fmt.dayMonth.string(from: monday))")
-                        .font(.system(size: 20, weight: .semibold, design: .rounded))
+                        .font(.dlTitle)
                     Text("\(Fmt.count(worked.count, "day")) with data · \(goalsHit) of \(goalsPossible) goals hit")
-                        .font(.system(size: 11.5))
+                        .font(.dlCaption)
                         .foregroundStyle(DL.muted)
                 }
                 Button { ui.weekOffset += 1 } label: { Image(systemName: "chevron.right") }
@@ -434,7 +433,7 @@ struct SummariesView: View {
                     .buttonStyle(SecondaryButtonStyle())
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: Space.xs) {
                 StatCard(value: Fmt.compactDuration(totalMoved), label: "standing / walking all week")
                 StatCard(value: "\(totalBreaks)", label: "breaks taken")
                 StatCard(value: String(format: "%.1f h", Double(totalMeetings) / 60), label: "meetings")
@@ -446,48 +445,48 @@ struct SummariesView: View {
             activityMixCard(ActivityTargets.mix(days: week.days, state: model.state, now: model.now),
                             days: week.days)
 
-            HStack(alignment: .top, spacing: 10) {
-                VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .top, spacing: Space.xs) {
+                VStack(alignment: .leading, spacing: Space.xs) {
                     HStack {
-                        Eyebrow(text: "Standing and walking")
+                        SectionHeader(text: "Standing and Walking")
                         Spacer()
-                        Text("target \(targets.standingMinutes) min").font(.system(size: 10)).foregroundStyle(DL.muted)
+                        Text("target \(targets.standingMinutes) min").font(.dlCaption).foregroundStyle(DL.muted)
                     }
                     WeekBars(days: week.days, target: targets.standingMinutes)
                 }
-                .padding(12)
+                .padding(Space.sm)
                 .frame(maxWidth: .infinity)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+                .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.panel))
+                .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
 
-                VStack(alignment: .leading, spacing: 7) {
-                    Eyebrow(text: "Mood and energy")
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    SectionHeader(text: "Mood and Energy")
                     ForEach(week.days) { day in
-                        HStack(spacing: 6) {
+                        HStack(spacing: Space.xs) {
                             Text(Fmt.weekdayShort.string(from: day.date))
-                                .font(.system(size: 10.5, weight: .medium))
+                                .font(.dlCaption.weight(.semibold))
                                 .frame(width: 28, alignment: .leading)
                             if let q = day.quadrant {
                                 QuadrantDot(quadrant: q)
                                 Text(day.moodWord ?? q.shortName)
-                                    .font(.system(size: 11))
+                                    .font(.dlCaption)
                                 Spacer()
                                 Text("E\(day.energy ?? 0) · P\(day.mood ?? 0)")
-                                    .font(.system(size: 9.5).monospacedDigit())
+                                    .font(.dlCaption.monospacedDigit())
                                     .foregroundStyle(DL.muted)
                             } else {
                                 Text(day.isOff ? "Day off" : "No check-in")
-                                    .font(.system(size: 10.5))
+                                    .font(.dlCaption)
                                     .foregroundStyle(DL.muted)
                                 Spacer()
                             }
                         }
                     }
                 }
-                .padding(12)
+                .padding(Space.sm)
                 .frame(width: 280)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+                .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.panel))
+                .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
             }
 
             streaksRow(week.streaks)
@@ -497,28 +496,28 @@ struct SummariesView: View {
 
     /// What was done of each activity this week, against what was wanted.
     private func activityMixCard(_ mix: ActivityMix, days: [DayMetrics]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Space.xs) {
             HStack {
-                Eyebrow(text: "Activity mix")
+                SectionHeader(text: "Activity Mix")
                 Spacer()
                 if mix.targeted.isEmpty {
                     Button("Set Targets") { model.openSettings(tab: .breaks) }
                         .buttonStyle(LinkButtonStyle())
                 } else {
                     Text("\(mix.targeted.filter(\.isMet).count) of \(Fmt.count(mix.targeted.count, "target")) met")
-                        .font(.system(size: 10.5)).foregroundStyle(DL.muted)
+                        .font(.dlCaption).foregroundStyle(DL.muted)
                 }
             }
             if mix.rows.isEmpty {
                 Text("No activities this week yet. Each one you finish gets a row here, and a target shows how far along it is.")
-                    .font(.system(size: 11.5)).foregroundStyle(DL.muted)
+                    .font(.dlCaption).foregroundStyle(DL.muted)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                HStack(spacing: 8) {
+                HStack(spacing: Space.xs) {
                     Text("").frame(width: 170, alignment: .leading)
                     ForEach(days) { day in
                         Text(Fmt.weekdayShort.string(from: day.date))
-                            .font(.system(size: 9.5, weight: .medium))
+                            .font(.dlCaption.weight(.semibold))
                             .foregroundStyle(DL.muted)
                             .frame(width: 30)
                     }
@@ -526,30 +525,30 @@ struct SummariesView: View {
                 }
                 .accessibilityHidden(true)
                 ForEach(mix.rows) { row in
-                    HStack(spacing: 8) {
-                        HStack(spacing: 6) {
+                    HStack(spacing: Space.xs) {
+                        HStack(spacing: Space.xs) {
                             Image(systemName: row.isMet ? "checkmark.circle.fill" : row.symbol)
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(row.isMet ? DL.calm : DL.muted)
                                 .frame(width: 16)
-                            Text(row.title).font(.system(size: 12)).lineLimit(1)
+                            Text(row.title).font(.dlBody).lineLimit(1)
                         }
                         .frame(width: 170, alignment: .leading)
                         ForEach(Array(row.perDay.enumerated()), id: \.offset) { _, count in
                             Text(count == 0 ? "·" : "\(count)")
-                                .font(.system(size: 11, weight: count == 0 ? .regular : .semibold).monospacedDigit())
+                                .font(.dlCaption.weight(count == 0 ? .regular : .semibold).monospacedDigit())
                                 .foregroundStyle(count == 0 ? DL.faint : DL.ink)
                                 .frame(width: 30)
                         }
                         Text("\(row.sessions)× · \(Fmt.compactDuration(row.minutes))")
-                            .font(.system(size: 10.5).monospacedDigit())
+                            .font(.dlCaption.monospacedDigit())
                             .foregroundStyle(DL.muted)
                             .frame(width: 96, alignment: .leading)
                         if let target = row.target {
                             Meter(progress: row.progress, tint: row.isMet ? DL.calm : DL.accent)
                                 .frame(maxWidth: 90)
                             Text(row.targetSummary)
-                                .font(.system(size: 10.5))
+                                .font(.dlCaption)
                                 .foregroundStyle(row.isMet ? DL.calm : DL.muted)
                                 .help("Target: \(target.label)")
                         }
@@ -562,10 +561,10 @@ struct SummariesView: View {
                 }
             }
         }
-        .padding(12)
+        .padding(Space.sm)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.panel))
+        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
     }
 
     private func weekTable(_ week: WeekSummary, targets: DayTargets) -> some View {
@@ -577,15 +576,15 @@ struct SummariesView: View {
                     ForEach(week.days) { day in
                         VStack(spacing: 1) {
                             Text(Fmt.weekdayShort.string(from: day.date))
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.dlCaption.weight(.semibold))
                             Text(Fmt.dayMonth.string(from: day.date))
-                                .font(.system(size: 9.5))
+                                .font(.dlCaption)
                                 .foregroundStyle(DL.muted)
                         }
                         .frame(maxWidth: .infinity)
                     }
                 }
-                .padding(.bottom, 6)
+                .padding(.bottom, Space.xxs)
 
                 tableRow("Meetings", week.days, width: 108) { day in
                     day.meetingHours > 0 ? String(format: "%.1f h", day.meetingHours) : "—"
@@ -597,10 +596,10 @@ struct SummariesView: View {
                 tableRow("Stress", week.days, width: 108) { day in day.stressAverage.map(String.init) ?? "—" }
                 GridRow {
                     Text("Goals")
-                        .font(.system(size: 10.5))
+                        .font(.dlCaption)
                         .foregroundStyle(DL.muted)
                         .frame(width: 108, alignment: .leading)
-                        .padding(.vertical, 5)
+                        .padding(.vertical, Space.xxs)
                     ForEach(week.days) { day in
                         GoalDots(metrics: day)
                             .frame(maxWidth: .infinity)
@@ -608,18 +607,18 @@ struct SummariesView: View {
                 }
                 GridRow {
                     Text("Mood")
-                        .font(.system(size: 10.5))
+                        .font(.dlCaption)
                         .foregroundStyle(DL.muted)
                         .frame(width: 108, alignment: .leading)
-                        .padding(.vertical, 5)
+                        .padding(.vertical, Space.xxs)
                     ForEach(week.days) { day in
-                        HStack(spacing: 4) {
+                        HStack(spacing: Space.xxs) {
                             if let q = day.quadrant {
                                 QuadrantDot(quadrant: q)
                                 Text(day.moodWord ?? q.shortName)
-                                    .font(.system(size: 10.5))
+                                    .font(.dlCaption)
                             } else {
-                                Text("—").font(.system(size: 10.5)).foregroundStyle(DL.muted)
+                                Text("—").font(.dlCaption).foregroundStyle(DL.muted)
                             }
                         }
                         .frame(maxWidth: .infinity)
@@ -627,22 +626,22 @@ struct SummariesView: View {
                 }
             }
         }
-        .padding(11)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+        .padding(Space.sm)
+        .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.panel))
+        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
     }
 
     private func tableRow(_ label: String, _ days: [DayMetrics], width: CGFloat,
                           value: @escaping (DayMetrics) -> String) -> some View {
         GridRow {
             Text(label)
-                .font(.system(size: 10.5))
+                .font(.dlCaption)
                 .foregroundStyle(DL.muted)
                 .frame(width: width, alignment: .leading)
-                .padding(.vertical, 3)
+                .padding(.vertical, Space.xxs)
             ForEach(days) { day in
                 Text(value(day))
-                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
+                    .font(.dlCaption.weight(.semibold).monospacedDigit())
                     .foregroundStyle(day.hasData ? DL.ink : DL.muted.opacity(0.6))
                     .frame(maxWidth: .infinity)
             }
@@ -650,27 +649,27 @@ struct SummariesView: View {
     }
 
     private func streaksRow(_ streaks: [Streak]) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Eyebrow(text: "Streaks")
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: Space.xs) {
+            SectionHeader(text: "Streaks")
+            HStack(spacing: Space.xs) {
                 ForEach(streaks) { streak in
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack(spacing: 5) {
+                    VStack(alignment: .leading, spacing: Space.xxs) {
+                        HStack(spacing: Space.xxs) {
                             Image(systemName: streak.goal.symbol)
                                 .font(.system(size: 10))
                                 .foregroundStyle(streak.current > 0 ? DL.calm : DL.muted)
                             Text("\(streak.current)")
-                                .font(.system(size: 20, weight: .semibold, design: .rounded))
+                                .font(.dlTitle)
                                 .monospacedDigit()
                                 .foregroundStyle(streak.current > 0 ? DL.ink : DL.muted)
                             Text(streak.current == 1 ? "day" : "days")
-                                .font(.system(size: 10))
+                                .font(.dlCaption)
                                 .foregroundStyle(DL.muted)
                         }
                         Text(streak.goal.shortTitle)
-                            .font(.system(size: 10.5))
+                            .font(.dlCaption)
                             .foregroundStyle(DL.muted)
-                        HStack(spacing: 3) {
+                        HStack(spacing: Space.xxs) {
                             ForEach(Array(streak.recent.enumerated()), id: \.offset) { _, hit in
                                 Circle()
                                     .fill(hit ? DL.calm : DL.line)
@@ -679,9 +678,9 @@ struct SummariesView: View {
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(9)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+                    .padding(Space.xs)
+                    .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.panel))
+                    .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
                 }
             }
         }
@@ -700,13 +699,13 @@ struct SummariesView: View {
                 $0.hasData || (ui.heatMetric == .meetings && $0.meetingMinutes > 0)
             }?.dayKey
         let selected = heatmap.allCells.first { $0.dayKey == selectedKey }
-        return VStack(alignment: .leading, spacing: 16) {
+        return VStack(alignment: .leading, spacing: Space.md) {
             HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: Space.xxs) {
                     Text("Last 12 months")
-                        .font(.system(size: 20, weight: .semibold, design: .rounded))
+                        .font(.dlTitle)
                     Text("\(Fmt.count(heatmap.dataCells.count, "day")) with data · \(Fmt.dayMonthYear.string(from: heatmap.start)) to \(Fmt.dayMonthYear.string(from: heatmap.end))")
-                        .font(.system(size: 11.5))
+                        .font(.dlCaption)
                         .foregroundStyle(DL.muted)
                 }
                 Spacer()
@@ -715,7 +714,7 @@ struct SummariesView: View {
                     .frame(width: 390)
             }
 
-            HStack(alignment: .top, spacing: 12) {
+            HStack(alignment: .top, spacing: Space.sm) {
                 if heatmap.dataCells.isEmpty {
                     heatmapPlaceholder
                 } else {
@@ -732,7 +731,7 @@ struct SummariesView: View {
                 }
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: Space.xs) {
                 ForEach(Array(heatmap.stats(for: ui.heatMetric).enumerated()), id: \.offset) { _, stat in
                     StatCard(value: stat.value, label: stat.label)
                 }
@@ -742,19 +741,19 @@ struct SummariesView: View {
                        message: heatmap.pattern(for: ui.heatMetric),
                        tone: ui.heatMetric.isWarning ? .warm : .accent)
 
-            HStack(spacing: 6) {
-                Text(ui.heatMetric.lowLabel(targets: model.settings.targets)).font(.system(size: 9.5)).foregroundStyle(DL.muted)
+            HStack(spacing: Space.xs) {
+                Text(ui.heatMetric.lowLabel(targets: model.settings.targets)).font(.dlCaption).foregroundStyle(DL.muted)
                 ForEach(0...4, id: \.self) { level in
                     RoundedRectangle(cornerRadius: 2)
                         .fill(cellColor(level: level, metric: ui.heatMetric, quadrant: nil))
                         .frame(width: 12, height: 12)
                 }
-                Text(ui.heatMetric.highLabel(targets: model.settings.targets)).font(.system(size: 9.5)).foregroundStyle(DL.muted)
+                Text(ui.heatMetric.highLabel(targets: model.settings.targets)).font(.dlCaption).foregroundStyle(DL.muted)
                 Spacer()
                 RoundedRectangle(cornerRadius: 2)
                     .strokeBorder(DL.muted.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
                     .frame(width: 12, height: 12)
-                Text("day off").font(.system(size: 9.5)).foregroundStyle(DL.muted)
+                Text("day off").font(.dlCaption).foregroundStyle(DL.muted)
             }
 
             let period = InsightPeriod.lastDays(365, endingAt: model.now)
@@ -766,9 +765,9 @@ struct SummariesView: View {
     /// of what will fill in, with one sentence about how.
     private var heatmapPlaceholder: some View {
         ZStack {
-            HStack(alignment: .top, spacing: 2) {
+            HStack(alignment: .top, spacing: Space.xxs) {
                 ForEach(0..<53, id: \.self) { _ in
-                    VStack(spacing: 2) {
+                    VStack(spacing: Space.xxs) {
                         ForEach(0..<7, id: \.self) { _ in
                             RoundedRectangle(cornerRadius: 2.5)
                                 .fill(DL.line.opacity(0.22))
@@ -777,46 +776,46 @@ struct SummariesView: View {
                     }
                 }
             }
-            .padding(12)
-            VStack(spacing: 4) {
+            .padding(Space.sm)
+            VStack(spacing: Space.xxs) {
                 Text("This fills in as you go.")
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.dlBody.weight(.semibold))
                     .foregroundStyle(DL.ink)
                 Text("Log a break or finish a session and the year starts to colour in.")
-                    .font(.system(size: 11))
+                    .font(.dlCaption)
                     .foregroundStyle(DL.muted)
                     .multilineTextAlignment(.center)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DL.panel))
+            .padding(.horizontal, Space.md)
+            .padding(.vertical, Space.xs)
+            .background(RoundedRectangle(cornerRadius: Radius.inner(outer: Radius.card, padding: Space.md), style: .continuous).fill(DL.panel))
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+        .padding(Space.sm)
+        .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.panel))
+        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("No year data yet. It fills in as you log breaks and sessions.")
     }
 
     private func heatmapGrid(_ heatmap: Heatmap, targets: DayTargets, selectedKey: String?) -> some View {
-        HStack(alignment: .top, spacing: 6) {
-            VStack(alignment: .trailing, spacing: 2) {
+        HStack(alignment: .top, spacing: Space.xs) {
+            VStack(alignment: .trailing, spacing: Space.xxs) {
                 ForEach(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], id: \.self) { day in
                     Text(day)
-                        .font(.system(size: 9.5))
+                        .font(.dlCaption)
                         .foregroundStyle(DL.muted)
                         .frame(height: 12)
                 }
             }
-            .padding(.top, 14)
+            .padding(.top, Space.sm)
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Space.xxs) {
                 ZStack(alignment: .bottomLeading) {
                     Color.clear.frame(height: 12)
                     ForEach(heatmap.months) { month in
                         Text(month.label)
-                            .font(.system(size: 9.5))
+                            .font(.dlCaption)
                             .foregroundStyle(DL.muted)
                             .fixedSize()
                             .offset(x: CGFloat(month.index) * 12)
@@ -824,9 +823,9 @@ struct SummariesView: View {
                 }
                 .frame(height: 12, alignment: .bottomLeading)
 
-                HStack(alignment: .top, spacing: 2) {
+                HStack(alignment: .top, spacing: Space.xxs) {
                     ForEach(heatmap.weeks) { week in
-                        VStack(spacing: 2) {
+                        VStack(spacing: Space.xxs) {
                             ForEach(0..<7, id: \.self) { index in
                                 cellView(week.cells[index], metric: ui.heatMetric, targets: targets,
                                          selectedKey: selectedKey)
@@ -837,9 +836,9 @@ struct SummariesView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+        .padding(Space.sm)
+        .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.panel))
+        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
     }
 
     private func cellView(_ cell: HeatmapCell?, metric: HeatmapMetric, targets: DayTargets,
@@ -913,15 +912,15 @@ struct SummariesView: View {
     }
 
     private func cellDetail(_ cell: HeatmapCell, metric: HeatmapMetric, targets: DayTargets) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: Space.xs) {
             HStack {
                 Text("\(Fmt.weekdayShort.string(from: cell.date)) \(Fmt.dayMonth.string(from: cell.date))")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.dlBody.weight(.semibold))
                 Spacer()
                 if let q = cell.quadrant { QuadrantDot(quadrant: q) }
             }
             Text(metric.formatted(cell))
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.dlCaption.weight(.semibold))
                 .foregroundStyle(metric.isWarning ? DL.critText : DL.accentText)
             Divider().overlay(DL.line)
             detailRow("Mood", cell.quadrant.map { $0.title(word: cell.moodWord) } ?? "No check-in")
@@ -935,41 +934,41 @@ struct SummariesView: View {
             Button("Open Day") { ui.dayKey = cell.dayKey; model.summaryTab = .day }
                 .buttonStyle(LinkButtonStyle())
         }
-        .padding(12)
+        .padding(Space.sm)
         .frame(width: 210, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.panel))
+        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
     }
 
     private func detailRow(_ label: String, _ value: String) -> some View {
         HStack {
-            Text(label).font(.system(size: 10.5)).foregroundStyle(DL.muted)
+            Text(label).font(.dlCaption).foregroundStyle(DL.muted)
             Spacer()
-            Text(value).font(.system(size: 10.5, weight: .medium)).lineLimit(1)
+            Text(value).font(.dlCaption.weight(.semibold)).lineLimit(1)
         }
     }
 
     // MARK: - Insights
 
     private func insightSection(problemPeriod: InsightPeriod, existing: Insight?) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Space.xs) {
             HStack {
-                Eyebrow(text: "AI insights")
+                SectionHeader(text: "AI Insights")
                 Spacer()
                 Text("\(model.settings.ai.provider.shortTitle) · \(model.settings.ai.effectiveModel)")
-                    .font(.system(size: 10))
+                    .font(.dlCaption)
                     .foregroundStyle(DL.muted)
             }
             if let insight = existing {
                 insightCard(insight)
             } else {
-                HStack(alignment: .top, spacing: 10) {
+                HStack(alignment: .top, spacing: Space.xs) {
                     Image(systemName: "sparkles").font(.system(size: 16)).foregroundStyle(DL.accentText)
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: Space.xxs) {
                         Text("No insight for this period yet")
-                            .font(.system(size: 12.5, weight: .semibold))
+                            .font(.dlBody.weight(.semibold))
                         Text("Find patterns across breaks, calendar load, Garmin data and journal text. Only daily aggregates and the text you allow leave the Mac.")
-                            .font(.system(size: 11))
+                            .font(.dlCaption)
                             .foregroundStyle(DL.muted)
                             .fixedSize(horizontal: false, vertical: true)
                         Button(model.aiBusy ? "Thinking…" : "Generate Insight") {
@@ -980,33 +979,33 @@ struct SummariesView: View {
                     }
                     Spacer()
                 }
-                .padding(12)
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+                .padding(Space.sm)
+                .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.panel))
+                .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
             }
             if let error = model.aiError {
-                Text(error).font(.system(size: 11)).foregroundStyle(DL.critText)
+                Text(error).font(.dlCaption).foregroundStyle(DL.critText)
             }
             insightComposer
         }
     }
 
     private var insightComposer: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Space.xxs) {
             HStack {
-                Eyebrow(text: "Ask your own question")
+                SectionHeader(text: "Ask Your Own Question")
                 Spacer()
                 SegmentedPicker(options: InsightRange.allCases.map { ($0, $0.rawValue) },
                                 selection: $ui.insightRange)
                     .frame(width: 340)
             }
-            HStack(spacing: 8) {
+            HStack(spacing: Space.xs) {
                 TextField("What has been draining me lately?", text: $ui.question)
                     .textFieldStyle(.plain)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 6)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+                    .padding(.horizontal, Space.xs)
+                    .padding(.vertical, Space.xxs)
+                    .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(DL.field))
+                    .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
                 Button(model.aiBusy ? "Thinking…" : "Ask") {
                     let question = ui.question.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !question.isEmpty else { return }
@@ -1023,52 +1022,52 @@ struct SummariesView: View {
                 .disabled(model.aiBusy || ui.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+        .padding(Space.sm)
+        .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.panel))
+        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
     }
 
     private func insightCard(_ insight: Insight) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: Space.xs) {
+            HStack(spacing: Space.xs) {
                 Chip(text: insight.periodLabel, style: .accent, symbol: "sparkles")
                 Chip(text: insight.provider, style: .plain)
                 Spacer()
                 Text("\(Fmt.count(insight.observations.count, "observation")) · \(Fmt.count(insight.basedOnDays.count, "day"))")
-                    .font(.system(size: 10))
+                    .font(.dlCaption)
                     .foregroundStyle(DL.muted)
             }
             if let question = insight.question {
                 Text(question)
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.dlCaption.weight(.semibold))
                     .foregroundStyle(DL.calm)
             }
             ForEach(Array(insight.observations.enumerated()), id: \.offset) { index, observation in
-                HStack(alignment: .top, spacing: 7) {
+                HStack(alignment: .top, spacing: Space.xs) {
                     Text("\(index + 1)")
-                        .font(.system(size: 9.5, weight: .semibold))
+                        .font(.dlCaption.weight(.semibold))
                         .foregroundStyle(DL.accentInk)
                         .frame(width: 16, height: 16)
                         .background(Circle().fill(DL.accent))
                     Text(observation)
-                        .font(.system(size: 12))
+                        .font(.dlBody)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             if !insight.suggestions.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Eyebrow(text: "Try")
+                VStack(alignment: .leading, spacing: Space.xxs) {
+                    SectionHeader(text: "Try")
                     ForEach(insight.suggestions, id: \.self) { suggestion in
-                        HStack(alignment: .top, spacing: 6) {
+                        HStack(alignment: .top, spacing: Space.xs) {
                             Image(systemName: "arrow.right").font(.system(size: 9.5)).foregroundStyle(DL.calm)
-                            Text(suggestion).font(.system(size: 11.5)).fixedSize(horizontal: false, vertical: true)
+                            Text(suggestion).font(.dlCaption).fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
             }
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.accentBorder, lineWidth: 1))
+        .padding(Space.sm)
+        .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.panel))
+        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(DL.accentBorder, lineWidth: 1))
     }
 }

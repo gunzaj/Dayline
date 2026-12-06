@@ -26,6 +26,18 @@
 - Times and countdowns are in the system font with fixed-width digits, not a
   typewriter face.
 
+### One visual system
+
+- Four text sizes instead of fourteen: 11, 13, 15 and 22 pt. Nothing is
+  smaller than 11 pt any more.
+- Spacing sits on one scale (4, 8, 12, 16, 24, 32), so cards and rows line up
+  from screen to screen.
+- No more ALL-CAPS labels. Section headings are in Title Case, and the date on
+  the Overview moved into the line under the title.
+- The menu bar icon is monochrome like its neighbours. It turns orange and
+  says "Due" only when a break is due, and red when the break is overdue.
+- Journal answers sit in a soft filled block instead of beside a grey stripe.
+
 ### Faster to the touch
 
 - Every button dips slightly when pressed.

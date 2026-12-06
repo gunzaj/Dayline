@@ -126,18 +126,17 @@ extension NSColor {
 
 // MARK: - Menu bar icon
 
-/// The colours the menu bar icon can take. The menu bar is not a window: its
-/// brightness follows the wallpaper as well as the system appearance, so each
-/// tint has a brighter value for a dark menu bar and a deeper one for a light
-/// menu bar, and the caller says which one it is drawing on.
+/// The two colours the menu bar icon can take: a due break and an overdue
+/// one. In every other state the icon is a template image. The menu bar is
+/// not a window: its brightness follows the wallpaper as well as the system
+/// appearance, so each tint has a brighter value for a dark menu bar and a
+/// deeper one for a light menu bar, and the caller says which it is drawing on.
 enum StatusTint {
-    case accent, calm, warm, alert
+    case accent, alert
 
     func color(onDark: Bool) -> NSColor {
         switch self {
         case .accent: return onDark ? .statusAccentOnDark : .statusAccentOnLight
-        case .calm:   return onDark ? .statusCalmOnDark : .statusCalmOnLight
-        case .warm:   return onDark ? .statusWarmOnDark : .statusWarmOnLight
         case .alert:  return onDark ? .statusAlertOnDark : .statusAlertOnLight
         }
     }
@@ -146,10 +145,6 @@ enum StatusTint {
 extension NSColor {
     static let statusAccentOnDark  = NSColor(hex: 0xFF9A3D)
     static let statusAccentOnLight = NSColor(hex: 0xD96B0B)
-    static let statusCalmOnDark    = NSColor(hex: 0x5FD0A8)
-    static let statusCalmOnLight   = NSColor(hex: 0x1F7A5E)
-    static let statusWarmOnDark    = NSColor(hex: 0xF5BC5C)
-    static let statusWarmOnLight   = NSColor(hex: 0xA86A0C)
     static let statusAlertOnDark   = NSColor(hex: 0xFF8A78)
     static let statusAlertOnLight  = NSColor(hex: 0xC2412F)
 }
@@ -186,12 +181,51 @@ enum MoodGrid {
     static let tileRadius: CGFloat = 8
 }
 
+// MARK: - Type
+
+// Four sizes, and no others. Emphasis is `.weight(.semibold)` on caption or
+// body. SF Symbol sizes are set per icon and are not part of the scale.
+extension Font {
+    /// 11 pt. Meta, captions, times, chips.
+    static let dlCaption = Font.system(size: 11)
+    /// 13 pt. Body, buttons, form labels; semibold for section headers.
+    static let dlBody = Font.system(size: 13)
+    /// 15 pt semibold. Card titles.
+    static let dlHeadline = Font.system(size: 15, weight: .semibold)
+    /// 22 pt bold rounded. Page and overlay titles.
+    static let dlTitle = Font.system(size: 22, weight: .bold, design: .rounded)
+
+    /// The one exception to the scale: timer and countdown numerals in the
+    /// session window and the breathing exercise.
+    static func dlDisplay(_ size: CGFloat) -> Font {
+        .system(size: size, weight: .semibold, design: .rounded)
+    }
+}
+
 // MARK: - Layout constants
+
+/// The spacing scale. Every padding and stack spacing comes from here.
+/// Control heights (28, 32) and frame sizes are sizes, not spacing.
+enum Space {
+    static let xxs: CGFloat = 4
+    static let xs: CGFloat = 8
+    static let sm: CGFloat = 12
+    static let md: CGFloat = 16
+    static let lg: CGFloat = 24
+    static let xl: CGFloat = 32
+}
 
 enum Radius {
     static let card: CGFloat = 12
+    /// The break overlay card and the popover's due card.
     static let overlayCard: CGFloat = 16
     static let control: CGFloat = 8
+
+    /// The radius for a shape inset inside a rounded one, so the two curves
+    /// stay parallel: the outer radius less the padding, never under 4.
+    static func inner(outer: CGFloat, padding: CGFloat) -> CGFloat {
+        max(4, outer - padding)
+    }
 }
 
 // MARK: - Motion
@@ -251,9 +285,9 @@ struct PrimaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 13, weight: .semibold))
+            .font(.dlBody.weight(.semibold))
             .foregroundStyle(Color.textOnAccent)
-            .padding(.horizontal, 16)
+            .padding(.horizontal, Space.md)
             .frame(height: 32)
             .background(configuration.isPressed ? Color.accentActionHover : Color.accentAction)
             .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
@@ -267,9 +301,9 @@ struct SecondaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 13, weight: .semibold))
+            .font(.dlBody.weight(.semibold))
             .foregroundStyle(Color.textPrimary)
-            .padding(.horizontal, 16)
+            .padding(.horizontal, Space.md)
             .frame(height: 32)
             .background(configuration.isPressed ? Color.bgCanvas : Color.bgCard)
             .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
@@ -289,9 +323,9 @@ struct DestructiveButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 13, weight: .semibold))
+            .font(.dlBody.weight(.semibold))
             .foregroundStyle(Color.semanticAlertText)
-            .padding(.horizontal, 16)
+            .padding(.horizontal, Space.md)
             .frame(height: 32)
             .background(configuration.isPressed ? Color.semanticAlertTint : Color.bgCard)
             .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
@@ -309,9 +343,9 @@ struct GhostDestructiveButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 13, weight: .medium))
+            .font(.dlBody.weight(.semibold))
             .foregroundStyle(Color.semanticAlertText)
-            .padding(.horizontal, 10)
+            .padding(.horizontal, Space.sm)
             .frame(height: 32)
             .background(configuration.isPressed ? Color.semanticAlertTint : Color.clear)
             .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
@@ -337,10 +371,10 @@ struct CategoryPill: View {
     let title: String
     var body: some View {
         Text(title)
-            .font(.system(size: 11.5, weight: .semibold))
+            .font(.dlCaption.weight(.semibold))
             .foregroundStyle(Color.semanticCalmText)
-            .padding(.vertical, 3)
-            .padding(.horizontal, 10)
+            .padding(.vertical, Space.xxs)
+            .padding(.horizontal, Space.sm)
             .background(Capsule().fill(Color.semanticCalmTint))
             .overlay(Capsule().strokeBorder(Color.semanticCalmBorder, lineWidth: 1))
     }

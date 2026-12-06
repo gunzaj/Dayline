@@ -38,10 +38,10 @@ struct SessionView: View {
             } else if let pending = model.pendingConfirmation {
                 confirmation(pending)
             } else {
-                VStack(spacing: 10) {
+                VStack(spacing: Space.sm) {
                     Image(systemName: "checkmark.circle.fill").font(.system(size: 36)).foregroundStyle(DL.calm)
-                    Text("Session finished").font(.system(size: 16, weight: .semibold))
-                    Text("You can close this window.").font(.system(size: 12)).foregroundStyle(DL.muted)
+                    Text("Session finished").font(.dlHeadline)
+                    Text("You can close this window.").font(.dlBody).foregroundStyle(DL.muted)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(DL.window)
@@ -93,19 +93,18 @@ struct SessionView: View {
 
     private func content(_ session: BreakSession) -> some View {
         let remaining = TimeInterval(session.secondsRemaining(at: ui.clock))
-        return VStack(alignment: .leading, spacing: 16) {
+        return VStack(alignment: .leading, spacing: Space.md) {
             HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Kicker(text: session.kind.isBreakSession ? "Guided break" : session.kind.title)
+                VStack(alignment: .leading, spacing: Space.xxs) {
                     Text(session.exercise.name)
-                        .font(.system(size: 26, weight: .bold, design: .rounded))
+                        .font(.dlTitle)
                         .tracking(-0.4)
                         .foregroundStyle(DL.ink)
                     Text("\(session.minutes) min · \(session.exercise.displayTitle)\(session.meetingTitle.map { " · during \($0)" } ?? "")")
-                        .font(.system(size: 12))
+                        .font(.dlBody)
                         .foregroundStyle(DL.muted)
                     Text("Started \(Fmt.time.string(from: session.startedAt)) · ends \(Fmt.time.string(from: session.endTime(at: ui.clock)))")
-                        .font(.system(size: 11).monospacedDigit())
+                        .font(.dlCaption.monospacedDigit())
                         .foregroundStyle(DL.muted)
                 }
                 Spacer()
@@ -118,7 +117,7 @@ struct SessionView: View {
                 .help("Stop now without counting anything")
             }
 
-            HStack(spacing: 16) {
+            HStack(spacing: Space.md) {
                 ZStack {
                     Circle().stroke(DL.line, lineWidth: 8)
                     Circle()
@@ -132,24 +131,24 @@ struct SessionView: View {
                                    value: session.progress(at: ui.clock))
                     VStack(spacing: 1) {
                         Text(clockString(remaining))
-                            .font(.system(size: 24, weight: .semibold, design: .rounded))
+                            .font(.dlTitle)
                             .monospacedDigit()
                             .foregroundStyle(DL.ink)
                             .contentTransition(reduceMotion ? .identity : .numericText())
-                        Text(session.isPaused ? "paused" : "left").font(.system(size: 10.5)).foregroundStyle(DL.muted)
+                        Text(session.isPaused ? "paused" : "left").font(.dlCaption).foregroundStyle(DL.muted)
                     }
                 }
                 .frame(width: 104, height: 104)
 
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: Space.xxs) {
                     Chip(text: session.exercise.displayTitle, style: session.kind == .boxBreathing ? .calm : .accent,
                          symbol: session.kind.symbol)
                     Text(guidanceLine(session))
-                        .font(.system(size: 13))
+                        .font(.dlBody)
                         .foregroundStyle(DL.ink)
                         .fixedSize(horizontal: false, vertical: true)
                     Text("Only the time from your start to your confirmed end counts.")
-                        .font(.system(size: 10.5))
+                        .font(.dlCaption)
                         .foregroundStyle(DL.muted)
                 }
                 Spacer(minLength: 0)
@@ -158,17 +157,17 @@ struct SessionView: View {
             guidance(session)
 
             if !displaySteps(session.exercise).isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Eyebrow(text: "How")
+                VStack(alignment: .leading, spacing: Space.xxs) {
+                    SectionHeader(text: "How")
                     ForEach(Array(displaySteps(session.exercise).enumerated()), id: \.offset) { index, step in
-                        HStack(alignment: .top, spacing: 7) {
+                        HStack(alignment: .top, spacing: Space.xs) {
                             Text("\(index + 1)")
-                                .font(.system(size: 9.5, weight: .semibold))
+                                .font(.dlCaption.weight(.semibold))
                                 .foregroundStyle(DL.muted)
                                 .frame(width: 14, height: 14)
                                 .background(Circle().stroke(DL.line, lineWidth: 1))
                             Text(step)
-                                .font(.system(size: 11.5))
+                                .font(.dlCaption)
                                 .foregroundStyle(DL.muted)
                         }
                     }
@@ -177,7 +176,7 @@ struct SessionView: View {
 
             Spacer(minLength: 0)
 
-            HStack(spacing: 8) {
+            HStack(spacing: Space.xs) {
                 if session.isPaused {
                     Button("Resume") { model.resumeSession() }
                         .buttonStyle(SecondaryButtonStyle())
@@ -198,7 +197,7 @@ struct SessionView: View {
 
             HStack {
                 Text("Closing this window keeps the timer running.")
-                    .font(.system(size: 10))
+                    .font(.dlCaption)
                     .foregroundStyle(DL.muted)
                 Spacer()
                 if model.sessionBelongsToCurrentMeeting {
@@ -211,7 +210,7 @@ struct SessionView: View {
                     .accessibilityIdentifier("session.finish")
             }
         }
-        .padding(24)
+        .padding(Space.lg)
     }
 
     /// The "How" list reflects any tuned numbers instead of the library copy.
@@ -247,36 +246,36 @@ struct SessionView: View {
     }
 
     private func confirmation(_ pending: PendingConfirmation) -> some View {
-        VStack(spacing: 16) {
+        VStack(spacing: Space.md) {
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 42))
                 .foregroundStyle(DL.calm)
             Text(pending.prompt)
-                .font(.system(size: 22, weight: .bold))
+                .font(.dlTitle)
                 .tracking(-0.3)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(DL.ink)
             Text("\(pending.title) · \(Fmt.time.string(from: pending.startedAt))–\(Fmt.time.string(from: pending.endedAt))")
-                .font(.system(size: 13).monospacedDigit())
+                .font(.dlBody.monospacedDigit())
                 .foregroundStyle(DL.muted)
             if pending.kind == .standingBlock || pending.kind == .walkingPad {
                 let metrics = model.todayMetrics
                 let target = max(1, model.settings.targets.standingMinutes)
                 let total = metrics.movedMinutes + pending.minutes
-                VStack(spacing: 6) {
+                VStack(spacing: Space.xxs) {
                     Ring(progress: Double(total) / Double(target),
                          value: "\(total)",
                          label: "of \(target) min",
                          size: 56)
                     Text("+\(pending.minutes) min → \(total) of \(target) min")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.dlBody.weight(.semibold))
                         .foregroundStyle(DL.ink)
                 }
             }
             Text("\(pending.minutes) min will count. Nothing has been counted yet.")
-                .font(.system(size: 12))
+                .font(.dlBody)
                 .foregroundStyle(DL.muted)
-            HStack(spacing: 10) {
+            HStack(spacing: Space.xs) {
                 Button("Count It") { model.confirmPending(done: true) }
                     .buttonStyle(PrimaryButtonStyle())
                     .accessibilityIdentifier("confirmation.count")
@@ -289,10 +288,10 @@ struct SessionView: View {
                 }
                 .buttonStyle(LinkButtonStyle())
             }
-            .padding(.top, 4)
+            .padding(.top, Space.xxs)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(32)
+        .padding(Space.xl)
         .background(DL.window)
     }
 
@@ -324,20 +323,20 @@ struct SessionView: View {
 
     private func repContent(_ session: BreakSession) -> some View {
         let target = session.exercise.targetReps ?? 10
-        return VStack(spacing: 12) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+        return VStack(spacing: Space.sm) {
+            HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
                 Text("\(ui.reps)")
-                    .font(.system(size: 58, weight: .semibold, design: .rounded))
+                    .font(.dlDisplay(58))
                     .monospacedDigit()
                     .contentTransition(reduceMotion ? .identity : .numericText())
                     .foregroundStyle(ui.reps >= target ? DL.calm : DL.ink)
                 Text("of \(target) reps")
-                    .font(.system(size: 14))
+                    .font(.dlBody)
                     .foregroundStyle(DL.muted)
             }
             Meter(progress: Double(ui.reps) / Double(max(1, target)), tint: ui.reps >= target ? DL.calm : DL.accent, height: 8)
                 .frame(width: 260)
-            HStack(spacing: 10) {
+            HStack(spacing: Space.xs) {
                 Button("＋ One Rep") {
                     if ui.reps < target { ui.reps += 1 }
                     if ui.reps % 3 == 0 { SoundPlayer.tick(enabled: model.settings.sounds) }
@@ -347,13 +346,13 @@ struct SessionView: View {
                     .buttonStyle(SecondaryButtonStyle())
             }
             Text(ui.reps >= target ? "All reps done. Nice." : "Slow down on the way down. Two seconds up.")
-                .font(.system(size: 11.5))
+                .font(.dlCaption)
                 .foregroundStyle(DL.muted)
         }
         .frame(maxWidth: .infinity)
-        .padding(16)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+        .padding(Space.md)
+        .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.panel))
+        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
     }
 
     private func stepsContent(_ session: BreakSession) -> some View {
@@ -366,20 +365,20 @@ struct SessionView: View {
         let index = min(count - 1, max(0, Int(ui.elapsed / perStep)))
         let stepElapsed = ui.elapsed - Double(index) * perStep
         let stepRemaining = max(0, perStep - stepElapsed)
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: Space.sm) {
             HStack {
                 Chip(text: "Step \(index + 1) of \(count)", style: .accent)
                 Spacer()
                 Text("\(Int(ceil(stepRemaining)))s on this one")
-                    .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                    .font(.dlCaption.weight(.semibold).monospacedDigit())
                     .foregroundStyle(DL.muted)
             }
             Text(steps.indices.contains(index) ? steps[index] : "Move gently")
-                .font(.system(size: 22, weight: .semibold, design: .rounded))
+                .font(.dlTitle)
                 .foregroundStyle(DL.ink)
                 .fixedSize(horizontal: false, vertical: true)
             Meter(progress: stepElapsed / max(1, perStep), tint: DL.calm, height: 7)
-            HStack(spacing: 5) {
+            HStack(spacing: Space.xxs) {
                 ForEach(0..<steps.count, id: \.self) { i in
                     Capsule()
                         .fill(i <= index ? DL.calm : DL.line)
@@ -387,22 +386,22 @@ struct SessionView: View {
                 }
             }
         }
-        .padding(16)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+        .padding(Space.md)
+        .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.panel))
+        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
     }
 
     private func countdownContent(_ session: BreakSession) -> some View {
-        VStack(spacing: 12) {
-            HStack(spacing: 10) {
+        VStack(spacing: Space.sm) {
+            HStack(spacing: Space.xs) {
                 Image(systemName: session.kind == .custom ? "figure.stand" : session.kind.symbol)
                     .font(.system(size: 22))
                     .foregroundStyle(DL.accentText)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(countdownHeadline(session))
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.dlHeadline)
                     Text(countdownDetail(session))
-                        .font(.system(size: 11.5))
+                        .font(.dlCaption)
                         .foregroundStyle(DL.accentText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -411,8 +410,8 @@ struct SessionView: View {
             ProgressView(value: min(1, ui.elapsed / max(1, session.endsAt.timeIntervalSince(session.startedAt))))
                 .tint(DL.calm)
         }
-        .padding(16)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.accentSoft))
+        .padding(Space.md)
+        .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.accentSoft))
     }
 
     private func countdownHeadline(_ session: BreakSession) -> String {
@@ -443,28 +442,28 @@ struct SessionView: View {
         let isWork = inCycle < work
         let round = min(pattern.rounds, Int(ui.elapsed / cycle) + 1)
         let remaining = isWork ? work - inCycle : cycle - inCycle
-        return VStack(spacing: 10) {
+        return VStack(spacing: Space.sm) {
             HStack {
                 Chip(text: isWork ? "Rock" : "Rest", style: isWork ? .accent : .calm)
                 Spacer()
                 Text("Round \(round) of \(pattern.rounds)")
-                    .font(.system(size: 11.5, weight: .medium).monospacedDigit())
+                    .font(.dlCaption.weight(.semibold).monospacedDigit())
                     .foregroundStyle(DL.muted)
             }
             Text("\(Int(ceil(remaining)))")
-                .font(.system(size: 46, weight: .semibold, design: .rounded))
+                .font(.dlDisplay(46))
                 .monospacedDigit()
                 .foregroundStyle(isWork ? DL.ink : DL.calm)
             Text(isWork ? "Small circles, knees soft." : "Step off if you need to.")
-                .font(.system(size: 11.5))
+                .font(.dlCaption)
                 .foregroundStyle(DL.muted)
             Meter(progress: isWork ? inCycle / work : (inCycle - work) / rest,
                   tint: isWork ? DL.accent : DL.calm, height: 7)
         }
-        .padding(16)
+        .padding(Space.md)
         .frame(maxWidth: .infinity)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.panel))
+        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
     }
 
     private func gripsContent(_ session: BreakSession) -> some View {
@@ -472,33 +471,33 @@ struct SessionView: View {
         let totalSets = max(1, session.exercise.sets ?? 3)
         let rest = max(0, session.exercise.restSeconds ?? 30)
         let resting = ui.restUntil != nil
-        return VStack(spacing: 10) {
+        return VStack(spacing: Space.sm) {
             HStack {
                 ForEach(1...totalSets, id: \.self) { set in
-                    HStack(spacing: 4) {
+                    HStack(spacing: Space.xxs) {
                         Circle()
                             .fill(set < ui.sets ? DL.calm : (set == ui.sets ? DL.accentSoft : DL.line))
                             .frame(width: 9, height: 9)
                         Text("Set \(set)")
-                            .font(.system(size: 11, weight: set == ui.sets ? .semibold : .regular))
+                            .font(.dlCaption.weight(set == ui.sets ? .semibold : .regular))
                             .foregroundStyle(set == ui.sets ? DL.ink : DL.muted)
                     }
                 }
                 Spacer()
                 Text(resting ? "Rest" : "\(target) reps per hand")
-                    .font(.system(size: 11))
+                    .font(.dlCaption)
                     .foregroundStyle(DL.muted)
             }
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
+            HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
                 Text("\(ui.reps)")
-                    .font(.system(size: 44, weight: .semibold, design: .rounded))
+                    .font(.dlDisplay(44))
                     .monospacedDigit()
                 Text("of \(target)")
-                    .font(.system(size: 13))
+                    .font(.dlBody)
                     .foregroundStyle(DL.muted)
             }
             Meter(progress: Double(ui.reps) / Double(target), tint: ui.reps >= target ? DL.calm : DL.accent, height: 7)
-            HStack(spacing: 8) {
+            HStack(spacing: Space.xs) {
                 Button("＋ Rep") {
                     guard !resting else { return }
                     ui.reps = min(target, ui.reps + 1)
@@ -523,10 +522,10 @@ struct SessionView: View {
                 .buttonStyle(PrimaryButtonStyle())
             }
         }
-        .padding(16)
+        .padding(Space.md)
         .frame(maxWidth: .infinity)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.panel))
+        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
     }
 
     // MARK: Copy

@@ -5,10 +5,10 @@ import SwiftUI
 
 extension SettingsView {
     var journalTab: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: Space.md) {
             DlCard {
                 VStack(alignment: .leading, spacing: 0) {
-                    Eyebrow(text: "Check-ins").padding(.bottom, 4)
+                    SectionHeader(text: "Check-ins").padding(.bottom, Space.xxs)
                     ToggleRow(title: "Morning", subtitle: "One tap on the 4×4 grid when the day starts.", isOn: bind(\.checkInMorning))
                     ToggleRow(title: "After lunch", subtitle: "A ten-second read on the afternoon.", isOn: bind(\.checkInAfterLunch))
                     ToggleRow(title: "End of day", subtitle: "Part of the reflection.", isOn: bind(\.checkInEndOfDay))
@@ -16,17 +16,17 @@ extension SettingsView {
             }
 
             DlCard {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: Space.xs) {
                     HStack {
-                        Eyebrow(text: "Reflection prompts")
+                        SectionHeader(text: "Reflection Prompts")
                         Spacer()
                         Text("One answer is enough to save.")
-                            .font(.system(size: 10)).foregroundStyle(DL.muted)
+                            .font(.dlCaption).foregroundStyle(DL.muted)
                     }
                     ForEach(Array(model.settings.prompts.enumerated()), id: \.offset) { index, prompt in
-                        HStack(spacing: 8) {
+                        HStack(spacing: Space.xs) {
                             Text("\(index + 1)")
-                                .font(.system(size: 9.5, weight: .semibold))
+                                .font(.dlCaption.weight(.semibold))
                                 .foregroundStyle(DL.muted)
                                 .frame(width: 16, height: 16)
                                 .background(Circle().stroke(DL.line, lineWidth: 1))
@@ -47,10 +47,10 @@ extension SettingsView {
                                 }
                             ))
                             .textFieldStyle(.plain)
-                            .font(.system(size: 12))
-                            .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
-                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+                            .font(.dlBody)
+                            .padding(.horizontal, Space.xs).padding(.vertical, Space.xxs)
+                            .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(DL.field))
+                            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
                             Button {
                                 model.updateSettings { settings in
                                     if settings.prompts.indices.contains(index),
@@ -68,13 +68,13 @@ extension SettingsView {
                             .accessibilityLabel("Delete prompt")
                         }
                     }
-                    HStack(spacing: 6) {
+                    HStack(spacing: Space.xs) {
                         TextField("New prompt", text: $ui.newPrompt)
                             .textFieldStyle(.plain)
-                            .font(.system(size: 12))
-                            .padding(.horizontal, 8).padding(.vertical, 4)
-                            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
-                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+                            .font(.dlBody)
+                            .padding(.horizontal, Space.xs).padding(.vertical, Space.xxs)
+                            .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(DL.field))
+                            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
                             .frame(width: 260)
                         Button("Add") {
                             let trimmed = ui.newPrompt.trimmingCharacters(in: .whitespaces)
@@ -98,7 +98,7 @@ extension SettingsView {
 
             DlCard {
                 VStack(alignment: .leading, spacing: 0) {
-                    Eyebrow(text: "Capture").padding(.bottom, 4)
+                    SectionHeader(text: "Capture").padding(.bottom, Space.xxs)
                     SettingRow("Journal hotkey", subtitle: "Opens a new journal entry from any app.") {
                         Chip(text: model.settings.hotkey.display, style: .plain)
                     }

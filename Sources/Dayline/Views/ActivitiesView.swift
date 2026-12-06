@@ -29,23 +29,22 @@ struct ActivitiesView: View {
         let items = model.activities(on: dayKey)
         let metrics = model.metrics(for: dayKey)
         return ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: Space.md) {
                 HStack(alignment: .bottom) {
-                    PageHeader(eyebrow: "Activities",
-                               title: "\(Fmt.weekdayLong.string(from: date)), \(Fmt.dayMonthYear.string(from: date))",
+                    PageHeader(title: "\(Fmt.weekdayLong.string(from: date)), \(Fmt.dayMonthYear.string(from: date))",
                                subtitle: "Fix what was logged wrong, or add what was missed. Totals and goals follow.")
                     dayStepper
                 }
-                HStack(spacing: 12) {
+                HStack(spacing: Space.sm) {
                     StatCard(value: "\(metrics.breaksTaken)", label: "breaks done")
                     StatCard(value: "\(metrics.movedMinutes) min", label: "moved")
                     StatCard(value: "\(metrics.lunchMinutes) min", label: "lunch away")
                     StatCard(value: "\(metrics.goalsHit)/\(metrics.goalsTotal)", label: "goals hit")
                 }
                 DlCard {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: Space.xxs) {
                         HStack {
-                            Eyebrow(text: "Logged")
+                            SectionHeader(text: "Logged")
                             Spacer()
                             if ui.draft == nil {
                                 Button {
@@ -56,18 +55,18 @@ struct ActivitiesView: View {
                                 .buttonStyle(SecondaryButtonStyle())
                             }
                         }
-                        .padding(.bottom, 6)
+                        .padding(.bottom, Space.xxs)
                         if let draft = ui.draft {
                             draftEditor(draft)
                         }
                         if items.isEmpty {
-                            VStack(alignment: .leading, spacing: 3) {
+                            VStack(alignment: .leading, spacing: Space.xxs) {
                                 Text("Nothing logged on this day.")
-                                    .font(.system(size: 12)).foregroundStyle(DL.muted)
+                                    .font(.dlBody).foregroundStyle(DL.muted)
                                 Text("Add an activity above and it will appear here.")
-                                    .font(.system(size: 11)).foregroundStyle(DL.faint)
+                                    .font(.dlCaption).foregroundStyle(DL.faint)
                             }
-                            .padding(.vertical, 8)
+                            .padding(.vertical, Space.xs)
                         } else {
                             columnTitles
                             ForEach(items) { item in
@@ -78,8 +77,8 @@ struct ActivitiesView: View {
                     }
                 }
             }
-            .padding(.horizontal, 32)
-            .padding(.vertical, 28)
+            .padding(.horizontal, Space.xl)
+            .padding(.vertical, Space.lg)
             .frame(maxWidth: 1040, alignment: .leading)
         }
         .background(DL.window)
@@ -90,7 +89,7 @@ struct ActivitiesView: View {
     }
 
     private var dayStepper: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: Space.xs) {
             Button {
                 shiftDay(-1)
             } label: {
@@ -113,22 +112,22 @@ struct ActivitiesView: View {
     }
 
     private var columnTitles: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Space.xs) {
             Text("Start").frame(width: 74, alignment: .leading)
             Text("Activity").frame(maxWidth: .infinity, alignment: .leading)
             Text("Minutes").frame(width: 62, alignment: .leading)
             Text("Outcome").frame(width: 150, alignment: .leading)
             Color.clear.frame(width: 20, height: 1)
         }
-        .font(.system(size: 10.5, weight: .semibold))
+        .font(.dlCaption.weight(.semibold))
         .foregroundStyle(DL.muted)
-        .padding(.bottom, 2)
+        .padding(.bottom, Space.xxs)
     }
 
     private func row(_ item: BreakEvent) -> some View {
         let start = item.startedAt ?? item.plannedAt
         let isRunning = item.id == model.session?.eventID
-        return HStack(spacing: 10) {
+        return HStack(spacing: Space.xs) {
             TimeField(value: TimeOfDay.now(start).display) { parsed in
                 // The field reports its initial text too; only a different time is an edit.
                 guard parsed.display != TimeOfDay.now(start).display else { return }
@@ -146,7 +145,7 @@ struct ActivitiesView: View {
                 }
             } label: {
                 Text(exerciseName(item))
-                    .font(.system(size: 12.5))
+                    .font(.dlBody)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .menuStyle(.borderlessButton)
@@ -173,7 +172,7 @@ struct ActivitiesView: View {
             .accessibilityLabel("Delete \(item.displayTitle)")
             .help("Delete")
         }
-        .padding(.vertical, 5)
+        .padding(.vertical, Space.xxs)
         .disabled(isRunning)
         .opacity(isRunning ? 0.5 : 1)
         .help(isRunning ? "This session is still running." : "")
@@ -190,18 +189,18 @@ struct ActivitiesView: View {
             .textFieldStyle(.plain)
             .accessibilityLabel("Minutes")
             .multilineTextAlignment(.center)
-            .font(.system(size: 12.5).monospacedDigit())
+            .font(.dlBody.monospacedDigit())
             .frame(width: 62)
-            .padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+            .padding(.vertical, Space.xxs)
+            .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(DL.field))
+            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
             .accessibilityLabel("Minutes")
     }
 
     /// The open draft row: choose the time, activity and length, then confirm
     /// with "Add activity" or throw it away with "Cancel".
     private func draftEditor(_ draft: ActivityDraft) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Space.xs) {
             TimeField(value: draft.time.display) { parsed in
                 ui.draft?.time = parsed
             }
@@ -214,7 +213,7 @@ struct ActivitiesView: View {
                 }
             } label: {
                 Text(draftExerciseName(draft))
-                    .font(.system(size: 12.5))
+                    .font(.dlBody)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .menuStyle(.borderlessButton)
@@ -234,11 +233,11 @@ struct ActivitiesView: View {
             }
             .buttonStyle(PrimaryButtonStyle())
         }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+        .padding(Space.sm)
+        .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(DL.field))
+        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
             .strokeBorder(DL.accentBorder, lineWidth: 1))
-        .padding(.bottom, 6)
+        .padding(.bottom, Space.xxs)
     }
 
     private func draftExerciseName(_ draft: ActivityDraft) -> String {

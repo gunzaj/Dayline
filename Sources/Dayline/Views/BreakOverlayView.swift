@@ -15,34 +15,33 @@ struct BreakOverlayView: View {
             // A light wash keeps the card legible without hiding the desktop;
             // the old 94% layer made the blur pointless.
             Color.bgCanvas.opacity(0.28).ignoresSafeArea()
-            VStack(spacing: 16) {
+            VStack(spacing: Space.md) {
                 ZStack {
                     Circle().fill(DL.accentSoft).frame(width: 62, height: 62)
                     Image(systemName: model.decision.kind?.symbol ?? "figure.walk")
                         .font(.system(size: 26, weight: .medium))
                         .foregroundStyle(DL.accentText)
                 }
-                Kicker(text: "Dayline · break due")
                 Text(model.decision.exercise?.name ?? "Time to move")
-                    .font(.system(size: 26, weight: .bold, design: .rounded))
+                    .font(.dlTitle)
                     .tracking(-0.4)
                     .foregroundStyle(DL.ink)
                 Text("\(breakLength) · \(model.decision.kind?.title ?? "Movement")")
-                    .font(.system(size: 13))
+                    .font(.dlBody)
                     .foregroundStyle(DL.muted)
                 Text(model.decision.why)
-                    .font(.system(size: 14))
+                    .font(.dlBody)
                     .foregroundStyle(DL.muted)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 400)
                 if let reason = model.decision.planWhy, !reason.isEmpty {
                     Text(reason)
-                        .font(.system(size: 13))
+                        .font(.dlBody)
                         .foregroundStyle(DL.accentText)
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: 400)
                 }
-                HStack(spacing: 10) {
+                HStack(spacing: Space.xs) {
                     Button("Start Break") { model.startBreakNow() }
                         .buttonStyle(PrimaryButtonStyle())
                     Button("Snooze \(model.settings.snoozeMinutes) Minutes") { model.snoozeBreak() }
@@ -56,25 +55,25 @@ struct BreakOverlayView: View {
                         }
                     } label: {
                         Text("Skip")
-                            .font(.system(size: 13, weight: .medium))
+                            .font(.dlBody.weight(.semibold))
                             .foregroundStyle(DL.critText)
                     }
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
                     .fixedSize()
                 }
-                .padding(.top, 4)
+                .padding(.top, Space.xxs)
                 if model.decision.snoozesLeft == 0 {
                     Text("No snoozes left. Start or skip.")
-                        .font(.system(size: 11))
+                        .font(.dlCaption)
                         .foregroundStyle(DL.warn)
                 }
                 Text("Escalation stops while camera, microphone or screen sharing is on.")
-                    .font(.system(size: 12))
+                    .font(.dlBody)
                     .foregroundStyle(DL.muted)
-                    .padding(.top, 2)
+                    .padding(.top, Space.xxs)
             }
-            .padding(32)
+            .padding(Space.xl)
             .frame(maxWidth: 480)
             .background(
                 RoundedRectangle(cornerRadius: Radius.overlayCard, style: .continuous)
@@ -96,7 +95,7 @@ struct BreakOverlayView: View {
                 }
                 .buttonStyle(PressableIconStyle())
                 .foregroundStyle(DL.muted)
-                .padding(8)
+                .padding(Space.xs)
                 .help("Hide until the next escalation (it will not snooze)")
                 .accessibilityLabel("Hide until the next escalation")
             }

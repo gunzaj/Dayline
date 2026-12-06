@@ -40,13 +40,13 @@ struct MainWindowView: View {
     }
 
     private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Space.xxs) {
             Text("Dayline")
-                .font(.system(size: 11, weight: .bold))
+                .font(.dlCaption.weight(.semibold))
                 .foregroundStyle(DL.muted)
-                .padding(.horizontal, 10)
-                .padding(.top, 20)
-                .padding(.bottom, 8)
+                .padding(.horizontal, Space.sm)
+                .padding(.top, Space.md)
+                .padding(.bottom, Space.xs)
             ForEach(MainSection.allCases) { section in
                 row(title: section.rawValue, symbol: section.symbol,
                     active: model.mainSection == section) {
@@ -57,7 +57,7 @@ struct MainWindowView: View {
             row(title: "Settings", symbol: "gearshape", active: false) {
                 model.openSettings(tab: model.settingsTab)
             }
-            .padding(.bottom, 14)
+            .padding(.bottom, Space.sm)
         }
         .frame(maxHeight: .infinity, alignment: .top)
         .background(DL.sidebar)
@@ -69,30 +69,30 @@ struct MainWindowView: View {
     private func row(title: String, symbol: String, active: Bool,
                      action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 10) {
+            HStack(spacing: Space.xs) {
                 Image(systemName: symbol)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(active ? DL.accentText : DL.muted)
                     .frame(width: 16)
                 Text(title)
-                    .font(.system(size: 12.5, weight: active ? .semibold : .regular))
+                    .font(.dlBody.weight(active ? .semibold : .regular))
                     .foregroundStyle(DL.ink)
                 Spacer()
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, Space.sm)
             .frame(height: 32)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
                     .fill(active ? DL.accentSoft : Color.clear)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
                     .strokeBorder(active ? DL.accentBorder : Color.clear, lineWidth: 1)
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 10)
+        .padding(.horizontal, Space.sm)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: active)
         .accessibilityAddTraits(active ? .isSelected : [])
     }
@@ -111,13 +111,11 @@ struct OverviewView: View {
     var body: some View {
         let metrics = self.metrics
         return ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                PageHeader(eyebrow: "\(Fmt.weekdayLong.string(from: model.now)), \(Fmt.dayMonth.string(from: model.now))",
-                           title: headline,
-                           subtitle: model.decision.why.isEmpty ? nil : model.decision.why)
+            VStack(alignment: .leading, spacing: Space.md) {
+                PageHeader(title: headline, subtitle: overviewSubtitle)
                 statusCard
                 feasibilityLine
-                HStack(alignment: .top, spacing: 12) {
+                HStack(alignment: .top, spacing: Space.sm) {
                     StatCard(value: Fmt.compactDuration(metrics.movedMinutes),
                              label: "standing / walking · target \(Fmt.compactDuration(targets.standingMinutes))",
                              tint: metrics.standingGoalHit ? DL.calm : Color.textPrimary)
@@ -128,7 +126,7 @@ struct OverviewView: View {
                              label: "longest seated stretch")
                     StatCard(value: String(format: "%.1f h", metrics.meetingHours), label: "meetings")
                 }
-                HStack(alignment: .top, spacing: 16) {
+                HStack(alignment: .top, spacing: Space.md) {
                     goalsCard(metrics)
                     activitiesCard
                 }
@@ -136,11 +134,18 @@ struct OverviewView: View {
                 streaksCard
                 weekCard
             }
-            .padding(.horizontal, 32)
-            .padding(.vertical, 28)
+            .padding(.horizontal, Space.xl)
+            .padding(.vertical, Space.lg)
             .frame(maxWidth: 1040, alignment: .leading)
         }
         .background(DL.window)
+    }
+
+    /// The date, then the engine's reason: "Tuesday, 8 December. 75 min seated."
+    private var overviewSubtitle: String {
+        let date = "\(Fmt.weekdayLong.string(from: model.now)), \(Fmt.dayMonth.string(from: model.now))"
+        let why = model.decision.why
+        return why.isEmpty ? date : "\(date). \(why)"
     }
 
     private var headline: String {
@@ -155,7 +160,7 @@ struct OverviewView: View {
 
     private var statusCard: some View {
         DlCard {
-            HStack(spacing: 10) {
+            HStack(spacing: Space.xs) {
                 switch model.decision.phase {
                 case .notStarted, .beforeHours:
                     Button("Start Day") { model.startDay() }
@@ -199,11 +204,11 @@ struct OverviewView: View {
     @ViewBuilder
     private var feasibilityLine: some View {
         if let report = model.feasibility, let first = report.concerns.first {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
                 Chip(text: report.headline, style: report.level == .short ? .crit : .warn,
                      symbol: "exclamationmark.triangle")
                 Text(first.text)
-                    .font(.system(size: 12))
+                    .font(.dlBody)
                     .foregroundStyle(DL.muted)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
@@ -216,24 +221,24 @@ struct OverviewView: View {
 
     private func goalsCard(_ metrics: DayMetrics) -> some View {
         DlCard {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: Space.sm) {
                 HStack {
-                    Eyebrow(text: "Today's goals")
+                    SectionHeader(text: "Today's Goals")
                     Spacer()
                     Text("\(metrics.goalsHit) of \(metrics.goalsTotal) hit")
-                        .font(.system(size: 11)).foregroundStyle(DL.muted)
+                        .font(.dlCaption).foregroundStyle(DL.muted)
                 }
                 ForEach(metrics.goals) { goal in
-                    HStack(spacing: 10) {
+                    HStack(spacing: Space.xs) {
                         Image(systemName: goal.hit ? "checkmark.circle.fill" : "circle")
                             .font(.system(size: 12))
                             .foregroundStyle(goal.hit ? DL.calm : DL.muted)
                         Text(goal.goal.title)
-                            .font(.system(size: 12.5))
+                            .font(.dlBody)
                             .frame(width: 150, alignment: .leading)
                         Meter(progress: goal.progress, tint: goal.hit ? DL.calm : DL.accent)
                         Text(goal.goal.targetLabel(targets))
-                            .font(.system(size: 11).monospacedDigit())
+                            .font(.dlCaption.monospacedDigit())
                             .foregroundStyle(DL.muted)
                             .frame(width: 64, alignment: .trailing)
                     }
@@ -250,9 +255,9 @@ struct OverviewView: View {
     private var activityTargetsCard: some View {
         let progress = model.activityProgress
         return DlCard {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: Space.sm) {
                 HStack {
-                    Eyebrow(text: "Activity targets")
+                    SectionHeader(text: "Activity Targets")
                     Spacer()
                     Button(progress.isEmpty ? "Set Targets" : "Edit") {
                         model.openSettings(tab: .breaks)
@@ -261,25 +266,25 @@ struct OverviewView: View {
                 }
                 if progress.isEmpty {
                     Text("No targets yet. Say how often you want each activity and Dayline suggests whatever is behind first.")
-                        .font(.system(size: 11.5)).foregroundStyle(DL.muted)
+                        .font(.dlCaption).foregroundStyle(DL.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 ForEach(progress) { item in
-                    HStack(spacing: 10) {
+                    HStack(spacing: Space.xs) {
                         Image(systemName: item.isMet ? "checkmark.circle.fill"
                               : ActivityTargets.symbol(for: item.id))
                             .font(.system(size: 12))
                             .foregroundStyle(item.isMet ? DL.calm : DL.muted)
                             .frame(width: 16)
                         Text(item.title)
-                            .font(.system(size: 12.5))
+                            .font(.dlBody)
                             .frame(width: 150, alignment: .leading)
                         Meter(progress: item.fraction, tint: item.isMet ? DL.calm : DL.accent)
                         if item.isBehind {
                             Chip(text: "Behind", style: .warn)
                         }
                         Text(item.summary)
-                            .font(.system(size: 11).monospacedDigit())
+                            .font(.dlCaption.monospacedDigit())
                             .foregroundStyle(DL.muted)
                             .frame(width: 150, alignment: .trailing)
                     }
@@ -294,9 +299,9 @@ struct OverviewView: View {
     private var activitiesCard: some View {
         let items = model.activities(on: todayKey)
         return DlCard {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: Space.xs) {
                 HStack {
-                    Eyebrow(text: "Today's activities")
+                    SectionHeader(text: "Today's Activities")
                     Spacer()
                     Button("Edit") {
                         model.activitiesDayKey = todayKey
@@ -305,25 +310,25 @@ struct OverviewView: View {
                     .buttonStyle(LinkButtonStyle())
                 }
                 if items.isEmpty {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: Space.xxs) {
                         Text("Nothing logged yet.")
-                            .font(.system(size: 11.5)).foregroundStyle(DL.muted)
+                            .font(.dlCaption).foregroundStyle(DL.muted)
                         Text("Start a movement block and today fills in.")
-                            .font(.system(size: 10.5)).foregroundStyle(DL.faint)
+                            .font(.dlCaption).foregroundStyle(DL.faint)
                     }
                 } else {
                     ForEach(items.suffix(6)) { item in
-                        HStack(spacing: 8) {
+                        HStack(spacing: Space.xs) {
                             Text(Fmt.time.string(from: item.startedAt ?? item.plannedAt))
-                                .font(.system(size: 10.5).monospacedDigit())
+                                .font(.dlCaption.monospacedDigit())
                                 .foregroundStyle(DL.muted)
                             Image(systemName: item.outcome == .done ? "checkmark.circle.fill" : "xmark.circle")
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(item.outcome == .done ? DL.calm : DL.muted)
-                            Text(item.displayTitle).font(.system(size: 12))
+                            Text(item.displayTitle).font(.dlBody)
                             Spacer()
                             Text(item.outcome == .done ? "\(item.minutes) min" : "skipped")
-                                .font(.system(size: 10.5)).foregroundStyle(DL.muted)
+                                .font(.dlCaption).foregroundStyle(DL.muted)
                         }
                     }
                 }
@@ -335,19 +340,19 @@ struct OverviewView: View {
     private var streaksCard: some View {
         let streaks = model.streaks
         return DlCard {
-            VStack(alignment: .leading, spacing: 10) {
-                Eyebrow(text: "Streaks")
-                HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: Space.sm) {
+                SectionHeader(text: "Streaks")
+                HStack(spacing: Space.sm) {
                     ForEach(streaks) { streak in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        VStack(alignment: .leading, spacing: Space.xxs) {
+                            HStack(alignment: .firstTextBaseline, spacing: Space.xxs) {
                                 Text("\(streak.current)")
-                                    .font(.system(size: 20, weight: .bold, design: .rounded))
+                                    .font(.dlTitle)
                                 Text(streak.current == 1 ? "day" : "days")
-                                    .font(.system(size: 11)).foregroundStyle(DL.muted)
+                                    .font(.dlCaption).foregroundStyle(DL.muted)
                             }
                             Text(streak.goal.shortTitle)
-                                .font(.system(size: 11.5)).foregroundStyle(DL.muted)
+                                .font(.dlCaption).foregroundStyle(DL.muted)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityElement(children: .combine)
@@ -360,9 +365,9 @@ struct OverviewView: View {
     private var weekCard: some View {
         let week = model.currentWeek
         return DlCard {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: Space.sm) {
                 HStack {
-                    Eyebrow(text: "Standing and walking this week")
+                    SectionHeader(text: "Standing and Walking This Week")
                     Spacer()
                     Button("Week") { model.openSummaries(tab: .week) }
                         .buttonStyle(LinkButtonStyle())

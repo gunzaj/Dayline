@@ -137,7 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         guard let button = statusItem.button else { return }
         button.image = statusImage()
         button.imagePosition = .imageLeading
-        button.font = .systemFont(ofSize: 11.5, weight: .medium)
+        button.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
         button.target = self
         button.action = #selector(statusItemClicked(_:))
         button.setAccessibilityLabel("Dayline")
@@ -156,8 +156,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         return match == .darkAqua || match == .vibrantDark
     }
 
-    /// The Dayline glyph in the given colour, at both 1x and 2x.
-    private func statusImage(_ tint: StatusTint = .accent) -> NSImage? {
+    /// The Dayline glyph at both 1x and 2x. With no tint it is a template
+    /// image, which the menu bar draws in its own colour like every other
+    /// icon there; a tint is only for a due or overdue break.
+    private func statusImage(_ tint: StatusTint? = nil) -> NSImage? {
         let size = NSSize(width: 18, height: 18)
         let glyph = NSImage(size: size)
         for name in ["MenuBarIcon.png", "MenuBarIcon@2x.png"] {
@@ -168,6 +170,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             glyph.addRepresentation(rep)
         }
         guard !glyph.representations.isEmpty else { return symbolIcon("figure.walk", tint) }
+        guard let tint else {
+            glyph.isTemplate = true
+            return glyph
+        }
         let color = tint.color(onDark: menuBarIsDark)
         let image = NSImage(size: size, flipped: false) { rect in
             glyph.draw(in: rect)
@@ -243,7 +249,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         } else if decision.phase == .dayOff {
             title = ""
         } else if decision.isDue {
-            title = decision.step == .overlay ? "Break" : (decision.kind?.shortTitle ?? "Break")
+            title = "Due"
         } else if decision.isPausedByMedia, let meeting = decision.waitingForMeeting {
             title = Meetings.isMeetingCandidate(meeting) ? "In call" : "Busy"
         } else if let seconds = model.secondsUntilDue, seconds <= 60 * 60 {
@@ -255,7 +261,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         if let warning = model.meetingWarning, title.isEmpty {
             title = "\(Int(ceil(warning.occupiedHours)))h"
         }
-        button.title = title.isEmpty ? "" : " " + title
+        let shown = title.isEmpty ? "" : " " + title
+        if let tint = dueTint(decision), !shown.isEmpty {
+            // Only a due break is drawn in colour, word included.
+            button.attributedTitle = NSAttributedString(string: shown, attributes: [
+                .foregroundColor: tint.color(onDark: menuBarIsDark),
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium),
+            ])
+        } else {
+            // A plain title is drawn by the menu bar in its own colour.
+            button.title = shown
+        }
         button.contentTintColor = nil
         let baseTooltip = model.session.map {
             "\($0.exercise.displayTitle) · \(max(0, Int(ceil(Double(model.sessionSecondsRemaining) / 60)))) min left. Click to pause or end it."
@@ -274,21 +290,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         button.imagePosition = .imageLeading
     }
 
-    /// The dot said "something is wrong" from the moment the app launched.
-    /// The icon says what is actually happening, in colour: a session (green),
-    /// a due break (orange), a warning (red), or how much of today's standing
-    /// target is done.
+    /// The colour for a break that is due, and nil for everything else. A
+    /// break that has reached the overlay step is overdue and turns red.
+    private func dueTint(_ decision: BreakDecision) -> StatusTint? {
+        guard model.session == nil, model.pendingConfirmation == nil,
+              decision.phase != .dayOff, decision.isDue else { return nil }
+        return decision.step == .overlay ? .alert : .accent
+    }
+
+    /// The icon says what is happening by its shape: a timer for a session, a
+    /// bell for a due break, an arc for how much of today's standing target
+    /// is done. It is monochrome, like the icons around it, except when a
+    /// break is due.
     private func menuBarIcon(decision: BreakDecision, warning: MeetingWarning?) -> NSImage? {
         if let session = model.session {
             let name = session.kind == .boxBreathing
                 ? "lungs.fill"
                 : (session.isPaused ? "pause.circle.fill" : "timer")
-            let tint: StatusTint = session.isPaused ? .warm : .calm
-            return symbolIcon(name, tint) ?? statusImage(tint)
+            return symbolIcon(name, nil) ?? statusImage()
         }
-        if model.pendingConfirmation != nil { return symbolIcon("checkmark.circle.fill", .calm) }
-        if decision.isDue { return symbolIcon("bell.fill", .accent) }
-        if warning != nil { return symbolIcon("exclamationmark.triangle.fill", .alert) }
+        if model.pendingConfirmation != nil { return symbolIcon("checkmark.circle.fill", nil) }
+        if let tint = dueTint(decision) { return symbolIcon("bell.fill", tint) }
+        if warning != nil { return symbolIcon("exclamationmark.triangle.fill", nil) }
         if decision.phase == .dayOff { return statusImage() }
         let targets = model.today?.targets ?? model.settings.targets
         let moved = model.todayMetrics.movedMinutes
@@ -296,29 +319,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         return progressIcon(Double(moved) / Double(targets.standingMinutes))
     }
 
-    private func symbolIcon(_ name: String, _ tint: StatusTint) -> NSImage? {
-        let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
-            .applying(.init(paletteColors: [tint.color(onDark: menuBarIsDark)]))
+    private func symbolIcon(_ name: String, _ tint: StatusTint?) -> NSImage? {
+        var config = NSImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
+        if let tint {
+            config = config.applying(.init(paletteColors: [tint.color(onDark: menuBarIsDark)]))
+        }
         guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
             .withSymbolConfiguration(config) else { return nil }
-        image.isTemplate = false
+        image.isTemplate = tint == nil
         return image
     }
 
-    /// A 16 pt arc. The track is a faint tone of the menu bar's own text
-    /// colour; the completed part is solid accent.
+    /// A 16 pt arc, as a template image: the track is faint, the completed
+    /// part solid, and the menu bar supplies the colour.
     private func progressIcon(_ fraction: Double) -> NSImage {
         let side: CGFloat = 16
-        let onDark = menuBarIsDark
-        let trackColor = (onDark ? NSColor.white : NSColor.black).withAlphaComponent(0.32)
-        let arcColor = StatusTint.accent.color(onDark: onDark)
         let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { _ in
             let center = NSPoint(x: side / 2, y: side / 2)
             let radius: CGFloat = 5.6
             let track = NSBezierPath()
             track.appendArc(withCenter: center, radius: radius, startAngle: 0, endAngle: 360)
             track.lineWidth = 1.6
-            trackColor.setStroke()
+            NSColor.black.withAlphaComponent(0.32).setStroke()
             track.stroke()
             let done = min(1, max(0, fraction))
             if done > 0.01 {
@@ -327,12 +349,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                               startAngle: 90, endAngle: 90 - 360 * done, clockwise: true)
                 arc.lineWidth = 2.4
                 arc.lineCapStyle = .round
-                arcColor.setStroke()
+                NSColor.black.setStroke()
                 arc.stroke()
             }
             return true
         }
-        image.isTemplate = false
+        image.isTemplate = true
         return image
     }
 

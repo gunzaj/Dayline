@@ -20,16 +20,15 @@ struct CheckInView: View {
         return VStack(spacing: 0) {
             // Words and drivers make the form taller than the smallest window.
             ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: Space.md) {
             HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Kicker(text: titleEyebrow)
+                VStack(alignment: .leading, spacing: Space.xxs) {
                     Text(title)
-                        .font(.system(size: 26, weight: .bold, design: .rounded))
+                        .font(.dlTitle)
                         .tracking(-0.4)
                         .foregroundStyle(DL.ink)
-                    Text(subtitle)
-                        .font(.system(size: 14))
+                    Text("\(sourceLabel). \(subtitle)")
+                        .font(.dlBody)
                         .foregroundStyle(DL.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -45,20 +44,20 @@ struct CheckInView: View {
             }
 
             if ui.saved {
-                VStack(spacing: 10) {
+                VStack(spacing: Space.sm) {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 40))
                         .foregroundStyle(DL.calm)
                     Text("Check-in saved")
-                        .font(.system(size: 18, weight: .semibold))
+                        .font(.dlHeadline)
                     Text("It sits next to today's calendar, breaks and Garmin data.")
-                        .font(.system(size: 12))
+                        .font(.dlBody)
                         .foregroundStyle(DL.muted)
                     Button("Close") { close() }
                         .buttonStyle(PrimaryButtonStyle())
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 40)
+                .padding(.vertical, Space.xl)
             } else {
                 DlCard {
                     MoodGridView(selection: $ui.selection,
@@ -67,22 +66,22 @@ struct CheckInView: View {
                                  previousCaption: reference?.caption)
                 }
 
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: Space.xxs) {
                     Text("One line, optional")
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.dlCaption.weight(.semibold))
                     TextField("What is on your mind?", text: $ui.note, axis: .vertical)
                         .textFieldStyle(.plain)
                         .lineLimit(2...4)
-                        .padding(8)
-                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+                        .padding(Space.xs)
+                        .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(DL.field))
+                        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
                 }
 
             }
             }
-            .padding(.horizontal, 32)
-            .padding(.top, 28)
-            .padding(.bottom, 16)
+            .padding(.horizontal, Space.xl)
+            .padding(.top, Space.lg)
+            .padding(.bottom, Space.md)
             .frame(maxWidth: .infinity, alignment: .topLeading)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -108,21 +107,21 @@ struct CheckInView: View {
     }
 
     private var footer: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Space.xs) {
             if let selection = ui.selection {
-                HStack(spacing: 6) {
+                HStack(spacing: Space.xs) {
                     QuadrantDot(quadrant: selection.quadrant)
                     Text(selection.title)
-                        .font(.system(size: 13))
+                        .font(.dlBody)
                         .foregroundStyle(DL.ink)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
             } else {
-                HStack(spacing: 6) {
+                HStack(spacing: Space.xs) {
                     Circle().fill(DL.warnFill).frame(width: 7, height: 7)
                     Text("Pick a square to save. Words are optional.")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.dlBody.weight(.semibold))
                         .foregroundStyle(DL.warn)
                 }
             }
@@ -137,7 +136,7 @@ struct CheckInView: View {
             .buttonStyle(PrimaryButtonStyle())
             .disabled(ui.selection == nil)
         }
-        .padding(.horizontal, 22)
+        .padding(.horizontal, Space.lg)
         .frame(height: 64)
         .background(DL.titlebar)
         .overlay(alignment: .top) {
@@ -145,7 +144,7 @@ struct CheckInView: View {
         }
     }
 
-    private var titleEyebrow: String {
+    private var sourceLabel: String {
         switch source {
         case .morning: return "Morning check-in"
         case .afterLunch: return "After lunch"

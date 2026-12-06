@@ -14,7 +14,7 @@ struct OnboardingView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: Space.md) {
                     header
                     switch step {
                     case 0: welcome
@@ -22,7 +22,7 @@ struct OnboardingView: View {
                     default: defaults
                     }
                 }
-                .padding(28)
+                .padding(Space.lg)
             }
             Divider().overlay(DL.line)
             footer
@@ -32,14 +32,16 @@ struct OnboardingView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Kicker(text: "Step \(step + 1) of 3")
+        VStack(alignment: .leading, spacing: Space.xxs) {
+            Text("Step \(step + 1) of 3")
+                .font(.dlCaption)
+                .foregroundStyle(DL.muted)
             Text(title)
-                .font(.system(size: 26, weight: .bold, design: .rounded))
+                .font(.dlTitle)
                 .tracking(-0.4)
                 .foregroundStyle(DL.ink)
             Text(subtitle)
-                .font(.system(size: 13.5))
+                .font(.dlBody)
                 .foregroundStyle(DL.muted)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -64,7 +66,7 @@ struct OnboardingView: View {
     // MARK: Steps
 
     private var welcome: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Space.sm) {
             bullet("figure.stand", "Move, don't measure",
                    "Standing, walking and breaks land in one moving bucket. A session counts only after you start it and confirm the end.")
             bullet("checkmark.seal", "You are the source of truth",
@@ -78,18 +80,18 @@ struct OnboardingView: View {
     }
 
     private var signals: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Space.sm) {
             signalRow(
                 symbol: "calendar",
                 title: "Calendar",
                 detail: "Reads busy events to avoid interrupting calls and to suggest standing blocks. Titles never leave the Mac."
             ) {
                 if model.calendarService.authorized {
-                    HStack(spacing: 4) {
+                    HStack(spacing: Space.xxs) {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 12, weight: .semibold))
                         Text("Connected")
-                            .font(.system(size: 12.5, weight: .semibold))
+                            .font(.dlBody.weight(.semibold))
                     }
                     .foregroundStyle(DL.calmText)
                     .accessibilityElement(children: .combine)
@@ -115,19 +117,19 @@ struct OnboardingView: View {
                 EmptyView()
             }
             Text("You can turn any of these off at any time. Dayline works with none of them.")
-                .font(.system(size: 12))
+                .font(.dlBody)
                 .foregroundStyle(DL.faint)
         }
     }
 
     private var defaults: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: Space.sm) {
+            HStack(spacing: Space.sm) {
+                VStack(alignment: .leading, spacing: Space.xxs) {
                     Text("Move every")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.dlBody.weight(.semibold))
                     Text("A range keeps the prompts from feeling like a metronome.")
-                        .font(.system(size: 12))
+                        .font(.dlBody)
                         .foregroundStyle(DL.muted)
                 }
                 Spacer()
@@ -141,15 +143,15 @@ struct OnboardingView: View {
                             }), in: 20...90, step: 5)
                     .fixedSize()
             }
-            .padding(12)
+            .padding(Space.sm)
             .daylineCard()
 
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: Space.sm) {
+                VStack(alignment: .leading, spacing: Space.xxs) {
                     Text("Moving target")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.dlBody.weight(.semibold))
                     Text("Standing and walking together, per day.")
-                        .font(.system(size: 12))
+                        .font(.dlBody)
                         .foregroundStyle(DL.muted)
                 }
                 Spacer()
@@ -160,7 +162,7 @@ struct OnboardingView: View {
                         in: 30...300, step: 15)
                     .fixedSize()
             }
-            .padding(12)
+            .padding(Space.sm)
             .daylineCard()
 
             ToggleRow(title: "Keep standing and walking sessions in the menu bar",
@@ -170,33 +172,33 @@ struct OnboardingView: View {
                         set: { next in model.updateSettings { $0.compactSessions = next } }))
 
             Text("Your day starts when you say so. Dayline asks once it sees you working, or press Start day.")
-                .font(.system(size: 12))
+                .font(.dlBody)
                 .foregroundStyle(DL.muted)
                 .fixedSize(horizontal: false, vertical: true)
 
             // A small, live preview so step three shows rather than describes
             // what a break feels like.
-            HStack(alignment: .center, spacing: 14) {
+            HStack(alignment: .center, spacing: Space.sm) {
                 BreathingSquare(startedAt: previewStart, pausedSeconds: 0,
                                 accent: DL.calm, size: 92)
                     .frame(width: 120)
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: Space.xxs) {
                     Text("Box breathing")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.dlBody.weight(.semibold))
                     Text("Four equal sides: in, hold, out, hold. A quiet tone marks each corner.")
-                        .font(.system(size: 12))
+                        .font(.dlBody)
                         .foregroundStyle(DL.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
             }
 
-            HStack(spacing: 6) {
+            HStack(spacing: Space.xs) {
                 Image(systemName: "command")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(DL.faint)
                 Text("Start a break any time with \(model.settings.breakHotkey.display).")
-                    .font(.system(size: 12))
+                    .font(.dlBody)
                     .foregroundStyle(DL.muted)
             }
         }
@@ -215,7 +217,7 @@ struct OnboardingView: View {
             }
             Spacer()
             Text("Changes save as you go and can be changed later in Settings.")
-                .font(.system(size: 11.5))
+                .font(.dlCaption)
                 .foregroundStyle(DL.faint)
             Button(step >= 2 ? "Start Using Dayline" : "Continue") {
                 model.advanceOnboarding()
@@ -223,26 +225,26 @@ struct OnboardingView: View {
             .buttonStyle(PrimaryButtonStyle())
             .accessibilityIdentifier("onboarding.continue")
         }
-        .padding(.horizontal, 22)
-        .padding(.vertical, 14)
+        .padding(.horizontal, Space.lg)
+        .padding(.vertical, Space.sm)
         .background(DL.panel)
     }
 
     // MARK: Pieces
 
     private func bullet(_ symbol: String, _ title: String, _ detail: String) -> some View {
-        HStack(alignment: .top, spacing: 11) {
+        HStack(alignment: .top, spacing: Space.sm) {
             Image(systemName: symbol)
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(DL.accentText)
                 .frame(width: 22, height: 22)
                 .background(Circle().fill(DL.accentSoft))
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Space.xxs) {
                 Text(title)
-                    .font(.system(size: 13.5, weight: .semibold))
+                    .font(.dlBody.weight(.semibold))
                     .foregroundStyle(DL.ink)
                 Text(detail)
-                    .font(.system(size: 12.5))
+                    .font(.dlBody)
                     .foregroundStyle(DL.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -251,25 +253,25 @@ struct OnboardingView: View {
 
     private func signalRow<Trailing: View>(symbol: String, title: String, detail: String,
                                            @ViewBuilder trailing: () -> Trailing) -> some View {
-        HStack(alignment: .top, spacing: 11) {
+        HStack(alignment: .top, spacing: Space.sm) {
             Image(systemName: symbol)
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(DL.accentText)
                 .frame(width: 22, height: 22)
                 .background(Circle().fill(DL.accentSoft))
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Space.xxs) {
                 Text(title)
-                    .font(.system(size: 13.5, weight: .semibold))
+                    .font(.dlBody.weight(.semibold))
                     .foregroundStyle(DL.ink)
                 Text(detail)
-                    .font(.system(size: 12.5))
+                    .font(.dlBody)
                     .foregroundStyle(DL.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 10)
             trailing()
         }
-        .padding(12)
+        .padding(Space.sm)
         .daylineCard()
     }
 }

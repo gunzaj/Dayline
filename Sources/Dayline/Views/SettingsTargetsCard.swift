@@ -9,45 +9,45 @@ extension SettingsView {
     var activityTargetsCard: some View {
         let options = ActivityTargets.options(settings: model.settings)
         return DlCard {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: Space.xxs) {
                 HStack {
-                    Eyebrow(text: "Activity targets")
+                    SectionHeader(text: "Activity Targets")
                     Spacer()
                     Text(model.settings.activityTargets.isEmpty
                          ? "None set"
                          : Fmt.count(model.settings.activityTargets.count, "target"))
-                        .font(.system(size: 10.5)).foregroundStyle(DL.muted)
+                        .font(.dlCaption).foregroundStyle(DL.muted)
                 }
                 Text("Say how much of each activity you want. Whatever is behind is suggested first; without a target, every exercise takes turns.")
-                    .font(.system(size: 11.5))
+                    .font(.dlCaption)
                     .foregroundStyle(DL.muted)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.bottom, 4)
+                    .padding(.bottom, Space.xxs)
                 if options.isEmpty {
                     Text("Nothing to set a target for. Switch on some equipment or exercises first.")
-                        .font(.system(size: 11.5))
+                        .font(.dlCaption)
                         .foregroundStyle(DL.muted)
                 }
                 ForEach(options) { option in
                     activityTargetRow(option)
                 }
                 Text("Breathing and lunch keep the daily targets above.")
-                    .font(.system(size: 10.5))
+                    .font(.dlCaption)
                     .foregroundStyle(DL.muted)
-                    .padding(.top, 4)
+                    .padding(.top, Space.xxs)
             }
         }
     }
 
     private func activityTargetRow(_ option: ActivityOption) -> some View {
         let target = model.settings.activityTarget(for: option.key)
-        return HStack(spacing: 8) {
+        return HStack(spacing: Space.xs) {
             Image(systemName: option.symbol)
                 .font(.system(size: 12))
                 .foregroundStyle(target == nil ? DL.muted : DL.accent)
                 .frame(width: 18)
             Text(option.title)
-                .font(.system(size: 12.5, weight: target == nil ? .regular : .medium))
+                .font(.dlBody.weight(target == nil ? .regular : .medium))
             if !option.isAvailable {
                 Chip(text: "Switched off", style: .plain)
             }
@@ -96,7 +96,7 @@ extension SettingsView {
                 .accessibilityLabel("Set a target for \(option.title)")
             }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, Space.xxs)
     }
 
     private func updateTarget(_ key: String, _ change: (inout ActivityTarget) -> Void) {

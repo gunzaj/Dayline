@@ -23,17 +23,17 @@ struct StartActivityMenu: View {
             }
             exerciseItems(breaks)
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: Space.xs) {
                 Image(systemName: "plus.circle")
                     .font(.system(size: 12, weight: .semibold))
                 Text("Start Activity")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.dlBody.weight(.semibold))
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9.5, weight: .bold))
                     .foregroundStyle(DL.muted)
             }
             .foregroundStyle(DL.ink)
-            .padding(.horizontal, 14)
+            .padding(.horizontal, Space.md)
             .frame(height: 32)
             .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
                 .fill(DL.panel))
@@ -93,22 +93,21 @@ struct ActivityStartSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 3) {
-                Kicker(text: "Start activity")
+        VStack(alignment: .leading, spacing: Space.sm) {
+            VStack(alignment: .leading, spacing: Space.xxs) {
                 Text(exercise?.name ?? "Activity")
-                    .font(.system(size: 20, weight: .bold))
+                    .font(.dlTitle)
                     .tracking(-0.3)
                     .foregroundStyle(DL.ink)
                 Text("The session starts right away and counts toward your day like any other activity.")
-                    .font(.system(size: 12))
+                    .font(.dlBody)
                     .foregroundStyle(DL.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             if let presets = exercise?.durationPresets, !presets.isEmpty {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 56), spacing: 6)],
-                          alignment: .leading, spacing: 6) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 56), spacing: Space.xs)],
+                          alignment: .leading, spacing: Space.xs) {
                     ForEach(presets, id: \.self) { preset in
                         Button {
                             ui.minutes = preset
@@ -120,19 +119,19 @@ struct ActivityStartSheet: View {
                 }
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: Space.xs) {
                 Text("Minutes")
-                    .font(.system(size: 12))
+                    .font(.dlBody)
                     .foregroundStyle(DL.muted)
                 TextField("", value: $ui.minutes, format: .number)
                     .textFieldStyle(.plain)
                     .accessibilityLabel("Minutes")
                     .multilineTextAlignment(.center)
-                    .font(.system(size: 13).monospacedDigit())
+                    .font(.dlBody.monospacedDigit())
                     .frame(width: 56)
-                    .padding(.vertical, 5)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .padding(.vertical, Space.xxs)
+                    .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(DL.field))
+                    .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
                         .strokeBorder(DL.line, lineWidth: 1))
                     .accessibilityLabel("Minutes")
                 Stepper("", value: $ui.minutes, in: 1...600)
@@ -140,7 +139,7 @@ struct ActivityStartSheet: View {
                 Spacer()
             }
 
-            HStack(spacing: 8) {
+            HStack(spacing: Space.xs) {
                 Spacer()
                 Button("Cancel") { model.activityDraft = nil }
                     .buttonStyle(SecondaryButtonStyle())
@@ -153,7 +152,7 @@ struct ActivityStartSheet: View {
                 .accessibilityIdentifier("activity.custom.start")
             }
         }
-        .padding(22)
+        .padding(Space.lg)
         .frame(width: 400)
         .background(DL.window)
         .onChange(of: ui.minutes) { _, value in
@@ -168,13 +167,13 @@ private struct MinutesChipStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 12, weight: selected ? .semibold : .regular))
+            .font(.dlBody.weight(selected ? .semibold : .regular))
             .foregroundStyle(selected ? DL.accentInk : DL.ink)
-            .padding(.horizontal, 9)
+            .padding(.horizontal, Space.xs)
             .frame(height: 28)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
                 .fill(selected ? DL.calm : (configuration.isPressed ? DL.window : DL.panel)))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
                 .strokeBorder(selected ? DL.calmBorder : DL.line, lineWidth: 1))
             .contentShape(Rectangle())
     }

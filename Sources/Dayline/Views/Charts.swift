@@ -38,7 +38,7 @@ struct DayCurveChart: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Space.xxs) {
             GeometryReader { proxy in
                 let (s, e) = window
                 let span = max(1, e.timeIntervalSince(s))
@@ -64,9 +64,9 @@ struct DayCurveChart: View {
                              s: s, span: span, w: w, h: h)
                     } else {
                         Text("No Garmin curve for this day. Connect Garmin in Settings, or pick a synced day.")
-                            .font(.system(size: 11))
+                            .font(.dlCaption)
                             .multilineTextAlignment(.center)
-                            .padding(.horizontal, 16)
+                            .padding(.horizontal, Space.md)
                             .foregroundStyle(DL.muted)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
@@ -86,7 +86,7 @@ struct DayCurveChart: View {
                         Spacer()
                         Text(Fmt.time.string(from: e))
                     }
-                    .font(.system(size: 9.5))
+                    .font(.dlCaption)
                     .foregroundStyle(DL.muted)
                     .offset(y: h - 11)
                 }
@@ -95,12 +95,12 @@ struct DayCurveChart: View {
             .frame(height: height)
 
             if showLegend {
-                HStack(spacing: 12) {
+                HStack(spacing: Space.sm) {
                     legend(color: DL.crit, label: "Stress")
                     legend(color: DL.calm, label: "Body Battery")
-                    HStack(spacing: 4) {
+                    HStack(spacing: Space.xxs) {
                         Rectangle().fill(DL.accent.opacity(0.6)).frame(width: 2, height: 9)
-                        Text("breaks").font(.system(size: 9.5)).foregroundStyle(DL.muted)
+                        Text("breaks").font(.dlCaption).foregroundStyle(DL.muted)
                     }
                 }
             }
@@ -135,9 +135,9 @@ struct DayCurveChart: View {
     }
 
     private func legend(color: Color, label: String) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Space.xxs) {
             Circle().fill(color).frame(width: 6, height: 6)
-            Text(label).font(.system(size: 9.5)).foregroundStyle(DL.muted)
+            Text(label).font(.dlCaption).foregroundStyle(DL.muted)
         }
     }
 }
@@ -163,11 +163,11 @@ struct WeekBars: View {
                 }
                 .stroke(DL.muted.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
 
-                HStack(alignment: .bottom, spacing: 8) {
+                HStack(alignment: .bottom, spacing: Space.xs) {
                     ForEach(days) { day in
-                        VStack(spacing: 3) {
+                        VStack(spacing: Space.xxs) {
                             Text("\(day.movedMinutes)")
-                                .font(.system(size: 9, weight: .medium).monospacedDigit())
+                                .font(.dlCaption.weight(.semibold).monospacedDigit())
                                 .foregroundStyle(DL.muted)
                             RoundedRectangle(cornerRadius: 4)
                                 .fill(day.movedMinutes >= target ? DL.calm : DL.accent.opacity(0.55))
@@ -177,7 +177,7 @@ struct WeekBars: View {
                                 .animation(reduceMotion ? nil : .easeOut(duration: 0.4),
                                            value: day.movedMinutes)
                             Text(Fmt.weekdayShort.string(from: day.date))
-                                .font(.system(size: 9.5))
+                                .font(.dlCaption)
                                 .foregroundStyle(DL.muted)
                         }
                         .accessibilityElement(children: .ignore)
@@ -212,7 +212,7 @@ struct MeetingWeekBars: View {
                 }
                 .stroke(DL.warn.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
 
-                HStack(alignment: .bottom, spacing: 6) {
+                HStack(alignment: .bottom, spacing: Space.xs) {
                     ForEach(Array(weeks.enumerated()), id: \.element.id) { index, week in
                         MeetingWeekColumn(
                             week: week,
@@ -279,7 +279,7 @@ private struct MeetingWeekColumn: View {
 
     private var valueLabel: some View {
         Text(valueText)
-            .font(.system(size: 9.5, weight: .medium).monospacedDigit())
+            .font(.dlCaption.weight(.semibold).monospacedDigit())
             .foregroundStyle(overLimit ? DL.warn : DL.muted)
             .lineLimit(1)
             .minimumScaleFactor(0.7)
@@ -295,14 +295,14 @@ private struct MeetingWeekColumn: View {
 
     private var dateLabel: some View {
         Text(showsDateLabel ? dateText : " ")
-            .font(.system(size: 9.5))
+            .font(.dlCaption)
             .foregroundStyle(DL.muted)
             .lineLimit(1)
             .minimumScaleFactor(0.7)
     }
 
     var body: some View {
-        VStack(spacing: 3) {
+        VStack(spacing: Space.xxs) {
             if showsValueLabel {
                 valueLabel
             }
@@ -319,7 +319,7 @@ struct GoalDots: View {
     var metrics: DayMetrics
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Space.xxs) {
             ForEach(metrics.goals) { goal in
                 Circle()
                     .fill(goal.hit ? DL.calm : DL.line)
@@ -341,7 +341,7 @@ struct GoalRows: View {
     var body: some View {
         VStack(spacing: compact ? 4 : 7) {
             ForEach(metrics.goals) { goal in
-                HStack(spacing: 7) {
+                HStack(spacing: Space.xs) {
                     Image(systemName: goal.hit ? "checkmark.circle.fill" : "circle")
                         .font(.system(size: 10))
                         .foregroundStyle(goal.hit ? DL.calm : DL.muted.opacity(0.6))
@@ -350,7 +350,7 @@ struct GoalRows: View {
                         .foregroundStyle(DL.ink)
                     Spacer()
                     Text(goal.goal.targetLabel(targets))
-                        .font(.system(size: 10))
+                        .font(.dlCaption)
                         .foregroundStyle(DL.muted)
                     Meter(progress: goal.progress, tint: goal.hit ? DL.calm : DL.accent, height: 4)
                         .frame(width: compact ? 42 : 64)

@@ -31,11 +31,11 @@ struct BreathingSquare: View {
             let elapsed = max(0, context.date.timeIntervalSince(startedAt)
                                 - pausedSeconds - pausedNow)
             let moment = BreathMoment(elapsed: elapsed, pattern: pattern)
-            VStack(spacing: 10) {
+            VStack(spacing: Space.sm) {
                 square(moment)
                     .frame(width: side, height: side)
                     .frame(height: size + 20)
-                HStack(spacing: 5) {
+                HStack(spacing: Space.xxs) {
                     ForEach(0..<4, id: \.self) { index in
                         Capsule()
                             .fill(index <= moment.phaseIndex ? accent : DL.line)
@@ -60,9 +60,9 @@ struct BreathingSquare: View {
             .accessibilityValue("\(moment.phaseName), \(moment.secondsLeft) seconds left")
         }
         .frame(maxWidth: .infinity)
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+        .padding(Space.sm)
+        .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.panel))
+        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
     }
 
     /// A rounded square that starts at the top-left corner and runs clockwise,
@@ -117,12 +117,12 @@ struct BreathingSquare: View {
                 .frame(width: 12, height: 12)
                 .position(x: dot.x, y: dot.y)
                 .shadow(color: accent.opacity(0.4), radius: 8)
-            VStack(spacing: 2) {
+            VStack(spacing: Space.xxs) {
                 Text(moment.phaseName)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.dlHeadline)
                     .foregroundStyle(DL.ink)
                 Text("\(moment.secondsLeft)")
-                    .font(.system(size: 30, weight: .semibold, design: .rounded))
+                    .font(.dlDisplay(30))
                     .monospacedDigit()
                     .foregroundStyle(accent)
             }

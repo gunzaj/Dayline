@@ -88,8 +88,9 @@ Four sizes. SF Pro throughout.
 | `dlTitle` | 22 | bold, rounded | Page and overlay titles |
 
 - Nothing is smaller than 11 pt.
-- One exception, Display: the timer numerals in the session window and the
-  break overlay, 30 to 92 pt.
+- One exception, Display (`Font.dlDisplay`), for timer and countdown numerals
+  only. Its uses: the session countdown (58 pt), the two compact session
+  timers (46 and 44 pt) and the count inside the breathing square (30 pt).
 - SF Symbol sizes are not text sizes and are set per icon.
 - Numbers that change in place (times, countdowns, counts in a column) use
   `.monospacedDigit()`. Monospace is for code and identifiers only: model IDs,
@@ -97,8 +98,18 @@ Four sizes. SF Pro throughout.
 
 ## Spacing
 
-`Space` holds the whole scale: 4, 8, 12, 16, 24, 32. Padding and stack spacing
-come from it. Control heights (28 and 32) and fixed frame sizes are sizes, not
+`Space` holds the whole scale. Padding and stack spacing come from it.
+
+| Token | Value |
+|---|---|
+| `Space.xxs` | 4 |
+| `Space.xs` | 8 |
+| `Space.sm` | 12 |
+| `Space.md` | 16 |
+| `Space.lg` | 24 |
+| `Space.xl` | 32 |
+
+A 1 pt gap between hairlines is allowed. Control heights (28 and 32) and fixed frame sizes are sizes, not
 spacing, and stay as numbers.
 
 ## Corner radii
