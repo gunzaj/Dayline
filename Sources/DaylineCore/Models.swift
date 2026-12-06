@@ -1480,6 +1480,60 @@ public struct BreakPin: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
+/// A planned break the user dropped before it came due. No break comes due
+/// inside the slot; the ones before and after keep their times.
+public struct BreakSkip: Codable, Identifiable, Hashable, Sendable {
+    public var id: String
+    public var dayKey: String
+    public var start: Date
+    /// When the next slot takes over, or the free time runs out.
+    public var until: Date
+    public var reason: SkipReason
+    /// The skipped break in the day's record, so Restore can take it back.
+    public var eventID: String
+
+    /// What the skipped event carries where a taken break names its exercise.
+    public static let exerciseID = "skip"
+
+    public init(dayKey: String, start: Date, until: Date, reason: SkipReason, eventID: String) {
+        self.id = "skip-\(Int(start.timeIntervalSince1970))"
+        self.dayKey = dayKey
+        self.start = start
+        self.until = max(until, start.adding(minutes: 1))
+        self.reason = reason
+        self.eventID = eventID
+    }
+
+    /// A break belongs to a slot from a little before its start, the same
+    /// window a pin uses, so a break that drifts early is still the one
+    /// that was skipped.
+    public func covers(_ date: Date) -> Bool {
+        date >= start.adding(minutes: -BreakPin.leadMinutes) && date < until
+    }
+
+    /// When a break that would come due at `due` comes due instead: at the
+    /// end of the skipped slot it falls in, and of any skipped slot after it.
+    public static func deferred(_ due: Date, skips: [BreakSkip]) -> Date {
+        var date = due
+        for skip in skips.sorted(by: { $0.start < $1.start }) where skip.covers(date) {
+            date = skip.until
+        }
+        return date
+    }
+
+    /// The skips that still match a slot in the plan. A slot that moved when
+    /// the calendar changed takes its skip with it only if it starts at the
+    /// same time; the slot's current end is used.
+    public static func active(_ skips: [BreakSkip], slots: [PlanItem]) -> [BreakSkip] {
+        skips.compactMap { skip in
+            guard let slot = slots.first(where: { $0.start == skip.start }) else { return nil }
+            var current = skip
+            current.until = max(slot.until ?? slot.gapEnd ?? slot.end, slot.start.adding(minutes: 1))
+            return current
+        }
+    }
+}
+
 public struct StandingRule: Codable, Identifiable, Hashable, Sendable {
     public var id: String
     public var kind: StandingRuleKind
@@ -1742,6 +1796,8 @@ public struct AppState: Codable, Sendable {
     public var standingOverrides: [String: StandingOverride]
     /// Exercises picked by hand for break slots in today's plan.
     public var breakPins: [BreakPin]
+    /// Planned breaks dropped ahead of time, for today.
+    public var breakSkips: [BreakSkip]
     /// Meetings the user said were over before the calendar did, by event ID.
     /// The calendar keeps its own end; planning uses this one.
     public var endedMeetings: [String: Date]
@@ -1790,6 +1846,7 @@ public struct AppState: Codable, Sendable {
         self.dismissedStandingEventIDs = []
         self.standingOverrides = [:]
         self.breakPins = []
+        self.breakSkips = []
         self.endedMeetings = [:]
         self.talkSessions = []
         self.activeTalkSession = nil
@@ -1818,7 +1875,7 @@ public struct AppState: Codable, Sendable {
         case lastGarminSync, lastDeviceSync, lastGarminWarnings
         case lastWeeklyInsightAt, lastWeeklyInsightWeek, lastBreakPlanAttempt
         case breakPlans, breakAdviceUsage, lastBackupAt, lastTimeZoneID
-        case endedMeetings, standingOverrides, breakPins
+        case endedMeetings, standingOverrides, breakPins, breakSkips
     }
 
     public init(from decoder: Decoder) throws {
@@ -1874,6 +1931,7 @@ public struct AppState: Codable, Sendable {
                                         forKey: .standingOverrides)
         standingOverrides = overrideMap?.compactMapValues(\.value) ?? [:]
         breakPins = lossyArray(BreakPin.self, .breakPins)
+        breakSkips = lossyArray(BreakSkip.self, .breakSkips)
         lastBreakPlanAttempt = try? c.decode(BreakPlanAttempt.self, forKey: .lastBreakPlanAttempt)
         breakAdviceUsage = try? c.decode(BreakAdviceUsage.self, forKey: .breakAdviceUsage)
         loadDropCount = drops
@@ -1972,6 +2030,36 @@ public struct AppState: Codable, Sendable {
     public mutating func useBreakPin(at date: Date, dayKey: String) {
         guard let pin = BreakPin.current(breakPins(on: dayKey), at: date) else { return }
         breakPins.removeAll { $0.id == pin.id }
+    }
+
+    public func breakSkips(on dayKey: String) -> [BreakSkip] {
+        breakSkips.filter { $0.dayKey == dayKey }
+    }
+
+    /// Drops one planned break: records it as skipped and marks its slot.
+    /// One skip per slot, and only today's are kept. A pin on the slot goes.
+    public mutating func skipPlannedBreak(dayKey: String, start: Date, until: Date,
+                                          reason: SkipReason, at now: Date) {
+        breakSkips.removeAll { $0.dayKey != dayKey }
+        guard !breakSkips.contains(where: { $0.start == start }) else { return }
+        let event = BreakEvent(dayKey: dayKey, exerciseID: BreakSkip.exerciseID, kind: .standUpStretch,
+                               plannedAt: start, endedAt: now, outcome: .skipped,
+                               skipReason: reason, minutes: 0, title: "Planned break")
+        breaks.append(event)
+        breakSkips.append(BreakSkip(dayKey: dayKey, start: start, until: until, reason: reason,
+                                    eventID: event.id))
+        breakSkips.sort { $0.start < $1.start }
+        breakPins.removeAll { $0.start == start }
+    }
+
+    /// Puts a skipped break back: the slot and the day's record are as they
+    /// were before the skip.
+    public mutating func restorePlannedBreak(start: Date) {
+        let gone = breakSkips.filter { $0.start == start }
+        guard !gone.isEmpty else { return }
+        let events = Set(gone.map(\.eventID))
+        breakSkips.removeAll { $0.start == start }
+        breaks.removeAll { events.contains($0.id) }
     }
 
     /// Unresolved time-up confirmations, oldest first. These survive relaunches

@@ -4368,6 +4368,106 @@ equal(InboxLine.title(confirmations: 0, others: ["Close the day?"]), "Close the 
 equal(InboxLine.title(confirmations: 1, others: ["Close the day?", "Lunch window is open"]),
       "3 things to review", "a mixed inbox is counted")
 
+// MARK: - Skipping a planned break ahead
+
+do {
+    let slot = pinSlot                           // 12:52, holds until 13:49
+    let next = slotEmpty[3]                      // 13:49
+    let skip = BreakSkip(dayKey: tgtKey, start: slot.start, until: slot.until!, reason: .busy,
+                         eventID: "e1")
+    func decide(_ now: Date, _ skips: [BreakSkip], day: WorkDay = pinDay) -> BreakDecision {
+        BreakEngine.decide(now: now, day: day, settings: rotSettings, plan: slotEmptyPlan,
+                           skips: skips, health: HealthSnapshot(), media: .clear,
+                           activeBreak: false, calendar: cal)
+    }
+    check(decide(at(tgtKey, 13, 1), []).isDue, "without a skip the 13:00 break is due")
+    let inside = decide(at(tgtKey, 13, 10), [skip])
+    check(!inside.isDue && inside.step == .none, "a skipped slot produces no prompt")
+    equal(inside.dueAt, next.start, "the break moves to where the next one was planned, to the minute")
+    let after = decide(next.start.adding(minutes: 1), [skip])
+    check(after.isDue && after.step == .hint,
+          "it comes due when the skipped slot ends, and starts quietly, not as an overlay")
+
+    var early = pinDay
+    early.nextBreakDue = at(tgtKey, 12, 45)
+    equal(decide(at(tgtKey, 12, 46), [skip], day: early).dueAt, next.start,
+          "a break that drifts a little early is still the one that was skipped")
+    var before = pinDay
+    before.nextBreakDue = at(tgtKey, 12, 20)
+    check(decide(at(tgtKey, 12, 21), [skip], day: before).isDue,
+          "a break due well before the slot is not touched")
+    var later = pinDay
+    later.nextBreakDue = at(tgtKey, 14, 0)
+    equal(decide(at(tgtKey, 13, 10), [skip], day: later).dueAt, at(tgtKey, 14, 0),
+          "nor is one due after it: the neighbours keep their times")
+
+    let skipNext = BreakSkip(dayKey: tgtKey, start: next.start, until: next.until!, reason: .busy,
+                             eventID: "e2")
+    equal(decide(at(tgtKey, 13, 10), [skip, skipNext]).dueAt, slotEmpty[4].start,
+          "two skipped in a row move the break past both")
+
+    var lunchDay = makeDay(tgtKey)
+    lunchDay.nextBreakDue = at(tgtKey, 12, 5)
+    let lunchSkip = BreakSkip(dayKey: tgtKey, start: at(tgtKey, 12), until: at(tgtKey, 12, 50),
+                              reason: .busy, eventID: "e3")
+    equal(decide(at(tgtKey, 12, 6), [lunchSkip], day: lunchDay).kind, .lunch,
+          "lunch keeps its own rule and its own skip")
+
+    // The forecast and the calendar.
+    let plain = forecast()
+    let picks = BreakForecast.picks(plan: slotEmptyPlan, day: nil, settings: rotSettings, events: [],
+                                    health: HealthSnapshot(), skips: [skip], now: at(tgtKey, 9),
+                                    calendar: cal)
+    check(picks[slot.id] == nil, "a skipped slot has no likely exercise")
+    equal(picks.count, plain.count - 1, "and every other slot still has one")
+    equal(picks[slotEmpty[0].id]?.exercise.id, plain[0].exercise.id, "the slots before it are as they were")
+
+    let items = DayCalendar.items(plan: slotEmptyPlan, events: [], skips: [skip], now: at(tgtKey, 9),
+                                  time: { Fmt.time.string(from: $0) })
+    let drawn = items.first { $0.slotID == slot.id }
+    equal(drawn?.kind, .breakSkipped, "the skipped break stays on the calendar")
+    equal(drawn?.detail, "Skipped · Busy", "with its reason")
+    equal(items.filter { $0.kind == .breakPlanned }.count, slotEmpty.count - 1,
+          "and the other planned breaks are still planned")
+    check(!DayCalendar.nextUp(items, now: at(tgtKey, 9), limit: 20).contains { $0.kind == .breakSkipped },
+          "a skipped break is not listed as next up")
+
+    // The record, and taking it back.
+    var state = AppState()
+    state.setBreakPin(exerciseID: "mat-hips", dayKey: tgtKey, start: slot.start, until: slot.until!)
+    state.skipPlannedBreak(dayKey: tgtKey, start: slot.start, until: slot.until!,
+                           reason: .notFeelingIt, at: at(tgtKey, 9))
+    state.skipPlannedBreak(dayKey: tgtKey, start: slot.start, until: slot.until!,
+                           reason: .busy, at: at(tgtKey, 9, 5))
+    equal(state.breakSkips(on: tgtKey).count, 1, "a slot is skipped once")
+    let recorded = state.breaks(on: tgtKey)
+    check(recorded.count == 1 && recorded[0].outcome == .skipped
+            && recorded[0].skipReason == .notFeelingIt && recorded[0].plannedAt == slot.start,
+          "it counts as a skipped break at the slot's time, with its reason")
+    check(state.breakPins(on: tgtKey).isEmpty, "a pin on the slot goes with it")
+    check(ExerciseHistory(events: recorded, todayKey: tgtKey).turnedDown
+            .isDisjoint(with: Set(ExerciseLibrary.available(settings: rotSettings).map(\.id))),
+          "no exercise is held back, because none was offered")
+    let learned = BreakHabits.learn(breaks: recorded, now: at(tgtKey, 18), calendar: cal)
+    check(learned.kinds.isEmpty && learned.hours[12]?.declined == 1,
+          "the engine learns the hour from it, and nothing about a kind of break")
+    let data = try! JSONEncoder().encode(state)
+    equal(try! JSONDecoder().decode(AppState.self, from: data).breakSkips, state.breakSkips,
+          "skips are saved and read back")
+    state.restorePlannedBreak(start: slot.start)
+    check(state.breakSkips.isEmpty && state.breaks.isEmpty, "restore brings the break back and clears the record")
+
+    // A plan rebuilt after the calendar changed.
+    equal(BreakSkip.active([skip], slots: slotEmpty).first?.until, slot.until,
+          "a skip follows its slot while the slot starts at the same time")
+    var moved = slot
+    moved.until = slot.start.adding(minutes: 30)
+    equal(BreakSkip.active([skip], slots: [moved]).first?.until, moved.until,
+          "and takes the slot's new end")
+    moved.start = slot.start.adding(minutes: 10)
+    check(BreakSkip.active([skip], slots: [moved]).isEmpty, "a slot that moved loses its skip")
+}
+
 // MARK: - Result
 
 print("Ran \(checks) checks.")

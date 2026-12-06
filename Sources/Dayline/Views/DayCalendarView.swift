@@ -19,7 +19,8 @@ extension AppModel {
                    minutes: exercise.minutes(for: decision.gapMinutes ?? 60))
         }
         var items = DayCalendar.items(plan: todayPlan, events: state.breaks(on: todayKey()),
-                                      forecast: breakForecast, due: due,
+                                      forecast: breakForecast, skips: activeBreakSkips,
+                                      due: due,
                                       dayEnded: today?.end != nil || today?.isOff == true,
                                       now: now, time: { Fmt.time.string(from: $0) })
         if let session {
@@ -117,10 +118,34 @@ enum PlanMenus {
             }
             .disabled(slot == nil || pick == nil)
         }
-        // Skipping moves the next prompt on from now, which only makes sense
-        // for the break that is due. A break still ahead keeps the item, off.
-        Button("Skip This Break") { model.skipBreak(reason: .busy) }
-            .disabled(!isDue || !model.decision.isDue)
+        // The due break is skipped as before, and the next prompt moves on
+        // from now. A break still ahead is dropped where it stands, and the
+        // reason is asked in the same gesture.
+        if isDue {
+            Button("Skip This Break") { model.skipBreak(reason: .busy) }
+                .disabled(!model.decision.isDue)
+        } else {
+            Menu("Skip This Break") {
+                ForEach(SkipReason.offered) { reason in
+                    Button(reason.label) {
+                        if let slot { model.skipPlannedBreak(slot, reason: reason) }
+                    }
+                }
+            }
+            .disabled(slot.map { !model.canSkipAhead($0) } ?? true)
+        }
+        Divider()
+        Button("Open in Plan") { model.openPlan() }
+    }
+
+    /// A break that was skipped ahead: it can come back until its slot ends.
+    @ViewBuilder
+    static func skippedItems(model: AppModel, slot: PlanItem?) -> some View {
+        let skip = slot.flatMap { model.breakSkip(for: $0) }
+        Button("Restore Break") {
+            if let slot { model.restorePlannedBreak(slot) }
+        }
+        .disabled(skip.map { $0.until <= model.now } ?? true)
         Divider()
         Button("Open in Plan") { model.openPlan() }
     }
@@ -179,6 +204,8 @@ enum PlanMenus {
         switch item.kind {
         case .breakPlanned:
             breakItems(model: model, slot: model.planSlot(id: item.slotID), isDue: false)
+        case .breakSkipped:
+            skippedItems(model: model, slot: model.planSlot(id: item.slotID))
         case .breakDue:
             if item.id == "session" {
                 Button("Open Session") { model.requestWindow?(.session) }
@@ -236,6 +263,9 @@ struct CalendarLook {
         case .breakPlanned:
             fill = DL.panel; border = DL.accent; text = DL.accentText
             dashed = true
+        case .breakSkipped:
+            fill = DL.panel; border = DL.lineStrong; text = DL.muted
+            dashed = true
         }
     }
 
@@ -247,6 +277,8 @@ struct CalendarLook {
                 .strokeBorder(border, lineWidth: 2)
                 .background(Circle().fill(kind == .breakDue ? border : DL.panel))
                 .frame(width: 10, height: 10)
+        } else if kind == .breakSkipped {
+            Circle().strokeBorder(border, lineWidth: 2).frame(width: 10, height: 10)
         } else if kind == .breakDone {
             Circle().fill(DL.calm).frame(width: 10, height: 10)
         } else {

@@ -19,6 +19,8 @@ public struct DayCalendarItem: Identifiable, Hashable, Sendable {
         case breakDue
         /// A break the plan has room for later. Drawn dashed.
         case breakPlanned
+        /// A planned break the user dropped ahead of time. Drawn greyed.
+        case breakSkipped
     }
 
     public var id: String
@@ -52,7 +54,9 @@ public struct DayCalendarItem: Identifiable, Hashable, Sendable {
     /// Everything the block may have had to cut: the whole title, then the
     /// detail. A block shows one line of each, however long they are.
     public var tooltip: String { detail.isEmpty ? title : "\(title)\n\(detail)" }
-    public var isBreak: Bool { kind == .breakDone || kind == .breakDue || kind == .breakPlanned }
+    public var isBreak: Bool {
+        kind == .breakDone || kind == .breakDue || kind == .breakPlanned || kind == .breakSkipped
+    }
 }
 
 public enum DayCalendar {
@@ -64,8 +68,10 @@ public enum DayCalendar {
     ///   - events: today's break events (taken, skipped or still planned).
     ///   - forecast: the likely exercise for each open break slot.
     ///   - due: the break that is due now, if one is.
+    ///   - skips: planned breaks dropped ahead of time. They stay on the day.
     public static func items(plan: DayPlan?, events: [BreakEvent],
                              forecast: [String: SlotForecast] = [:],
+                             skips: [BreakSkip] = [],
                              due: (at: Date, title: String, minutes: Int)? = nil,
                              dayEnded: Bool = false, now: Date,
                              time: (Date) -> String) -> [DayCalendarItem] {
@@ -108,6 +114,14 @@ public enum DayCalendar {
                                              start: item.start, end: item.end, title: item.title,
                                              detail: range(item.start, item.end)))
             case .breakOpportunity:
+                if let skip = skips.first(where: { $0.start == item.start }) {
+                    items.append(DayCalendarItem(id: "skipped-\(item.id)", kind: .breakSkipped,
+                                                 start: item.start, end: item.end,
+                                                 title: item.title,
+                                                 detail: "Skipped · \(skip.reason.label)",
+                                                 slotID: item.id))
+                    continue
+                }
                 guard !dayEnded, item.start > now, item.id != dueSlot?.id,
                       BreakForecast.record(for: item, events: events) == nil else { continue }
                 let pick = forecast[item.id]
@@ -143,7 +157,8 @@ public enum DayCalendar {
     /// The next few things still ahead today, soonest first. Used by the
     /// popover's Next Up list.
     public static func nextUp(_ items: [DayCalendarItem], now: Date, limit: Int = 3) -> [DayCalendarItem] {
-        Array(items.filter { !$0.isAllDay && $0.kind != .breakDone && $0.kind != .breakDue && $0.start > now }
+        Array(items.filter { !$0.isAllDay && $0.kind != .breakDone && $0.kind != .breakDue
+                && $0.kind != .breakSkipped && $0.start > now }
             .sorted(by: order)
             .prefix(max(0, limit)))
     }

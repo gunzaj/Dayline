@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Skip a break that is still ahead
+
+- Right-click a planned break, in the day calendar or in Today's Plan, and
+  choose Skip This Break and a reason. That one break is dropped; the breaks
+  before and after keep their times.
+- The break stays on the day, greyed, as Skipped with its reason. Restore
+  Break on the same menu brings it back until its slot has passed.
+- No prompt comes due inside a skipped slot. The next one arrives where the
+  next planned break already was.
+- It counts as a skipped break, and Dayline learns the hour from it. No
+  exercise is held back, because none was offered.
+
 ### A real Mac menu bar
 
 - New Day, Break and View menus. Everything the popover can do is now in the

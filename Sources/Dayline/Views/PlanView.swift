@@ -165,7 +165,8 @@ struct PlanView: View {
                     let past = slotEnd <= model.now
                     let focused = item.id == focusID
                     let pick = isSlot ? forecast[item.id] : nil
-                    let taken = isSlot && item.start <= model.now
+                    let skipped = isSlot ? model.breakSkip(for: item) : nil
+                    let taken = isSlot && item.start <= model.now && skipped == nil
                         ? BreakForecast.record(for: item, events: todays) : nil
                     HStack(alignment: .top, spacing: Space.xs) {
                         VStack(alignment: .trailing, spacing: 1) {
@@ -197,7 +198,8 @@ struct PlanView: View {
 
                         VStack(alignment: .leading, spacing: Space.xxs) {
                             HStack(spacing: Space.xs) {
-                                Text(slotTitle(item, pick: pick, taken: taken))
+                                Text(skipped != nil ? item.title
+                                     : slotTitle(item, pick: pick, taken: taken))
                                     .font(.dlBody.weight(focused ? .semibold : .regular))
                                     .foregroundStyle(past ? DL.muted : (focused ? DL.ink : DL.ink.opacity(0.92)))
                                 if current {
@@ -214,6 +216,8 @@ struct PlanView: View {
                                         Chip(text: item.chip, style: chipStyle(item.chipStyle),
                                              trailingSymbol: "chevron.down")
                                     }
+                                } else if skipped != nil {
+                                    Chip(text: "Skipped", style: .plain)
                                 } else if let taken {
                                     Chip(text: taken.outcome == .done ? "Taken" : "Skipped",
                                          style: taken.outcome == .done ? .calm : .plain)
@@ -224,7 +228,8 @@ struct PlanView: View {
                                          style: chipStyle(item.chipStyle))
                                 }
                             }
-                            let detail = slotDetail(item, pick: pick, taken: taken)
+                            let detail = skipped.map { "Skipped · \($0.reason.label)" }
+                                ?? slotDetail(item, pick: pick, taken: taken)
                             if !detail.isEmpty {
                                 Text(detail)
                                     .font(.dlCaption)
@@ -244,10 +249,12 @@ struct PlanView: View {
                         )
                         .padding(.bottom, Space.xs)
                     }
-                    .opacity(past ? 0.55 : 1)
+                    .opacity(past || skipped != nil ? 0.55 : 1)
                     .contentShape(Rectangle())
                     .contextMenu {
-                        if isSlot {
+                        if isSlot, skipped != nil {
+                            PlanMenus.skippedItems(model: model, slot: item)
+                        } else if isSlot {
                             PlanMenus.breakItems(model: model, slot: past ? nil : item,
                                                  isDue: item.start <= model.now && !past)
                         } else if item.kind == .meeting {

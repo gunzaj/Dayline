@@ -783,12 +783,14 @@ final class AppModel: ObservableObject {
         // `todayPlan` caches by day, events and settings. Planning again here
         // repeated the same work on every 10-second tick.
         let plan = todayPlan
+        dropLapsedBreakSkips()
         var next = BreakEngine.decide(now: now, day: day, settings: state.settings, plan: plan,
                                       breakPlan: state.breakPlans[key],
                                       habits: habits,
                                       history: exerciseHistory,
                                       targets: activityProgress,
                                       pins: state.breakPins(on: key),
+                                      skips: activeBreakSkips,
                                       health: health, media: media,
                                       activeBreak: session != nil || pendingConfirmation != nil,
                                       activeKind: session?.kind)
@@ -986,6 +988,9 @@ extension AppModel {
             day.snoozedUntil = nil
             day.extendedUntil = nil
             updateDay(day)
+            // The skips were for breaks that will not come now. Their records
+            // stay in the day's numbers.
+            state.breakSkips.removeAll()
             windDownPrompt = false
             notifications.clearNotifications(prefix: "break-")
             notifications.clearNotifications(prefix: "lunch-")
@@ -1286,9 +1291,10 @@ extension AppModel {
         guard let plan = todayPlan else { return [:] }
         let key = todayKey()
         let pins = state.breakPins(on: key)
+        let skips = activeBreakSkips
         let stressed = (health.stress ?? 0) >= state.settings.garmin.stressHigh
         let signature = [key, "\(Int(now.timeIntervalSince1970) / 60)", "\(state.breaks.count)",
-                         "\(pins.hashValue)", "\(plan.timeline.count)",
+                         "\(pins.hashValue)", "\(skips.hashValue)", "\(plan.timeline.count)",
                          "\(health.bodyBattery ?? -1)", "\(health.sleepScore ?? -1)",
                          "\(stressed)", "\(session == nil)"].joined(separator: "|")
         if let cachedForecast, cachedForecastKey == signature { return cachedForecast }
@@ -1297,7 +1303,7 @@ extension AppModel {
                                         events: state.breaks.filter { $0.dayKey >= cutoff },
                                         health: health, habits: habits,
                                         breakPlan: state.breakPlans[key], pins: pins,
-                                        offDays: Set(state.offDays), now: now)
+                                        skips: skips, offDays: Set(state.offDays), now: now)
         cachedForecast = picks
         cachedForecastKey = signature
         return picks
@@ -1328,6 +1334,64 @@ extension AppModel {
         save()
         toast = "\(target.title) for \(Fmt.count(report.standFor.count, "call"))."
         recomputeDecision()
+    }
+
+    // MARK: Skipping a break that is still ahead
+
+    /// Today's skipped-ahead breaks whose slot is still in the plan.
+    var activeBreakSkips: [BreakSkip] {
+        guard let plan = todayPlan else { return [] }
+        return BreakSkip.active(state.breakSkips(on: todayKey()), slots: BreakForecast.slots(in: plan))
+    }
+
+    func breakSkip(for slot: PlanItem) -> BreakSkip? {
+        activeBreakSkips.first { $0.start == slot.start }
+    }
+
+    /// A slot can be skipped ahead while it has not started. Once it has, the
+    /// break is due or about to be, and the ordinary skip applies.
+    func canSkipAhead(_ slot: PlanItem) -> Bool {
+        guard slot.kind == .breakOpportunity, slot.start > now,
+              let day = today, day.start != nil, day.end == nil, !day.isOff else { return false }
+        return breakSkip(for: slot) == nil
+    }
+
+    /// Drops one planned break before it comes due. Nothing else moves.
+    func skipPlannedBreak(_ slot: PlanItem, reason: SkipReason) {
+        guard canSkipAhead(slot) else { return }
+        state.skipPlannedBreak(dayKey: todayKey(), start: slot.start,
+                               until: slot.until ?? slot.gapEnd ?? slot.end,
+                               reason: reason, at: now)
+        cachedForecast = nil
+        save()
+        toast = "The \(Fmt.time.string(from: slot.start)) break is skipped."
+        recomputeDecision()
+    }
+
+    /// Puts a skipped break back, while its slot has not passed.
+    func restorePlannedBreak(_ slot: PlanItem) {
+        guard let skip = breakSkip(for: slot), skip.until > now else { return }
+        state.restorePlannedBreak(start: skip.start)
+        cachedForecast = nil
+        save()
+        toast = "The \(Fmt.time.string(from: slot.start)) break is back."
+        recomputeDecision()
+    }
+
+    /// A skip whose slot is no longer in the plan, because the calendar
+    /// changed, lapses with its record. One whose slot has passed is history
+    /// and stays.
+    private func dropLapsedBreakSkips() {
+        guard let plan = todayPlan else { return }
+        let key = todayKey()
+        let starts = Set(BreakForecast.slots(in: plan).map(\.start))
+        let lapsed = state.breakSkips.filter {
+            $0.dayKey == key && $0.start > now && !starts.contains($0.start)
+        }
+        guard !lapsed.isEmpty else { return }
+        for skip in lapsed { state.restorePlannedBreak(start: skip.start) }
+        cachedForecast = nil
+        save()
     }
 
     /// Pins an exercise to one break slot in today's plan. `nil` hands the

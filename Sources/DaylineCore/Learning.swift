@@ -118,7 +118,11 @@ public struct BreakHabits: Equatable, Sendable {
             case .skipped:
                 switch event.skipReason {
                 case .notFeelingIt:
-                    habits.kinds[event.kind, default: Tally()].declined += 1
+                    // A break skipped ahead had no exercise on offer, so it
+                    // says something about the hour and nothing about a kind.
+                    if event.exerciseID != BreakSkip.exerciseID {
+                        habits.kinds[event.kind, default: Tally()].declined += 1
+                    }
                     habits.hours[hour, default: Tally()].declined += 1
                 case .busy:
                     habits.hours[hour, default: Tally()].busy += 1
