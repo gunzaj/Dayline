@@ -51,10 +51,13 @@
 - Equipment: one Use built-in equipment switch over the list of what you own.
   Switching it off dims the list and keeps your ticks for when you switch it
   back on. Each row has a trash button, and Remove on right-click. Add
-  Equipment… adds equipment of your own and puts the cursor in its name, which
-  is edited right in the row; Details… opens its length, intensity and steps.
-  Once a built-in piece is removed, it is offered back under Add Equipment
-  first.
+  Equipment… adds equipment of your own and puts the cursor in its name.
+  Every row, built-in included, has its name right in the row and a Details…
+  button: for built-in equipment, each exercise it brings with its length,
+  rhythm, reps or rounds, intensity and steps. Once a built-in piece is
+  removed, it is offered back under Add Equipment first.
+- Time fields in Settings (Wind-down, work hours, lunch) showed the time on
+  two lines beside a stray "9:". They show it on one line again.
 - Standing-call rules choose Include or Exclude from a pop-up.
 - If calendar access was refused, Settings offers Open Privacy Settings…,
   the only place macOS lets you change it.

@@ -446,6 +446,17 @@ public struct AppSettings: Codable, Equatable, Sendable {
         EquipmentKind.allCases.filter { kind in !equipment.contains { $0.id == kind } }
     }
 
+    /// What the user calls a piece of built-in equipment.
+    public func equipmentName(_ kind: EquipmentKind) -> String {
+        equipment.first { $0.id == kind }?.displayName ?? kind.title
+    }
+
+    /// A blank name goes back to the built-in title.
+    public mutating func renameEquipment(_ kind: EquipmentKind, to name: String) {
+        guard let idx = equipment.firstIndex(where: { $0.id == kind }) else { return }
+        equipment[idx].name = name.isEmpty ? nil : name
+    }
+
     public mutating func removeEquipment(_ kind: EquipmentKind) {
         equipment.removeAll { $0.id == kind }
     }

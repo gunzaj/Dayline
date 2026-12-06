@@ -20,11 +20,13 @@ final class SettingsUI: ObservableObject {
     /// The steps as typed. The stored list drops blank lines, so binding the
     /// editor to it would swallow every Return.
     @Published var equipmentStepsDraft = ""
+    /// The same, for built-in exercises, by exercise id.
+    @Published var exerciseStepsDrafts: [String: String] = [:]
     @Published var confirmSeedDemo = false
     @Published var confirmClearDemo = false
     @Published var confirmRestoreBackup = false
-    /// The id of the equipment of your own whose details are open under the
-    /// Equipment list.
+    /// Whose details are open under the Equipment list: `builtin.<kind>` or
+    /// the id of equipment of your own.
     @Published var selectedEquipmentID: String?
 }
 
@@ -440,7 +442,7 @@ struct SettingsView: View {
                 ))
                 .toggleStyle(.checkbox)
                 if let equipment = exercise.equipment {
-                    Chip(text: equipment.title, style: .plain)
+                    Chip(text: model.settings.equipmentName(equipment), style: .plain)
                 }
                 if exercise.kind == .custom {
                     Chip(text: "Your equipment", style: .plain)
@@ -469,7 +471,7 @@ struct SettingsView: View {
 
     /// Labels sit in a grid column that is as wide as the longest one, so a
     /// longer word in another language still fits.
-    private func exerciseEditor(_ exercise: ExerciseDef) -> some View {
+    func exerciseEditor(_ exercise: ExerciseDef) -> some View {
         let resolved = model.settings.resolved(exercise)
         return Grid(alignment: .leading, horizontalSpacing: Space.sm, verticalSpacing: Space.xs) {
             GridRow {
@@ -482,6 +484,7 @@ struct SettingsView: View {
                     Spacer()
                     if model.settings.isCustomized(exercise.id) {
                         Button("Reset") {
+                            ui.exerciseStepsDrafts[exercise.id] = nil
                             model.updateSettings {
                                 $0.exerciseCustomizations.removeValue(forKey: exercise.id)
                             }

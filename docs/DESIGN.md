@@ -255,9 +255,12 @@ with its length beside it, and switching off dims the list with its ticks
 still showing. Each row has its own remove button (trash, and Remove on
 right-click); a removed built-in piece can be added back. Under the list, Add
 Equipment… adds equipment of your own. Once a built-in piece has been removed,
-it becomes a menu that offers that piece first. A row of your own has its
-name as a text field, which takes the cursor when the row is added, and a
-Details… button that opens its length, intensity and steps below the list.
+it becomes a menu that offers that piece first. Every row, built-in or your
+own, has its name as a text field and a Details… button that opens the rest
+below the list. A built-in name left blank shows the built-in title. Built-in
+details list each exercise the piece brings, with its length, rhythm, reps or
+rounds, intensity and steps, and Reset. A new row of your own takes the
+cursor in its name.
 
 ## Empty, loading and error states
 
