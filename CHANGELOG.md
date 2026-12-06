@@ -34,8 +34,9 @@
   from the toolbar or with ⌃⌘S.
 - The toolbar shows where you are and today's date, with Check In… and Start
   Break one click away.
-- Settings moved out of the sidebar. It is where every Mac app keeps it: in
-  the Dayline menu (⌘,) and behind the gear in the popover.
+- Settings is the last row of the sidebar, and also in the Dayline menu (⌘,)
+  and behind the gear in the popover.
+- Start Day and every other primary button are Bitcoin orange (#F7931A).
 - A Help menu, with the search field macOS adds to it: type the name of any
   command to find it. Dayline Help (⌘?) opens the README.
 

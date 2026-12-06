@@ -34,6 +34,17 @@ struct MainWindowView: View {
                         }
                     }
                 }
+                // Settings is also on ⌘, and behind the popover gear, but
+                // the sidebar is where people look for it first.
+                Section {
+                    Button {
+                        model.openSettings()
+                    } label: {
+                        Label("Settings", systemImage: "gearshape")
+                    }
+                    .buttonStyle(.plain)
+                    .help("Open Settings (⌘,)")
+                }
             }
             .listStyle(.sidebar)
             .navigationSplitViewColumnWidth(min: 170, ideal: 200, max: 260)

@@ -51,7 +51,8 @@ A fill colour is not a text colour. Each hue has a text token that clears
 `semanticAlert` (`#C85A4A` light) is 4.0:1 on the canvas and 3.6:1 on its
 tint. It stays for fills, icons and charts and is never used for text.
 
-White on `accentAction` (`#B85C00`), the primary button, is 4.6:1.
+White on `accentAction` (`#F7931A`, Bitcoin orange), the primary button, is
+about 2.4:1. That is below AA, by choice: the button keeps the Bitcoin look.
 
 ### Text on a tinted card
 
@@ -189,7 +190,8 @@ Journal, Summaries and the plan are each reachable once from the popover.
 **Main window**: a `NavigationSplitView`.
 
 - Sidebar groups, in order: **Today** (Overview, Plan), **Log** (Activities,
-  Journal), **Review** (Summaries, Meetings). Settings is not in the sidebar.
+  Journal), **Review** (Summaries, Meetings), then a Settings row that opens
+  the Settings window.
 - The sidebar collapses from its toolbar button and from View › Hide Sidebar.
 - The toolbar shows the section as the title and the date as the subtitle,
   with Check In… and Start Break on the right.
