@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.3 — 2026-12-01
 
 ### Skip a break that is still ahead
 
@@ -149,8 +149,6 @@
 
 - `docs/DESIGN.md` holds the design rules: colours with their contrast, type,
   spacing, motion, wording and what not to build.
-
-## 1.2.3 — 2026-12-01
 
 ### The day starts when you say so
 
