@@ -109,30 +109,28 @@ struct OverviewView: View {
     private var targets: DayTargets { model.today?.targets ?? model.settings.targets }
 
     var body: some View {
-        let metrics = self.metrics
-        return ScrollView {
+        ScrollView {
             VStack(alignment: .leading, spacing: Space.md) {
                 PageHeader(title: headline, subtitle: overviewSubtitle)
-                statusCard
                 feasibilityLine
-                HStack(alignment: .top, spacing: Space.sm) {
-                    StatCard(value: Fmt.compactDuration(metrics.movedMinutes),
-                             label: "standing / walking · target \(Fmt.compactDuration(targets.standingMinutes))",
-                             tint: metrics.standingGoalHit ? DL.calm : Color.textPrimary)
-                    StatCard(value: "\(metrics.breaksTaken)",
-                             label: "breaks · \(metrics.breaksSkipped) skipped")
-                    StatCard(value: "\(metrics.lunchMinutes) min", label: "lunch away")
-                    StatCard(value: Fmt.compactDuration(metrics.longestSeatedMinutes),
-                             label: "longest seated stretch")
-                    StatCard(value: String(format: "%.1f h", metrics.meetingHours), label: "meetings")
-                }
+                // The day on the left, as every other calendar shows it; what
+                // to do about it on the right.
                 HStack(alignment: .top, spacing: Space.md) {
-                    goalsCard(metrics)
-                    activitiesCard
+                    calendarCard
+                        .frame(maxWidth: .infinity)
+                    VStack(alignment: .leading, spacing: Space.md) {
+                        StatusCardView()
+                        actions
+                        goalsCard
+                        streaksCard
+                    }
+                    .frame(width: 360)
                 }
                 activityTargetsCard
-                streaksCard
-                weekCard
+                HStack(alignment: .top, spacing: Space.md) {
+                    activitiesCard
+                    weekCard
+                }
             }
             .padding(.horizontal, Space.xl)
             .padding(.vertical, Space.lg)
@@ -141,60 +139,71 @@ struct OverviewView: View {
         .background(DL.window)
     }
 
-    /// The date, then the engine's reason: "Tuesday, 8 December. 75 min seated."
+    /// The date, then where the day stands: "Tuesday, 8 December. On pace for
+    /// 5 of 6 breaks."
     private var overviewSubtitle: String {
-        let date = "\(Fmt.weekdayLong.string(from: model.now)), \(Fmt.dayMonth.string(from: model.now))"
-        let why = model.decision.why
-        return why.isEmpty ? date : "\(date). \(why)"
+        let date = "\(Fmt.weekdayLong.string(from: model.now)), \(Fmt.dayMonth.string(from: model.now))."
+        guard model.decision.phase == .active || model.decision.phase == .inBreak,
+              let pace = DayPaceLine.text(model.breakPace) else { return date }
+        return "\(date) \(pace)"
     }
 
     private var headline: String {
         switch model.decision.phase {
-        case .dayOff: return "Day off"
-        case .notStarted, .beforeHours: return "Not started yet"
-        case .ended, .afterHours: return "Day closed"
-        case .inBreak: return model.decision.kind?.sessionLabel ?? "In a break"
-        case .active: return model.nextBreakLabel
+        case .dayOff: return "Day Off"
+        case .notStarted, .beforeHours: return "Not Started Yet"
+        case .ended, .afterHours: return "Day Closed"
+        case .inBreak, .active:
+            guard let start = model.today?.start else { return model.nextBreakLabel }
+            return DayPaceLine.elapsed(minutes: Int(model.now.timeIntervalSince(start) / 60))
         }
     }
 
-    private var statusCard: some View {
+    private var calendarCard: some View {
         DlCard {
-            HStack(spacing: Space.xs) {
-                switch model.decision.phase {
-                case .notStarted, .beforeHours:
-                    Button("Start Day") { model.startDay() }
-                        .buttonStyle(PrimaryButtonStyle())
-                case .active:
-                    Button("Start Break") { model.startBreakNow() }
-                        .buttonStyle(PrimaryButtonStyle())
-                    StartActivityMenu()
-                        .accessibilityIdentifier("overview.startActivity")
-                    Button("End Day…") { model.endDay() }
-                        .buttonStyle(SecondaryButtonStyle())
-                case .inBreak:
-                    Button("Open Session") { model.requestWindow?(.session) }
-                        .buttonStyle(PrimaryButtonStyle())
-                case .ended, .afterHours:
-                    if !metrics.hasReflection {
-                        Button("Reflect Now") { model.openReflection(dayKey: todayKey) }
-                            .buttonStyle(PrimaryButtonStyle())
-                    }
-                case .dayOff:
-                    Button("Back On Today") { model.toggleOffToday() }
-                        .buttonStyle(SecondaryButtonStyle())
+            VStack(alignment: .leading, spacing: Space.sm) {
+                HStack {
+                    SectionHeader(text: "Today")
+                    Spacer()
+                    Button("Open Plan") { model.openPlan() }
+                        .buttonStyle(LinkButtonStyle())
                 }
+                if let layout = model.dayCalendarLayout {
+                    DayCalendarView(layout: layout)
+                } else {
+                    EmptyStateView(symbol: "calendar.badge.clock", title: "No Work Hours Today",
+                                   message: "The schedule is off for this weekday, so there is nothing to plan.")
+                }
+            }
+        }
+    }
+
+    /// What the status card does not cover: starting any activity, closing
+    /// the day, and the two things you can do at any moment.
+    private var actions: some View {
+        let running = model.today?.start != nil && model.today?.end == nil
+        let canStart = running && model.session == nil && model.pendingConfirmation == nil
+        return VStack(alignment: .leading, spacing: Space.xs) {
+            HStack(spacing: Space.xs) {
+                StartActivityMenu()
+                    .accessibilityIdentifier("overview.startActivity")
+                    .disabled(!canStart)
+                    .opacity(canStart ? 1 : 0.4)
+                Button("End Day…") { model.endDay() }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .disabled(!running)
+            }
+            HStack(spacing: Space.xs) {
                 Button("Check In…") { model.openCheckIn() }
                     .buttonStyle(SecondaryButtonStyle())
                 Button("New Journal Entry…") { model.openJournal() }
                     .buttonStyle(SecondaryButtonStyle())
-                Spacer()
-                if let pending = model.pendingWrapUpDay {
-                    Button("Wrap Up \(Fmt.weekdayLong.string(from: DayKey.date(from: pending) ?? model.now))") {
-                        model.openReflection(dayKey: pending)
-                    }
-                    .buttonStyle(LinkButtonStyle())
+            }
+            if let pending = model.pendingWrapUpDay {
+                Button("Wrap Up \(Fmt.weekdayLong.string(from: DayKey.date(from: pending) ?? model.now))") {
+                    model.openReflection(dayKey: pending)
                 }
+                .buttonStyle(LinkButtonStyle())
             }
         }
     }
@@ -219,35 +228,20 @@ struct OverviewView: View {
         }
     }
 
-    private func goalsCard(_ metrics: DayMetrics) -> some View {
-        DlCard {
+    private var goalsCard: some View {
+        let metrics = self.metrics
+        return DlCard {
             VStack(alignment: .leading, spacing: Space.sm) {
                 HStack {
-                    SectionHeader(text: "Today's Goals")
+                    SectionHeader(text: "Goals Today")
                     Spacer()
-                    Text("\(metrics.goalsHit) of \(metrics.goalsTotal) hit")
+                    Text("\(metrics.goalsHit) of \(metrics.goalsTotal) met")
                         .font(.dlCaption).foregroundStyle(DL.muted)
                 }
-                ForEach(metrics.goals) { goal in
-                    HStack(spacing: Space.xs) {
-                        Image(systemName: goal.hit ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: 12))
-                            .foregroundStyle(goal.hit ? DL.calm : DL.muted)
-                        Text(goal.goal.title)
-                            .font(.dlBody)
-                            .frame(width: 150, alignment: .leading)
-                        Meter(progress: goal.progress, tint: goal.hit ? DL.calm : DL.accent)
-                        Text(goal.goal.targetLabel(targets))
-                            .font(.dlCaption.monospacedDigit())
-                            .foregroundStyle(DL.muted)
-                            .frame(width: 64, alignment: .trailing)
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityValue(goal.hit ? "Hit" : "\(Int(goal.progress * 100)) percent")
-                }
+                GoalBarsView(bars: GoalBar.today(metrics: metrics, targets: targets,
+                                                 includeReflection: true))
             }
         }
-        .frame(maxWidth: .infinity)
     }
 
     /// What the user asked for of each activity, and where it stands. Behind
@@ -330,6 +324,16 @@ struct OverviewView: View {
                             Text(item.outcome == .done ? "\(item.minutes) min" : "skipped")
                                 .font(.dlCaption).foregroundStyle(DL.muted)
                         }
+                        .contentShape(Rectangle())
+                        .contextMenu {
+                            Button("Edit…") {
+                                model.activitiesDayKey = todayKey
+                                model.mainSection = .activities
+                            }
+                            Divider()
+                            Button("Delete", role: .destructive) { model.confirmDeleteActivity(id: item.id) }
+                                .disabled(item.id == model.session?.eventID)
+                        }
                     }
                 }
             }
@@ -340,23 +344,19 @@ struct OverviewView: View {
     private var streaksCard: some View {
         let streaks = model.streaks
         return DlCard {
-            VStack(alignment: .leading, spacing: Space.sm) {
+            VStack(alignment: .leading, spacing: Space.xs) {
                 SectionHeader(text: "Streaks")
-                HStack(spacing: Space.sm) {
-                    ForEach(streaks) { streak in
-                        VStack(alignment: .leading, spacing: Space.xxs) {
-                            HStack(alignment: .firstTextBaseline, spacing: Space.xxs) {
-                                Text("\(streak.current)")
-                                    .font(.dlTitle)
-                                Text(streak.current == 1 ? "day" : "days")
-                                    .font(.dlCaption).foregroundStyle(DL.muted)
-                            }
-                            Text(streak.goal.shortTitle)
-                                .font(.dlCaption).foregroundStyle(DL.muted)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityElement(children: .combine)
+                ForEach(streaks) { streak in
+                    HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
+                        Text(Fmt.count(streak.current, "day"))
+                            .font(.dlBody.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(streak.current > 0 ? DL.ink : DL.muted)
+                        Text(streak.goal.shortTitle.lowercased())
+                            .font(.dlBody)
+                            .foregroundStyle(DL.muted)
+                        Spacer(minLength: 0)
                     }
+                    .accessibilityElement(children: .combine)
                 }
             }
         }

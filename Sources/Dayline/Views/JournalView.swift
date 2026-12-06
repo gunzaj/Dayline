@@ -274,7 +274,7 @@ struct JournalView: View {
                     }
                 }
                 Button {
-                    model.deleteJournalEntry(id: entry.id)
+                    model.confirmDeleteJournalEntry(id: entry.id)
                 } label: {
                     Image(systemName: "trash").font(.system(size: 9.5))
                 }
@@ -313,6 +313,11 @@ struct JournalView: View {
         }
         .padding(Space.md)
         .daylineCard()
+        .contextMenu {
+            Button("Copy") { model.copyJournalEntry(id: entry.id) }
+            Divider()
+            Button("Delete", role: .destructive) { model.confirmDeleteJournalEntry(id: entry.id) }
+        }
     }
 
     /// The model's paragraph, visibly separate from the person's own words.

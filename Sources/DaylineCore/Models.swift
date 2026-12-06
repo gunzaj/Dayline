@@ -1630,6 +1630,23 @@ public struct DayPlan: Sendable {
     public var standingSuggestions: [StandingSuggestion]
     public var timeline: [PlanItem]
 
+    public init(events: [CalendarEvent], workStart: Date, workEnd: Date, meetingMinutes: Int,
+                longestMeetingMinutes: Int, longestBackToBackMinutes: Int, freeGaps: [TimeRange],
+                lunchWindow: TimeRange?, lunchGap: TimeRange?,
+                standingSuggestions: [StandingSuggestion], timeline: [PlanItem]) {
+        self.events = events
+        self.workStart = workStart
+        self.workEnd = workEnd
+        self.meetingMinutes = meetingMinutes
+        self.longestMeetingMinutes = longestMeetingMinutes
+        self.longestBackToBackMinutes = longestBackToBackMinutes
+        self.freeGaps = freeGaps
+        self.lunchWindow = lunchWindow
+        self.lunchGap = lunchGap
+        self.standingSuggestions = standingSuggestions
+        self.timeline = timeline
+    }
+
     public var meetingHours: Double { Double(meetingMinutes) / 60.0 }
 
     public func gap(at date: Date) -> TimeRange? {

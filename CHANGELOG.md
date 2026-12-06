@@ -26,6 +26,44 @@
 - Times and countdowns are in the system font with fixed-width digits, not a
   typewriter face.
 
+### The day as a calendar
+
+- The Overview opens on a day calendar, like every other calendar you use:
+  meetings, lunch, the breaks you took, the one that is due and the ones still
+  planned, with a line for now. It replaces the five big-number tiles.
+- The calendar covers your work hours and stretches to fit anything outside
+  them. Overlapping meetings sit side by side; past items fade.
+- Next to it: the break that is due or next, today's goals as bars with the
+  numbers written out, and your streaks.
+
+### A calmer popover
+
+- One status card with one clear action, instead of up to four cards stacked.
+- The title is how far into the day you are ("3 h 12 min in"), with the date
+  and your pace under it ("On pace for 5 of 6 breaks").
+- Next Up shows the next three things on the plan as calendar rows.
+- Goals are four bars with their numbers, replacing the four rings.
+- Everything waiting on you (breaks to confirm, the wind-down, lunch,
+  yesterday's wrap-up, a call to stand for) is one row with a Review… menu.
+- The footer is one row: Focus, Take Today Off and Settings.
+- The Garmin tiles and the Friday week card moved out of the popover; both
+  are in Summaries.
+
+### Right-click
+
+- Right-click a planned break to change its exercise, pin it or open it in the
+  plan; a meeting to open it in Calendar or choose standing or seated; an
+  activity to edit or delete it; a journal entry to copy or delete it.
+- Deleting a journal entry now asks first.
+
+### The break overlay
+
+- It arrives in one movement: the background fades in and the card rises with
+  everything on it. With Reduce Motion on, it only fades.
+- Shorter: the exercise, then one line with the length, the type and the
+  reason. Return starts the break and Esc hides the overlay, and both keys
+  are shown.
+
 ### One visual system
 
 - Four text sizes instead of fourteen: 11, 13, 15 and 22 pt. Nothing is

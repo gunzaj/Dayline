@@ -238,6 +238,16 @@ struct PlanView: View {
                         .padding(.bottom, Space.xs)
                     }
                     .opacity(past ? 0.55 : 1)
+                    .contentShape(Rectangle())
+                    .contextMenu {
+                        if isSlot {
+                            PlanMenus.breakItems(model: model, slot: past ? nil : item,
+                                                 isDue: item.start <= model.now && !past)
+                        } else if item.kind == .meeting {
+                            PlanMenus.meetingItems(model: model, eventID: item.eventID,
+                                                   start: item.start, end: item.end)
+                        }
+                    }
                 }
             }
             .padding(Space.sm)

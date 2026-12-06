@@ -2049,6 +2049,32 @@ extension AppModel {
         save()
     }
 
+    /// Asks first: a deleted journal entry cannot be brought back.
+    func confirmDeleteJournalEntry(id: String) {
+        guard let entry = state.journal.first(where: { $0.id == id }) else { return }
+        let alert = NSAlert()
+        alert.messageText = entry.kind == .reflection ? "Delete this reflection?" : "Delete this entry?"
+        alert.informativeText = "It is removed from the journal and from this day's summary. This cannot be undone."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Delete")
+        alert.addButton(withTitle: "Cancel")
+        if alert.runModal() == .alertFirstButtonReturn {
+            deleteJournalEntry(id: id)
+        }
+    }
+
+    /// Puts an entry's words on the clipboard: the text, or each prompt with
+    /// its answer.
+    func copyJournalEntry(id: String) {
+        guard let entry = state.journal.first(where: { $0.id == id }) else { return }
+        let text = entry.promptAnswers.isEmpty
+            ? entry.text
+            : entry.promptAnswers.map { "\($0.prompt)\n\($0.answer)" }.joined(separator: "\n\n")
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        toast = "Entry copied."
+    }
+
     func entryContext(at date: Date) -> EntryContext {
         let key = DayKey.make(date)
         let metrics = Summarizer.metrics(dayKey: key, state: state)

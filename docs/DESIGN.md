@@ -168,6 +168,47 @@ Motion is feedback, not decoration.
   break, an activity, a journal entry, a meeting. Every right-click action is
   also reachable another way.
 
+## Screens
+
+**Popover** (392 × 640), top to bottom:
+
+1. Header: time into the day as the title, the date and pace under it, and a
+   28 pt button that opens the window.
+2. One status card (`StatusCardView`): one label, one title, one line of why,
+   one primary action. The due card has a 16 pt radius.
+3. Quick row: Start Activity, Check In…, New Entry…
+4. Next Up: the next three things on the plan as calendar rows, and Open Plan.
+5. Goals: four bars with their values (Moved, Breaks, Breathing, Lunch).
+6. Inbox row: everything waiting on a decision, in one row with Review…
+7. Footer: Focus, Take Today Off, Settings.
+
+Journal, Summaries and the plan are each reachable once from the popover.
+
+**Overview**: the day calendar on the left; the same status card, Goals Today
+and streaks on the right.
+
+**Day calendar** (`DayCalendarLayout` in `DaylineCore`, drawn by
+`DayCalendarView`):
+
+| Thing | Looks like |
+|---|---|
+| Meeting | Cool tint, solid border |
+| Lunch | Warm tint |
+| Break taken | Calm tint, filled |
+| Break due | Accent tint, 1.5 pt accent border |
+| Break planned | Card colour, dashed accent border |
+| Now | A red line with a dot |
+| Anything that has ended | 55% opacity |
+
+- The range is the work hours, stretched by whole hours to take in anything
+  outside them. All-day events sit in a strip above the grid.
+- Overlapping items share the width in up to three lanes; the rest fold into
+  a "+n more" chip whose tooltip names them.
+- No item is shorter than 20 pt, so a five-minute event can be read and
+  clicked. A long title is cut on one line and shown in full in the tooltip.
+- Positions follow elapsed time, so a day with a clock change is 23 or 25
+  hours tall and nothing overlaps.
+
 ## Switch or checkbox
 
 - A **switch** turns a whole section or feature on or off. Its effect is
@@ -198,7 +239,6 @@ Every screen that can be empty says why and offers the next step, with
 | Monospaced times and counters | SF Pro with `.monospacedDigit()` |
 | Rings standing in for content | Labelled bars with the number beside them |
 | Fades on frequent actions | An instant swap |
-| Stat tiles of big numbers | The day calendar, which shows the same facts in place |
 | Grey supporting text on a coloured card | The card's own text colour |
 | A hidden menu item | A disabled one |
 | Hard-coded hex in a view | A token in `Theme.swift` |

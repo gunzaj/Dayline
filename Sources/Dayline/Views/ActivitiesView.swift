@@ -176,6 +176,17 @@ struct ActivitiesView: View {
         .disabled(isRunning)
         .opacity(isRunning ? 0.5 : 1)
         .help(isRunning ? "This session is still running." : "")
+        .contextMenu {
+            Button(item.outcome == .done ? "Mark as Skipped" : "Mark as Done") {
+                model.updateActivity(id: item.id) {
+                    $0.outcome = item.outcome == .done ? .skipped : .done
+                }
+            }
+            .disabled(isRunning)
+            Divider()
+            Button("Delete", role: .destructive) { model.confirmDeleteActivity(id: item.id) }
+                .disabled(isRunning)
+        }
     }
 
     /// The exercise's own name where it is still known, else what was recorded.
