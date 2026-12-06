@@ -279,7 +279,7 @@ struct JournalView: View {
                 } label: {
                     Image(systemName: "trash").font(.system(size: 9.5))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableIconStyle())
                 .foregroundStyle(DL.muted)
                 .help("Delete entry")
                 .accessibilityLabel("Delete this journal entry")
@@ -327,7 +327,7 @@ struct JournalView: View {
                     Button("Remove") { model.removeReflectionParagraph(entryID: entry.id) }
                         .buttonStyle(.plain)
                         .font(.system(size: 11))
-                        .foregroundStyle(DL.muted)
+                        .foregroundStyle(DL.accentText)
                 }
                 .foregroundStyle(DL.accentText)
                 Text(paragraph)

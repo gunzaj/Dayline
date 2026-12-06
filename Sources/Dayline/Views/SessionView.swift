@@ -403,7 +403,7 @@ struct SessionView: View {
                         .font(.system(size: 14, weight: .semibold))
                     Text(countdownDetail(session))
                         .font(.system(size: 11.5))
-                        .foregroundStyle(DL.muted)
+                        .foregroundStyle(DL.accentText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()

@@ -163,11 +163,11 @@ struct MeetingsView: View {
                     .foregroundStyle(warning == nil ? DL.ink : DL.warn)
                 Text("\(next.acceptedMeetings) accepted · \(next.tentativeMeetings) tentative · \(next.noResponseMeetings) unanswered")
                     .font(.system(size: 11))
-                    .foregroundStyle(DL.muted)
+                    .foregroundStyle(warning == nil ? DL.muted : DL.warnSecondary)
             }
             Text("\(Int(next.loadPercent.rounded()))% of a 40-hour week · \(next.conflictCount) conflict\(next.conflictCount == 1 ? "" : "s")")
                 .font(.system(size: 11.5))
-                .foregroundStyle(DL.muted)
+                .foregroundStyle(warning == nil ? DL.muted : DL.warnSecondary)
             Divider().overlay(DL.line)
             if !next.hasData {
                 Text("No meetings on next week's calendar yet.")

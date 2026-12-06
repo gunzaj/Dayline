@@ -57,7 +57,7 @@ struct BreakOverlayView: View {
                     } label: {
                         Text("Skip")
                             .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(DL.crit)
+                            .foregroundStyle(DL.critText)
                     }
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
@@ -91,13 +91,13 @@ struct BreakOverlayView: View {
                 } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 11, weight: .semibold))
-                        .padding(8)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableIconStyle())
                 .foregroundStyle(DL.muted)
                 .padding(8)
                 .help("Hide until the next escalation (it will not snooze)")
-                .accessibilityLabel("Hide until the next escalation")
                 .accessibilityLabel("Hide until the next escalation")
             }
         }

@@ -44,7 +44,7 @@ struct TimeField: View {
                     .frame(width: 16, height: 18)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableIconStyle())
             .accessibilityLabel("Choose time")
             .help("Choose a time")
             .popover(isPresented: $ui.showsPicker, arrowEdge: .bottom) {
@@ -229,7 +229,7 @@ struct TimeField: View {
                         .font(.system(size: 10))
                         .foregroundStyle(DL.muted)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableIconStyle())
                 .accessibilityLabel("Clear filter")
             }
         }

@@ -56,12 +56,10 @@ struct SummariesView: View {
                     }
                 }
                 .id(model.summaryTab)
-                .transition(reduceMotion ? .identity : .opacity)
                 .padding(.horizontal, 32)
                 .padding(.vertical, 28)
             }
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: model.summaryTab)
         .background(DL.window)
         .onAppear {
             // Choose today on the first open; later opens restore the chosen day.
@@ -104,7 +102,7 @@ struct SummariesView: View {
         return VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .center) {
                 Button { shiftDay(-1) } label: { Image(systemName: "chevron.left") }
-                    .buttonStyle(.plain).foregroundStyle(DL.muted)
+                    .buttonStyle(PressableIconStyle()).foregroundStyle(DL.muted)
                     .accessibilityLabel("Previous day")
                 VStack(alignment: .leading, spacing: 1) {
                     Text("\(Fmt.weekdayLong.string(from: date)), \(Fmt.dayMonthYear.string(from: date))")
@@ -121,7 +119,7 @@ struct SummariesView: View {
                     }
                 }
                 Button { shiftDay(1) } label: { Image(systemName: "chevron.right") }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableIconStyle())
                     .accessibilityLabel("Next day")
                     .foregroundStyle(ui.dayKey >= DayKey.make(model.now) ? DL.faint : DL.muted)
                     .disabled(ui.dayKey >= DayKey.make(model.now))
@@ -278,7 +276,7 @@ struct SummariesView: View {
                         } label: {
                             Image(systemName: "pencil").font(.system(size: 9.5))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressableIconStyle())
                         .foregroundStyle(DL.muted)
                         .help("Edit or delete this session")
                         .accessibilityLabel("Edit or delete this session")
@@ -298,7 +296,7 @@ struct SummariesView: View {
                                 ui.editingBreakID = nil
                             }
                             .buttonStyle(LinkButtonStyle())
-                            .foregroundStyle(DL.crit)
+                            .foregroundStyle(DL.critText)
                             Spacer()
                         }
                         .padding(.leading, 44)
@@ -386,7 +384,7 @@ struct SummariesView: View {
 
     private func stressTint(_ stress: Int?) -> Color {
         guard let stress else { return DL.ink }
-        if stress >= model.settings.garmin.stressHigh { return DL.crit }
+        if stress >= model.settings.garmin.stressHigh { return DL.critText }
         if stress >= model.settings.garmin.stressHigh - 15 { return DL.warn }
         return DL.calm
     }
@@ -414,7 +412,7 @@ struct SummariesView: View {
         return VStack(alignment: .leading, spacing: 16) {
             HStack {
                 Button { ui.weekOffset -= 1 } label: { Image(systemName: "chevron.left") }
-                    .buttonStyle(.plain).foregroundStyle(DL.muted)
+                    .buttonStyle(PressableIconStyle()).foregroundStyle(DL.muted)
                     .accessibilityLabel("Previous week")
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Week of \(Fmt.dayMonth.string(from: monday))")
@@ -424,7 +422,7 @@ struct SummariesView: View {
                         .foregroundStyle(DL.muted)
                 }
                 Button { ui.weekOffset += 1 } label: { Image(systemName: "chevron.right") }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PressableIconStyle())
                     .accessibilityLabel("Next week").foregroundStyle(ui.weekOffset >= 0 ? DL.faint : DL.muted)
                     .disabled(ui.weekOffset >= 0)
                 Spacer()
@@ -743,8 +741,7 @@ struct SummariesView: View {
 
             NoticeCard(title: "Pattern",
                        message: heatmap.pattern(for: ui.heatMetric),
-                       tint: ui.heatMetric.isWarning ? DL.warn : DL.accent,
-                       background: ui.heatMetric.isWarning ? DL.warnSoft : DL.accentSoft)
+                       tone: ui.heatMetric.isWarning ? .warm : .accent)
 
             HStack(spacing: 6) {
                 Text(ui.heatMetric.lowLabel(targets: model.settings.targets)).font(.system(size: 9.5)).foregroundStyle(DL.muted)
@@ -926,7 +923,7 @@ struct SummariesView: View {
             }
             Text(metric.formatted(cell))
                 .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(metric.isWarning ? DL.crit : DL.accentText)
+                .foregroundStyle(metric.isWarning ? DL.critText : DL.accentText)
             Divider().overlay(DL.line)
             detailRow("Mood", cell.quadrant.map { $0.title(word: cell.moodWord) } ?? "No check-in")
             detailRow("Goals", "\(cell.goals) of \(GoalKind.allCases.count)")
@@ -989,7 +986,7 @@ struct SummariesView: View {
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
             }
             if let error = model.aiError {
-                Text(error).font(.system(size: 11)).foregroundStyle(DL.crit)
+                Text(error).font(.system(size: 11)).foregroundStyle(DL.critText)
             }
             insightComposer
         }

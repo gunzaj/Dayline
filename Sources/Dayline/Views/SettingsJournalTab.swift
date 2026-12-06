@@ -63,7 +63,7 @@ extension SettingsView {
                             } label: {
                                 Image(systemName: "trash").font(.system(size: 9.5))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(PressableIconStyle())
                             .foregroundStyle(DL.muted)
                             .accessibilityLabel("Delete prompt")
                         }

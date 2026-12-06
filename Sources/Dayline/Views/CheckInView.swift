@@ -39,7 +39,7 @@ struct CheckInView: View {
                 } label: {
                     Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableIconStyle())
                 .foregroundStyle(DL.muted)
                 .accessibilityLabel("Close")
             }

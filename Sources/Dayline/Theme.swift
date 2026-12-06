@@ -53,12 +53,16 @@ extension Color {
     static let borderHairline      = Color(light: 0xE8E5DE, dark: 0x35322D)
     static let borderStrong        = Color(light: 0xD8D3C8, dark: 0x4A463F)
 
-    // Text
+    // Text: four levels that look different side by side. Primary for body
+    // and titles, secondary for supporting text and section headers, muted
+    // (tertiary) for meta, captions and times, disabled for disabled controls
+    // only. Every level except disabled clears 4.5:1 on canvas, card and
+    // sidebar; the figures are in docs/DESIGN.md.
     static let textPrimary         = Color(light: 0x14213D, dark: 0xF2EFE8)
-    static let textSecondary       = Color(light: 0x5C677D, dark: 0xA9A397)
-    static let textMuted           = Color(light: 0x66707F, dark: 0x9A9488)
+    static let textSecondary       = Color(light: 0x47536A, dark: 0xBDB7AB)
+    static let textMuted           = Color(light: 0x5F687B, dark: 0x9A9488)
+    static let textDisabled        = Color(light: 0x9AA0AC, dark: 0x6B665D)
     static let textOnAccent        = Color(hex: 0xFFFFFF)
-    static let textCallout         = Color(light: 0x4A5568, dark: 0xC9C3B8)
 
     // Primary action: Sun Orange. `accentAction` carries white labels at AA
     // contrast in both modes; `accentPrimary` stays for fills, progress and
@@ -81,11 +85,16 @@ extension Color {
     // Caution / snooze / info: Warm Amber
     static let semanticWarm        = Color(light: 0xE09F3E, dark: 0xE8AE55)
     static let semanticWarmText    = Color(light: 0x8F5A0B, dark: 0xF0C272)
+    /// Supporting text on a warm-tinted card: brown on amber, not grey.
+    static let semanticWarmTextSecondary = Color(light: 0x6E4F1A, dark: 0xE3C58E)
     static let semanticWarmTint    = Color(light: 0xFDF6E7, dark: 0x352A14)
     static let semanticWarmBorder  = Color(light: 0xECDAB4, dark: 0x6A5424)
 
-    // Destructive / skip / high stress: Muted Terracotta
+    // Destructive / skip / high stress: Muted Terracotta. `semanticAlert` is
+    // for fills, icons and charts; anything that is read uses
+    // `semanticAlertText`, which clears 4.5:1 on canvas, card and its own tint.
     static let semanticAlert       = Color(light: 0xC85A4A, dark: 0xE07A6A)
+    static let semanticAlertText   = Color(light: 0xA8463A, dark: 0xE07A6A)
     static let semanticAlertHover  = Color(light: 0xB04A3B, dark: 0xEE8E7F)
     static let semanticAlertTint   = Color(light: 0xFBECE9, dark: 0x3A1F1B)
     static let semanticAlertBorder = Color(light: 0xEFC6BF, dark: 0x6E352D)
@@ -113,6 +122,36 @@ extension NSColor {
     static let daylineWarm     = NSColor.dayline(light: 0xE09F3E, dark: 0xE8AE55)
     static let daylineAlert    = NSColor.dayline(light: 0xC85A4A, dark: 0xE07A6A)
     static let daylineInk      = NSColor.dayline(light: 0x14213D, dark: 0xF2EFE8)
+}
+
+// MARK: - Menu bar icon
+
+/// The colours the menu bar icon can take. The menu bar is not a window: its
+/// brightness follows the wallpaper as well as the system appearance, so each
+/// tint has a brighter value for a dark menu bar and a deeper one for a light
+/// menu bar, and the caller says which one it is drawing on.
+enum StatusTint {
+    case accent, calm, warm, alert
+
+    func color(onDark: Bool) -> NSColor {
+        switch self {
+        case .accent: return onDark ? .statusAccentOnDark : .statusAccentOnLight
+        case .calm:   return onDark ? .statusCalmOnDark : .statusCalmOnLight
+        case .warm:   return onDark ? .statusWarmOnDark : .statusWarmOnLight
+        case .alert:  return onDark ? .statusAlertOnDark : .statusAlertOnLight
+        }
+    }
+}
+
+extension NSColor {
+    static let statusAccentOnDark  = NSColor(hex: 0xFF9A3D)
+    static let statusAccentOnLight = NSColor(hex: 0xD96B0B)
+    static let statusCalmOnDark    = NSColor(hex: 0x5FD0A8)
+    static let statusCalmOnLight   = NSColor(hex: 0x1F7A5E)
+    static let statusWarmOnDark    = NSColor(hex: 0xF5BC5C)
+    static let statusWarmOnLight   = NSColor(hex: 0xA86A0C)
+    static let statusAlertOnDark   = NSColor(hex: 0xFF8A78)
+    static let statusAlertOnLight  = NSColor(hex: 0xC2412F)
 }
 
 // MARK: - Mood & Energy grid
@@ -155,6 +194,40 @@ enum Radius {
     static let control: CGFloat = 8
 }
 
+// MARK: - Motion
+
+/// The few animations Dayline allows. Motion is feedback, not decoration:
+/// buttons dip when pressed and the break overlay arrives once. Sections, tabs
+/// and status cards swap without a fade. See docs/DESIGN.md.
+enum Motion {
+    /// The app's one easing curve: fast out, soft landing.
+    static func curve(_ duration: Double) -> Animation {
+        .timingCurve(0.23, 1, 0.32, 1, duration: duration)
+    }
+
+    static let press = curve(0.12)
+    static let pressScale: CGFloat = 0.97
+}
+
+/// Press feedback shared by every button style: a 3% dip while the pointer
+/// is down. Reduce Motion drops the scale and keeps the colour change.
+struct PressFeedback: ViewModifier {
+    var isPressed: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(isPressed && !reduceMotion ? Motion.pressScale : 1)
+            .animation(reduceMotion ? nil : Motion.press, value: isPressed)
+    }
+}
+
+extension View {
+    func pressFeedback(_ isPressed: Bool) -> some View {
+        modifier(PressFeedback(isPressed: isPressed))
+    }
+}
+
 // MARK: - Reusable styles
 
 struct DaylineCard: ViewModifier {
@@ -186,6 +259,7 @@ struct PrimaryButtonStyle: ButtonStyle {
             .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
             .opacity(isEnabled ? 1 : 0.4)
             .contentShape(Rectangle())
+            .pressFeedback(configuration.isPressed)
     }
 }
 
@@ -205,6 +279,7 @@ struct SecondaryButtonStyle: ButtonStyle {
             )
             .opacity(isEnabled ? 1 : 0.4)
             .contentShape(Rectangle())
+            .pressFeedback(configuration.isPressed)
     }
 }
 
@@ -215,7 +290,7 @@ struct DestructiveButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(configuration.isPressed ? Color.semanticAlertHover : Color.semanticAlert)
+            .foregroundStyle(Color.semanticAlertText)
             .padding(.horizontal, 16)
             .frame(height: 32)
             .background(configuration.isPressed ? Color.semanticAlertTint : Color.bgCard)
@@ -226,6 +301,7 @@ struct DestructiveButtonStyle: ButtonStyle {
             )
             .opacity(isEnabled ? 1 : 0.4)
             .contentShape(Rectangle())
+            .pressFeedback(configuration.isPressed)
     }
 }
 
@@ -234,13 +310,26 @@ struct GhostDestructiveButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(configuration.isPressed ? Color.semanticAlertHover : Color.semanticAlert)
+            .foregroundStyle(Color.semanticAlertText)
             .padding(.horizontal, 10)
             .frame(height: 32)
             .background(configuration.isPressed ? Color.semanticAlertTint : Color.clear)
             .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
             .opacity(isEnabled ? 1 : 0.4)
             .contentShape(Rectangle())
+            .pressFeedback(configuration.isPressed)
+    }
+}
+
+/// For icon-only buttons. It keeps the icon's own colour, dims it while
+/// pressed and adds the shared press dip, which `.plain` does not give.
+struct PressableIconStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(isEnabled ? (configuration.isPressed ? 0.6 : 1) : 0.4)
+            .contentShape(Rectangle())
+            .pressFeedback(configuration.isPressed)
     }
 }
 

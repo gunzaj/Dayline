@@ -32,11 +32,14 @@ enum DL {
     static let calmBorder = Color.semanticCalmBorder
 
     static let warn = Color.semanticWarmText
+    static let warnSecondary = Color.semanticWarmTextSecondary
     static let warnFill = Color.semanticWarm
     static let warnSoft = Color.semanticWarmTint
     static let warnBorder = Color.semanticWarmBorder
 
+    /// Alert as a fill, icon or chart line. Text uses `critText`.
     static let crit = Color.semanticAlert
+    static let critText = Color.semanticAlertText
     static let critSoft = Color.semanticAlertTint
     static let critBorder = Color.semanticAlertBorder
 
@@ -109,7 +112,7 @@ enum ChipStyle {
         case .warn: return Color.semanticWarmText
         case .calm: return Color.semanticCalmText
         case .plain: return Color.textSecondary
-        case .crit: return Color.semanticAlert
+        case .crit: return Color.semanticAlertText
         }
     }
 
@@ -195,6 +198,7 @@ struct LinkButtonStyle: ButtonStyle {
             .padding(.horizontal, 4)
             .padding(.vertical, 2)
             .contentShape(Rectangle())
+            .pressFeedback(configuration.isPressed)
     }
 }
 
@@ -389,11 +393,58 @@ struct SegmentedPicker<T: Hashable>: View {
     }
 }
 
+/// The tint of a coloured card. Supporting text on a tinted card takes the
+/// card's hue: grey on amber or green reads as a second, dirtier colour.
+enum CardTone {
+    case neutral, accent, calm, warm, alert
+
+    var fill: Color {
+        switch self {
+        case .neutral: return Color.bgCard
+        case .accent: return Color.accentPrimaryTint
+        case .calm: return Color.semanticCalmTint
+        case .warm: return Color.semanticWarmTint
+        case .alert: return Color.semanticAlertTint
+        }
+    }
+
+    var border: Color {
+        switch self {
+        case .neutral: return Color.borderHairline
+        case .accent: return Color.accentPrimaryBorder
+        case .calm: return Color.semanticCalmBorder
+        case .warm: return Color.semanticWarmBorder
+        case .alert: return Color.semanticAlertBorder
+        }
+    }
+
+    /// Icons and short labels in the card's own colour.
+    var text: Color {
+        switch self {
+        case .neutral: return Color.textPrimary
+        case .accent: return Color.accentText
+        case .calm: return Color.semanticCalmText
+        case .warm: return Color.semanticWarmText
+        case .alert: return Color.semanticAlertText
+        }
+    }
+
+    /// Supporting text on the card.
+    var textSecondary: Color {
+        switch self {
+        case .neutral: return Color.textSecondary
+        case .accent: return Color.accentText
+        case .calm: return Color.semanticCalmText
+        case .warm: return Color.semanticWarmTextSecondary
+        case .alert: return Color.semanticAlertText
+        }
+    }
+}
+
 struct NoticeCard: View {
     var title: String
     var message: String
-    var tint: Color = Color.semanticWarmText
-    var background: Color = Color.semanticWarmTint
+    var tone: CardTone = .warm
     var action: (String, () -> Void)?
     var secondary: (String, () -> Void)?
 
@@ -402,12 +453,12 @@ struct NoticeCard: View {
             HStack(spacing: 6) {
                 Image(systemName: "info.circle")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(tint)
+                    .foregroundStyle(tone.text)
                 Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.textPrimary)
             }
             Text(message)
                 .font(.system(size: 12.5))
-                .foregroundStyle(Color.textCallout)
+                .foregroundStyle(tone.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             if let action {
                 HStack(spacing: 8) {
@@ -421,9 +472,9 @@ struct NoticeCard: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(background))
+        .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(tone.fill))
         .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
-            .strokeBorder(tint.opacity(0.35), lineWidth: 1))
+            .strokeBorder(tone.border, lineWidth: 1))
     }
 }
 

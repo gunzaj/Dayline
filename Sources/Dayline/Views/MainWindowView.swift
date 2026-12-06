@@ -25,14 +25,12 @@ struct MainWindowView: View {
                 case .meetings: MeetingsView()
                 }
             }
-            // A section change used to cut to a full new page. A short fade
-            // keeps the sidebar still while the content settles.
+            // Switching section is done tens of times a day, so the page
+            // swaps at once: no fade to wait through.
             .id(model.mainSection)
-            .transition(reduceMotion ? .identity : .opacity)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(DL.window)
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: model.mainSection)
         .sheet(item: $model.activityDraft) { draft in
             ActivityStartSheet(draft: draft)
                 .environmentObject(model)

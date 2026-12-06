@@ -54,10 +54,8 @@ struct PopoverView: View {
         }
         .frame(width: 392, height: 640)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: model.toast)
-        // The status card swaps between idle, running and confirmation. Ease
-        // the swap instead of replacing a full-height card in one frame.
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.session?.id)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.pendingConfirmation?.prompt)
+        // Only the toast animates. The status card swaps at once: it changes
+        // many times a day and a fade there is a wait, not feedback.
         .background(DL.window)
         .onAppear { model.evaluate(forceTick: true) }
     }
@@ -122,7 +120,7 @@ struct PopoverView: View {
                     .font(.system(size: 16, weight: .semibold))
                 Text(decision.why)
                     .font(.system(size: 12))
-                    .foregroundStyle(DL.muted)
+                    .foregroundStyle(DL.accentText)
                 HStack {
                     Button("Start day") { model.startDay() }
                         .buttonStyle(PrimaryButtonStyle())
@@ -142,7 +140,7 @@ struct PopoverView: View {
                      ? "\(model.todayMetrics.movedMinutes) min moving · \(Fmt.count(model.todayMetrics.breaksTaken, "break")) · lunch \(model.todayMetrics.lunchMinutes) min"
                      : "A two-minute reflection is the last goal of the day.")
                     .font(.system(size: 12))
-                    .foregroundStyle(DL.muted)
+                    .foregroundStyle(DL.calmText)
                 HStack {
                     if !model.todayMetrics.hasReflection {
                         Button("Reflect now") { model.openReflection() }
@@ -175,7 +173,7 @@ struct PopoverView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Text(decision.why)
                     .font(.system(size: 12))
-                    .foregroundStyle(DL.muted)
+                    .foregroundStyle(decision.step == .overlay ? DL.critText : DL.warnSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                 if let reason = decision.planWhy, !reason.isEmpty {
                     Text(reason)
@@ -198,7 +196,7 @@ struct PopoverView: View {
                     } label: {
                         Text("Skip")
                             .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(DL.crit)
+                            .foregroundStyle(DL.critText)
                     }
                     .menuStyle(.borderlessButton)
                     .menuIndicator(.hidden)
@@ -217,7 +215,7 @@ struct PopoverView: View {
                 if let error = model.breakAdviceError {
                     Text(error)
                         .font(.system(size: 10.5))
-                        .foregroundStyle(DL.crit)
+                        .foregroundStyle(DL.critText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if decision.snoozesLeft == 0 {
@@ -238,7 +236,7 @@ struct PopoverView: View {
                     .font(.system(size: 16, weight: .semibold))
                 Text("No overlay while you focus. The time still counts as sitting.")
                     .font(.system(size: 12))
-                    .foregroundStyle(DL.muted)
+                    .foregroundStyle(DL.calmText)
                 HStack {
                     Button("End focus") { model.clearFocus() }
                         .buttonStyle(SecondaryButtonStyle())
@@ -263,7 +261,7 @@ struct PopoverView: View {
                     "\($0.name) has the microphone open. Escalation is paused until it stops."
                 } ?? "Media in use. Escalation is paused until it stops.")
                     .font(.system(size: 12))
-                    .foregroundStyle(DL.muted)
+                    .foregroundStyle(DL.calmText)
                 if decision.waitingForMeeting == nil, let app = model.media.ignorableMicrophoneApp {
                     Button("Don't pause for \(app.name)") { model.ignoreMicrophoneApp(app.bundleID) }
                         .buttonStyle(SecondaryButtonStyle())
@@ -325,7 +323,7 @@ struct PopoverView: View {
                 if let error = model.breakAdviceError {
                     Text(error)
                         .font(.system(size: 10.5))
-                        .foregroundStyle(DL.crit)
+                        .foregroundStyle(DL.critText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -361,14 +359,14 @@ struct PopoverView: View {
             if let kind, !kind.isBreakSession {
                 Text(kind.sessionNote)
                     .font(.system(size: 12))
-                    .foregroundStyle(DL.muted)
+                    .foregroundStyle(DL.calmText)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Text(model.session?.isPaused == true
                  ? "Paused · \(max(1, (model.sessionSecondsRemaining + 59) / 60)) min left"
                  : "\(max(1, (model.sessionSecondsRemaining + 59) / 60)) min left")
                 .font(.system(size: 12))
-                .foregroundStyle(DL.muted)
+                .foregroundStyle(DL.calmText)
             // Every running activity can be paused or ended right here, not
             // only from the session window.
             HStack(spacing: 8) {
@@ -411,7 +409,7 @@ struct PopoverView: View {
                 .font(.system(size: 16, weight: .semibold))
             Text("Streaks are paused, not broken. The next workday starts as normal.")
                 .font(.system(size: 12))
-                .foregroundStyle(DL.muted)
+                .foregroundStyle(DL.calmText)
             Button("Undo") { model.toggleOffToday() }
                 .buttonStyle(SecondaryButtonStyle())
         }
@@ -427,7 +425,7 @@ struct PopoverView: View {
                 .font(.system(size: 16, weight: .semibold))
             Text("\(pending.title) · \(Fmt.time.string(from: pending.startedAt))–\(Fmt.time.string(from: pending.endedAt)) · \(pending.minutes) min. Nothing has been counted yet.")
                 .font(.system(size: 12))
-                .foregroundStyle(DL.muted)
+                .foregroundStyle(DL.warnSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 Button("Count it") { model.confirmPending(done: true) }
@@ -488,7 +486,7 @@ struct PopoverView: View {
                 .font(.system(size: 16, weight: .semibold))
             Text("\(model.todayMetrics.movedMinutes) min moving, \(Fmt.count(model.todayMetrics.breaksTaken, "break")). Finish now, or keep working for a while.")
                 .font(.system(size: 12))
-                .foregroundStyle(DL.muted)
+                .foregroundStyle(DL.calmText)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 Button("End day") { model.endDayFromPrompt() }
@@ -516,7 +514,7 @@ struct PopoverView: View {
                     .font(.system(size: 12, weight: .semibold))
                 Text("Away from the desk counts. Lunch at the keyboard does not.")
                     .font(.system(size: 11))
-                    .foregroundStyle(DL.muted)
+                    .foregroundStyle(DL.accentText)
             }
             Spacer()
             Button("Start lunch") { model.startLunchNow() }
@@ -540,7 +538,7 @@ struct PopoverView: View {
                     .font(.system(size: 12.5, weight: .semibold))
                 Text("\(Fmt.weekdayLong.string(from: DayKey.date(from: dayKey) ?? model.now)) has no reflection yet.")
                     .font(.system(size: 11.5))
-                    .foregroundStyle(DL.muted)
+                    .foregroundStyle(DL.calmText)
                 Button("Open \(Fmt.dayMonth.string(from: DayKey.date(from: dayKey) ?? model.now))") {
                     model.openReflection(dayKey: dayKey)
                 }
@@ -552,7 +550,7 @@ struct PopoverView: View {
             } label: {
                 Image(systemName: "xmark").font(.system(size: 10, weight: .semibold))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableIconStyle())
             .foregroundStyle(DL.muted)
             .accessibilityLabel("Dismiss wrap-up card")
         }
@@ -696,7 +694,7 @@ struct PopoverView: View {
 
     private var stressTint: Color {
         guard let stress = model.health.stress else { return DL.ink }
-        if stress >= model.settings.garmin.stressHigh { return DL.crit }
+        if stress >= model.settings.garmin.stressHigh { return DL.critText }
         if stress >= model.settings.garmin.stressHigh - 15 { return DL.warn }
         return DL.calm
     }
@@ -782,7 +780,7 @@ struct PopoverView: View {
                      ? "Ran late · a short standing break still counts"
                      : "In \(max(0, TimeRange.minutesBetween(model.now, suggestion.event.start))) min · \(target)")
                     .font(.system(size: 10.5))
-                    .foregroundStyle(DL.muted)
+                    .foregroundStyle(DL.accentText)
             }
             Spacer()
             Menu {
@@ -875,7 +873,7 @@ struct PopoverView: View {
                 } label: {
                     Image(systemName: "xmark").font(.system(size: 8, weight: .semibold))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableIconStyle())
                 .foregroundStyle(DL.faint)
                 .help("Dismiss")
                 .accessibilityLabel("Dismiss message")
@@ -934,7 +932,7 @@ struct PopoverView: View {
                 } label: {
                     Image(systemName: "power").font(.system(size: 11))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableIconStyle())
                 .foregroundStyle(DL.muted)
                 .help("Quit Dayline")
                 .accessibilityLabel("Quit Dayline")

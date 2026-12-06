@@ -73,8 +73,7 @@ struct OnboardingView: View {
                    "No account. Your journal, calendar and health data stay on this Mac. AI summaries are optional and use your own key.")
             NoticeCard(title: "One window, one copy",
                        message: "Dayline lives in the menu bar. The first time you quit, look for the dot in the menu bar rather than the Dock.",
-                       tint: DL.accent,
-                       background: DL.accentSoft)
+                       tone: .accent)
         }
     }
 

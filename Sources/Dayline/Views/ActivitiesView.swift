@@ -167,7 +167,7 @@ struct ActivitiesView: View {
             } label: {
                 Image(systemName: "trash").font(.system(size: 11))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableIconStyle())
             .foregroundStyle(DL.muted)
             .frame(width: 20)
             .accessibilityLabel("Delete \(item.displayTitle)")

@@ -58,7 +58,6 @@ struct SettingsView: View {
                         }
                     }
                     .id(model.settingsTab)
-                    .transition(reduceMotion ? .identity : .opacity)
                     HStack(spacing: 6) {
                         Image(systemName: "lock")
                             .font(.system(size: 10, weight: .semibold))
@@ -76,7 +75,6 @@ struct SettingsView: View {
             }
             .background(DL.window)
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: model.settingsTab)
         .background(DL.window)
         .onAppear {
             // The drafts outlive the window, so seed them only when they are
@@ -301,7 +299,7 @@ struct SettingsView: View {
 
             NoticeCard(title: "Hours follow this Mac's time zone",
                        message: "Now \(TimeZone.current.identifier.replacingOccurrences(of: "_", with: " ")). When you travel, work hours, lunch and the wind-down move to local time, and Dayline tells you when it notices. Days you have already logged stay on the date you lived them.",
-                       tint: DL.calm, background: DL.calmSoft)
+                       tone: .calm)
 
             DlCard {
                 VStack(alignment: .leading, spacing: 0) {
@@ -707,7 +705,7 @@ struct SettingsView: View {
                         Button("Refresh now") { model.refreshCalendar(force: true) }
                             .buttonStyle(SecondaryButtonStyle())
                         if let error = model.calendarService.lastError {
-                            Text(error).font(.system(size: 10.5)).foregroundStyle(DL.crit)
+                            Text(error).font(.system(size: 10.5)).foregroundStyle(DL.critText)
                         }
                         Spacer()
                         Text(model.lastSyncedText)
@@ -861,7 +859,7 @@ struct SettingsView: View {
                     }
                     Text(lunchHoldStatus(chosen: chosen != nil))
                         .font(.system(size: 11.5))
-                        .foregroundStyle(model.lunchHoldError == nil ? DL.muted : DL.crit)
+                        .foregroundStyle(model.lunchHoldError == nil ? DL.muted : DL.critText)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 8)
                 }
@@ -948,7 +946,7 @@ struct SettingsView: View {
                         } label: {
                             Image(systemName: "trash").font(.system(size: 9.5))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(PressableIconStyle())
                         .foregroundStyle(DL.muted)
                         .accessibilityLabel("Delete rule \(rule.summary)")
                     }
@@ -1048,7 +1046,7 @@ struct SettingsView: View {
                             }
                         }
                         if let error = model.garminError ?? model.settings.garmin.lastError {
-                            Text(error).font(.system(size: 11)).foregroundStyle(DL.crit)
+                            Text(error).font(.system(size: 11)).foregroundStyle(DL.critText)
                         }
                     }
                 }
@@ -1193,7 +1191,7 @@ struct SettingsView: View {
                         if let result = ui.aiTestResult {
                             Text(result)
                                 .font(.system(size: 10.5))
-                                .foregroundStyle(ui.aiTestFailed ? DL.crit : DL.accentText)
+                                .foregroundStyle(ui.aiTestFailed ? DL.critText : DL.accentText)
                                 .lineLimit(2)
                         }
                         Spacer()
@@ -1263,7 +1261,7 @@ struct SettingsView: View {
 
             NoticeCard(title: "Never sent",
                        message: "Check-in notes, event attendees, event descriptions, Garmin raw samples and your journal stay local unless the journal toggle says otherwise. With the morning plan on, Dayline sends the same daily aggregates plus today's free gaps, current stress and Body Battery, the mood words and drivers you picked from Dayline's lists (a word you typed yourself stays local), and the names of your available exercises, including custom ones.",
-                       tint: DL.calm, background: DL.calmSoft)
+                       tone: .calm)
         }
     }
 

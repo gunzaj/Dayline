@@ -83,7 +83,7 @@ extension SettingsView {
         Button(action: action) {
             Image(systemName: "trash").font(.system(size: 11))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableIconStyle())
         .foregroundStyle(DL.muted)
         .accessibilityLabel(label)
         .help(label)
