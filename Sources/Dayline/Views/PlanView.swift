@@ -53,10 +53,10 @@ struct PlanView: View {
             Spacer()
             HStack(spacing: 8) {
                 if day?.start == nil {
-                    Button("Start day") { model.startDay() }
+                    Button("Start Day") { model.startDay() }
                         .buttonStyle(PrimaryButtonStyle())
                 } else if day?.end == nil {
-                    Button("End day") { model.endDay() }
+                    Button("End Day…") { model.endDay() }
                         .buttonStyle(SecondaryButtonStyle())
                 }
                 Button("Refresh") { model.refreshCalendar(force: true) }
@@ -284,7 +284,7 @@ struct PlanView: View {
             }
             if pinned != nil {
                 Divider()
-                Button("Let Dayline choose") { model.setBreakPin(exerciseID: nil, slot: item) }
+                Button("Let Dayline Choose") { model.setBreakPin(exerciseID: nil, slot: item) }
             }
         } label: {
             Chip(text: pinned != nil ? "Your pick" : (pick == nil ? item.chip : "Change"),
@@ -347,7 +347,7 @@ struct PlanView: View {
                         .font(.system(size: 11.5))
                         .foregroundStyle(DL.muted)
                         .fixedSize(horizontal: false, vertical: true)
-                    Button("Try again") { model.runBreakPlan() }
+                    Button("Try Again") { model.runBreakPlan() }
                         .buttonStyle(SecondaryButtonStyle())
                         .disabled(day?.start == nil || day?.end != nil)
                 } else {
@@ -484,7 +484,7 @@ struct PlanView: View {
             HStack {
                 Eyebrow(text: "Standing calls")
                 Spacer()
-                Button("Edit rules") { model.openSettings(tab: .calendar) }
+                Button("Edit Rules") { model.openSettings(tab: .calendar) }
                     .buttonStyle(LinkButtonStyle())
             }
             if plan.standingSuggestions.isEmpty {
@@ -572,7 +572,7 @@ struct PlanView: View {
             }
             if override != nil {
                 Divider()
-                Button("Use my rules (\(ruled?.title ?? "Sitting"))") {
+                Button("Use My Rules (\(ruled?.title ?? "Sitting"))") {
                     model.setStandingChoice(nil, eventID: eventID)
                 }
             }

@@ -12,7 +12,7 @@ enum WindowRoute: String, Identifiable {
 /// The sections of the desktop window's sidebar.
 enum MainSection: String, CaseIterable, Identifiable {
     case overview = "Overview"
-    case plan = "Today's plan"
+    case plan = "Today's Plan"
     case activities = "Activities"
     case journal = "Journal"
     case summaries = "Summaries"

@@ -53,17 +53,6 @@ final class OverlayWindow: NSWindow {
     override var canBecomeMain: Bool { true }
 }
 
-/// One entry from the app menu's "Start activity" submenus.
-private final class ActivityMenuChoice: NSObject {
-    let exerciseID: String
-    let minutes: Int
-
-    init(exerciseID: String, minutes: Int) {
-        self.exerciseID = exerciseID
-        self.minutes = minutes
-    }
-}
-
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate {
     let model = AppModel.shared
@@ -75,13 +64,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private var statusAppearanceObservation: NSKeyValueObservation?
     private var noticePanel: NSPanel?
     private var noticeObservation: AnyCancellable?
+    /// The main menu bar and the status item's right-click menu.
+    private lazy var menus = MenuController(model: model,
+                                            show: { [weak self] route in self?.show(route) },
+                                            showAbout: { [weak self] in self?.showAbout() })
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildStatusItem()
         buildPopover()
-        buildMenu()
         wireModel()
         model.start()
+        // After `start()`: the Break menu shows the global hotkeys, and only
+        // the ones that registered.
+        menus.install()
         // DAYLINE_SHOW is the screenshot/debug route. It skips onboarding so the
         // requested screen is the one captured.
         if model.onboardingStep != nil,
@@ -153,21 +148,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             Task { @MainActor in self?.updateStatusItem() }
         }
         updateStatusItem()
-    }
-
-    /// The colours the menu bar icon can take. Each has a brighter variant
-    /// for a dark menu bar and a deeper one for a light menu bar.
-    private enum StatusTint {
-        case accent, calm, warm, alert
-
-        func color(onDark: Bool) -> NSColor {
-            switch self {
-            case .accent: return onDark ? NSColor(Color(hex: 0xFF9A3D)) : NSColor(Color(hex: 0xD96B0B))
-            case .calm:   return onDark ? NSColor(Color(hex: 0x5FD0A8)) : NSColor(Color(hex: 0x1F7A5E))
-            case .warm:   return onDark ? NSColor(Color(hex: 0xF5BC5C)) : NSColor(Color(hex: 0xA86A0C))
-            case .alert:  return onDark ? NSColor(Color(hex: 0xFF8A78)) : NSColor(Color(hex: 0xC2412F))
-            }
-        }
     }
 
     private var menuBarIsDark: Bool {
@@ -246,132 +226,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     }
 
     private func showStatusMenu() {
-        let menu = NSMenu()
-        let open = NSMenuItem(title: "Open Dayline", action: #selector(menuOpen), keyEquivalent: "")
-        open.target = self
-        menu.addItem(open)
-        menu.addItem(.separator())
-        // Whatever is running can be paused or ended from here.
-        if let session = model.session {
-            if model.sessionBelongsToCurrentMeeting {
-                addItem(to: menu, "Meeting ended, end \(session.exercise.displayTitle)", #selector(menuMeetingEnded))
-            }
-            addItem(to: menu, "End \(session.exercise.displayTitle) now", #selector(menuEndSession))
-            addItem(to: menu, session.isPaused ? "Resume" : "Pause",
-                    session.isPaused ? #selector(menuResumeSession) : #selector(menuPauseSession))
-            addItem(to: menu, "Stop, no credit", #selector(menuAbandonSession))
-            menu.addItem(.separator())
-        } else if model.endableMeeting != nil {
-            addItem(to: menu, "Meeting ended", #selector(menuMeetingEnded))
-            menu.addItem(.separator())
-        }
-        if model.session == nil, model.today?.end == nil, model.today?.start != nil {
-            let brk = NSMenuItem(title: "Start a break", action: #selector(menuBreak), keyEquivalent: "")
-            brk.target = self
-            menu.addItem(brk)
-            let activity = NSMenuItem(title: "Start activity", action: nil, keyEquivalent: "")
-            activity.submenu = startActivityMenu()
-            menu.addItem(activity)
-        }
-        if model.today?.start == nil {
-            let start = NSMenuItem(title: "Start day", action: #selector(menuStartDay), keyEquivalent: "")
-            start.target = self
-            menu.addItem(start)
-        } else if model.today?.end == nil {
-            let end = NSMenuItem(title: "End day", action: #selector(menuEndDay), keyEquivalent: "")
-            end.target = self
-            menu.addItem(end)
-        }
-        let quick = NSMenuItem(title: "Quick break", action: nil, keyEquivalent: "")
-        let quickMenu = NSMenu(title: "Quick break")
-        for (title, kind) in [("Box breathing", BreakKind.boxBreathing),
-                              ("Walk on the pad", .walkingPad),
-                              ("Stand up and stretch", .standUpStretch),
-                              ("Squats", .squats),
-                              ("Eye rest", .eyeRest),
-                              ("Walk outside", .outdoorWalk),
-                              ("Lunch away", .lunch)] {
-            let item = NSMenuItem(title: title, action: #selector(menuQuickBreak(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = kind.rawValue
-            quickMenu.addItem(item)
-        }
-        quick.submenu = quickMenu
-        menu.addItem(quick)
-        let off = NSMenuItem(title: model.today?.isOff == true ? "Back on today" : "Off today",
-                             action: #selector(menuOff), keyEquivalent: "")
-        off.target = self
-        menu.addItem(off)
-        menu.addItem(.separator())
-        let quit = NSMenuItem(title: "Quit Dayline", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        menu.addItem(quit)
-        statusItem.menu = menu
+        statusItem.menu = menus.statusMenu()
         statusItem.button?.performClick(nil)
         statusItem.menu = nil
-    }
-
-    private func addItem(to menu: NSMenu, _ title: String, _ action: Selector) {
-        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
-        item.target = self
-        menu.addItem(item)
-    }
-
-    @objc private func menuEndSession() { model.endSession() }
-    @objc private func menuPauseSession() { model.pauseSession() }
-    @objc private func menuResumeSession() { model.resumeSession() }
-    @objc private func menuAbandonSession() { model.abandonSession() }
-    @objc private func menuMeetingEnded() { model.endMeetingNow() }
-    @objc private func menuOpen() { show(.main) }
-    @objc private func menuBreak() { model.startBreakNow() }
-    @objc private func menuStartDay() { model.startDay() }
-    @objc private func menuEndDay() { model.endDay() }
-    @objc private func menuOff() { model.toggleOffToday() }
-    @objc private func menuQuickBreak(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String,
-              let kind = BreakKind(rawValue: raw) else { return }
-        model.startBreak(kind: kind)
-    }
-
-    /// Every activity, with the picker's lengths under each one. Blocks come
-    /// first so a meeting-length standing block is two clicks away.
-    private func startActivityMenu() -> NSMenu {
-        let menu = NSMenu(title: "Start activity")
-        var didSeparateBreaks = false
-        for exercise in model.activityChoices {
-            let isBlock = exercise.isBlock
-            if !isBlock, !didSeparateBreaks {
-                menu.addItem(.separator())
-                didSeparateBreaks = true
-            }
-            let parent = NSMenuItem(title: exercise.name, action: nil, keyEquivalent: "")
-            let lengths = NSMenu(title: exercise.name)
-            for minutes in exercise.durationPresets {
-                let item = NSMenuItem(title: "\(minutes) min",
-                                      action: #selector(menuStartActivity(_:)), keyEquivalent: "")
-                item.target = self
-                item.representedObject = ActivityMenuChoice(exerciseID: exercise.id, minutes: minutes)
-                lengths.addItem(item)
-            }
-            lengths.addItem(.separator())
-            let custom = NSMenuItem(title: "Custom minutes…",
-                                    action: #selector(menuCustomActivity(_:)), keyEquivalent: "")
-            custom.target = self
-            custom.representedObject = exercise.id
-            lengths.addItem(custom)
-            parent.submenu = lengths
-            menu.addItem(parent)
-        }
-        return menu
-    }
-
-    @objc private func menuStartActivity(_ sender: NSMenuItem) {
-        guard let choice = sender.representedObject as? ActivityMenuChoice else { return }
-        model.startActivity(id: choice.exerciseID, minutes: choice.minutes)
-    }
-
-    @objc private func menuCustomActivity(_ sender: NSMenuItem) {
-        guard let exerciseID = sender.representedObject as? String else { return }
-        model.openActivityPicker(exerciseID: exerciseID)
     }
 
     private func updateStatusItem() {
@@ -479,67 +336,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         return image
     }
 
-    private func buildMenu() {
-        let main = NSMenu()
-        let appItem = NSMenuItem()
-        main.addItem(appItem)
-        let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "About Dayline", action: #selector(showAbout), keyEquivalent: "")
-            .target = self
-        appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Settings…", action: #selector(menuSettings), keyEquivalent: ",")
-            .target = self
-        appMenu.addItem(withTitle: "Journal…", action: #selector(menuJournal), keyEquivalent: "j")
-            .target = self
-        appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Quit Dayline", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        appItem.submenu = appMenu
-
-        let editItem = NSMenuItem()
-        main.addItem(editItem)
-        let edit = NSMenu(title: "Edit")
-        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
-        edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
-        edit.addItem(.separator())
-        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        editItem.submenu = edit
-
-        let windowItem = NSMenuItem()
-        main.addItem(windowItem)
-        let window = NSMenu(title: "Window")
-        window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
-        window.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        window.addItem(.separator())
-        window.addItem(withTitle: "Dayline", action: #selector(menuOpen), keyEquivalent: "0").target = self
-        window.addItem(withTitle: "Today's plan", action: #selector(menuPlan), keyEquivalent: "p").target = self
-        window.addItem(withTitle: "Summaries", action: #selector(menuSummaries), keyEquivalent: "y").target = self
-        window.addItem(withTitle: "Meetings", action: #selector(menuMeetings), keyEquivalent: "e").target = self
-        windowItem.submenu = window
-        NSApp.mainMenu = main
-    }
-
-    @objc private func showAbout() {
+    private func showAbout() {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"
         let alert = NSAlert()
         alert.messageText = "Dayline \(version) (\(build))"
         alert.informativeText = "A workday coach that gets you out of the chair.\n\nLocal-first. Calendar and idle signals stay on this Mac. Nothing is sent anywhere without your choice."
         alert.addButton(withTitle: "OK")
-        alert.addButton(withTitle: "Save diagnostics…")
+        alert.addButton(withTitle: "Save Diagnostics…")
         NSApp.activate(ignoringOtherApps: true)
         if alert.runModal() == .alertSecondButtonReturn {
             model.exportDiagnostics()
         }
     }
-
-    @objc private func menuSettings() { show(.settings) }
-    @objc private func menuJournal() { show(.journal) }
-    @objc private func menuPlan() { show(.plan) }
-    @objc private func menuSummaries() { show(.summaries) }
-    @objc private func menuMeetings() { show(.meetings) }
 
     // MARK: - Model wiring
 

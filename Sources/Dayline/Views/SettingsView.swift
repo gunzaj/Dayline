@@ -95,19 +95,19 @@ struct SettingsView: View {
         }
         .alert("Load the sample year?", isPresented: $ui.confirmSeedDemo) {
             Button("Cancel", role: .cancel) {}
-            Button("Load sample year") { model.seedDemoData() }
+            Button("Load Sample Year") { model.seedDemoData() }
         } message: {
             Text("Your own data is saved first and comes back when you clear the samples. The app will show sample data until then.")
         }
         .alert("Clear sample data?", isPresented: $ui.confirmClearDemo) {
             Button("Cancel", role: .cancel) {}
-            Button("Clear samples", role: .destructive) { model.clearData() }
+            Button("Clear Samples", role: .destructive) { model.clearData() }
         } message: {
             Text("Your own data, parked when the samples were loaded, is restored. If that backup is missing, Dayline leaves everything in place rather than risk deleting real records.")
         }
         .alert("Restore the last backup?", isPresented: $ui.confirmRestoreBackup) {
             Button("Cancel", role: .cancel) {}
-            Button("Restore backup", role: .destructive) { model.restoreBackup() }
+            Button("Restore Backup", role: .destructive) { model.restoreBackup() }
         } message: {
             Text("This replaces everything currently in Dayline with the most recent daily backup. It cannot be undone.")
         }
@@ -135,7 +135,7 @@ struct SettingsView: View {
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(DL.accentText)
                         .frame(width: 16)
-                    Text("Today's plan")
+                    Text("Today's Plan")
                         .font(.system(size: 12.5))
                         .foregroundStyle(DL.ink)
                     Spacer()
@@ -434,7 +434,7 @@ struct SettingsView: View {
                                 Divider()
                             }
                             ForEach(model.settings.micIgnoreBundleIDs, id: \.self) { id in
-                                Button("Stop ignoring \(MeetingDetection.appName(for: id) ?? id)") {
+                                Button("Stop Ignoring \(MeetingDetection.appName(for: id) ?? id)") {
                                     model.updateSettings { $0.micIgnoreBundleIDs.removeAll { $0 == id } }
                                 }
                             }
@@ -700,9 +700,9 @@ struct SettingsView: View {
                         .foregroundStyle(DL.muted)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack {
-                        Button("Request access") { model.requestCalendarAccess() }
+                        Button("Request Access") { model.requestCalendarAccess() }
                             .buttonStyle(PrimaryButtonStyle())
-                        Button("Refresh now") { model.refreshCalendar(force: true) }
+                        Button("Refresh Now") { model.refreshCalendar(force: true) }
                             .buttonStyle(SecondaryButtonStyle())
                         if let error = model.calendarService.lastError {
                             Text(error).font(.system(size: 10.5)).foregroundStyle(DL.critText)
@@ -953,7 +953,7 @@ struct SettingsView: View {
                     .padding(.vertical, 3)
                 }
                 HStack {
-                    Menu("Add rule") {
+                    Menu("Add Rule") {
                         ForEach(StandingRuleKind.allCases) { kind in
                             Button(kind.title) {
                                 model.updateSettings { $0.standingRules.append(StandingRule(kind: kind)) }
@@ -986,12 +986,12 @@ struct SettingsView: View {
                         Text(model.settings.garmin.email.isEmpty ? "Signed in." : "Signed in as \(model.settings.garmin.email).")
                             .font(.system(size: 12))
                         HStack {
-                            Button(model.garminBusy ? "Syncing…" : "Sync now") {
+                            Button(model.garminBusy ? "Syncing…" : "Sync Now") {
                                 model.syncGarminIfPossible(force: true)
                             }
                             .buttonStyle(PrimaryButtonStyle())
                             .disabled(model.garminBusy)
-                            Button("Sign out") { model.disconnectGarmin() }
+                            Button("Sign Out") { model.disconnectGarmin() }
                                 .buttonStyle(SecondaryButtonStyle())
                             Spacer()
                             if let last = model.settings.garmin.lastLoginAt {
@@ -1017,7 +1017,7 @@ struct SettingsView: View {
                                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
                                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
                                 .frame(width: 170)
-                            Button(model.garminBusy ? "Signing in…" : "Connect") {
+                            Button(model.garminBusy ? "Signing In…" : "Connect") {
                                 model.connectGarmin(email: ui.garminEmail, password: ui.garminPassword)
                             }
                             .buttonStyle(PrimaryButtonStyle())
@@ -1175,7 +1175,7 @@ struct SettingsView: View {
                         }
                     }
                     HStack(spacing: 8) {
-                        Button(model.aiBusy ? "Testing…" : "Test connection") {
+                        Button(model.aiBusy ? "Testing…" : "Test Connection") {
                             guard model.saveAPIKey(ui.apiKeyDraft) else {
                                 ui.aiTestResult = model.aiError ?? "Could not save the key."
                                 ui.aiTestFailed = true

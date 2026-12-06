@@ -26,7 +26,7 @@ struct StartActivityMenu: View {
             HStack(spacing: 6) {
                 Image(systemName: "plus.circle")
                     .font(.system(size: 12, weight: .semibold))
-                Text("Start activity")
+                Text("Start Activity")
                     .font(.system(size: 13, weight: .semibold))
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9.5, weight: .bold))
@@ -59,7 +59,7 @@ struct StartActivityMenu: View {
                     }
                 }
                 Divider()
-                Button("Custom minutes…") {
+                Button("Custom Minutes…") {
                     model.openActivityPicker(exerciseID: exercise.id)
                 }
             }

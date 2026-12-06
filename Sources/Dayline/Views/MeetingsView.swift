@@ -200,7 +200,7 @@ struct MeetingsView: View {
             HStack {
                 Eyebrow(text: "Where to get the time back")
                 Spacer()
-                Button("Copy list") {
+                Button("Copy List") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(trim.text(), forType: .string)
                     model.toast = "Copied the list for next week."

@@ -37,13 +37,13 @@ struct NoticeCardView: View {
                 .foregroundStyle(DL.muted)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
-                Button("Start day") { model.confirmDayStart() }
+                Button("Start Day") { model.confirmDayStart() }
                     .buttonStyle(PrimaryButtonStyle())
-                Button("Not yet") { model.snoozeDayStart() }
+                Button("Not Yet") { model.snoozeDayStart() }
                     .buttonStyle(SecondaryButtonStyle())
                     .help("Asks again in 30 minutes.")
                 Spacer(minLength: 0)
-                Button("Day off") { model.declineDayStart() }
+                Button("Day Off") { model.declineDayStart() }
                     .buttonStyle(LinkButtonStyle())
                     .help("No prompts today.")
             }
@@ -66,7 +66,7 @@ struct NoticeCardView: View {
                 .foregroundStyle(DL.muted)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
-                Button("Open plan") { model.openPlanFromNotice() }
+                Button("Open Plan") { model.openPlanFromNotice() }
                     .buttonStyle(PrimaryButtonStyle())
                 Button("Dismiss") { model.planReadyNotice = nil }
                     .buttonStyle(SecondaryButtonStyle())

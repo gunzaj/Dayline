@@ -75,7 +75,7 @@ struct PopoverView: View {
                     .foregroundStyle(DL.muted)
             }
             Spacer()
-            Button("Today's plan") { model.openPlan() }
+            Button("Today's Plan") { model.openPlan() }
                 .buttonStyle(LinkButtonStyle())
         }
     }
@@ -122,9 +122,9 @@ struct PopoverView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(DL.accentText)
                 HStack {
-                    Button("Start day") { model.startDay() }
+                    Button("Start Day") { model.startDay() }
                         .buttonStyle(PrimaryButtonStyle())
-                    Button("Off today") { model.toggleOffToday() }
+                    Button("Take Today Off") { model.toggleOffToday() }
                         .buttonStyle(SecondaryButtonStyle())
                 }
             }
@@ -143,7 +143,7 @@ struct PopoverView: View {
                     .foregroundStyle(DL.calmText)
                 HStack {
                     if !model.todayMetrics.hasReflection {
-                        Button("Reflect now") { model.openReflection() }
+                        Button("Reflect Now") { model.openReflection() }
                             .buttonStyle(PrimaryButtonStyle())
                     }
                     Button("Summaries") { model.openSummaries(tab: .day) }
@@ -182,9 +182,9 @@ struct PopoverView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 HStack(spacing: 8) {
-                    Button("Start") { model.startBreakNow() }
+                    Button("Start Break") { model.startBreakNow() }
                         .buttonStyle(PrimaryButtonStyle())
-                    Button("Snooze \(model.settings.snoozeMinutes) min") { model.snoozeBreak() }
+                    Button("Snooze \(model.settings.snoozeMinutes) Minutes") { model.snoozeBreak() }
                         .buttonStyle(SecondaryButtonStyle())
                         .disabled(decision.snoozesLeft == 0)
                     Menu {
@@ -204,7 +204,7 @@ struct PopoverView: View {
                 }
                 if showOnDemand {
                     HStack(spacing: 8) {
-                        Button(model.planBusy ? "Asking…" : "Pick something else") {
+                        Button(model.planBusy ? "Asking…" : "Pick Something Else") {
                             model.pickSomethingElse()
                         }
                         .buttonStyle(LinkButtonStyle())
@@ -238,9 +238,9 @@ struct PopoverView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(DL.calmText)
                 HStack {
-                    Button("End focus") { model.clearFocus() }
+                    Button("End Focus") { model.clearFocus() }
                         .buttonStyle(SecondaryButtonStyle())
-                    Button("Start a break") { model.startBreakNow() }
+                    Button("Start Break") { model.startBreakNow() }
                         .buttonStyle(LinkButtonStyle())
                 }
             }
@@ -263,12 +263,12 @@ struct PopoverView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(DL.calmText)
                 if decision.waitingForMeeting == nil, let app = model.media.ignorableMicrophoneApp {
-                    Button("Don't pause for \(app.name)") { model.ignoreMicrophoneApp(app.bundleID) }
+                    Button("Don't Pause for \(app.name)") { model.ignoreMicrophoneApp(app.bundleID) }
                         .buttonStyle(SecondaryButtonStyle())
                         .help("For dictation and other apps that keep the microphone open. Undo it in Settings.")
                 }
                 if model.endableMeeting != nil {
-                    Button("Meeting ended") { model.endMeetingNow() }
+                    Button("Meeting Ended") { model.endMeetingNow() }
                         .buttonStyle(SecondaryButtonStyle())
                         .help("The meeting finished early. Stop waiting for its calendar end.")
                 }
@@ -304,11 +304,11 @@ struct PopoverView: View {
                 }
                 HStack(spacing: 8) {
                     if model.secondsUntilDue != nil {
-                        Button("Start early") { model.startBreakNow() }
+                        Button("Start Early") { model.startBreakNow() }
                             .buttonStyle(SecondaryButtonStyle())
                     }
                     if showOnDemand, model.today?.start != nil, model.today?.end == nil {
-                        Button(model.planBusy ? "Asking…" : "What should I do now") {
+                        Button(model.planBusy ? "Asking…" : "What Should I Do Now") {
                             model.askForBreakAdvice()
                         }
                         .buttonStyle(LinkButtonStyle())
@@ -371,14 +371,14 @@ struct PopoverView: View {
             // only from the session window.
             HStack(spacing: 8) {
                 if model.sessionBelongsToCurrentMeeting {
-                    Button("Meeting ended") { model.endMeetingNow() }
+                    Button("Meeting Ended") { model.endMeetingNow() }
                         .buttonStyle(PrimaryButtonStyle())
                         .help("Ends the meeting and this session now. The time so far is counted.")
-                    Button("End now") { model.endSession() }
+                    Button("End Now") { model.endSession() }
                         .buttonStyle(SecondaryButtonStyle())
                         .help("Ends only this session. The time so far is counted.")
                 } else {
-                    Button("End now") { model.endSession() }
+                    Button("End Now") { model.endSession() }
                         .buttonStyle(PrimaryButtonStyle())
                         .help("Ends this session. The time so far is counted.")
                 }
@@ -391,9 +391,9 @@ struct PopoverView: View {
                 }
             }
             HStack(spacing: 8) {
-                Button("Open session") { model.requestWindow?(.session) }
+                Button("Open Session") { model.requestWindow?(.session) }
                     .buttonStyle(SecondaryButtonStyle())
-                Button("Stop, no credit") { model.abandonSession() }
+                Button("Stop Without Credit") { model.abandonSession() }
                     .buttonStyle(DestructiveButtonStyle())
             }
         }
@@ -428,9 +428,9 @@ struct PopoverView: View {
                 .foregroundStyle(DL.warnSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
-                Button("Count it") { model.confirmPending(done: true) }
+                Button("Count It") { model.confirmPending(done: true) }
                     .buttonStyle(PrimaryButtonStyle())
-                Button("Don't count") { model.confirmPending(done: false) }
+                Button("Don't Count") { model.confirmPending(done: false) }
                     .buttonStyle(SecondaryButtonStyle())
                 Button("Later") { model.deferConfirmation() }
                     .buttonStyle(LinkButtonStyle())
@@ -489,9 +489,9 @@ struct PopoverView: View {
                 .foregroundStyle(DL.calmText)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
-                Button("End day") { model.endDayFromPrompt() }
+                Button("End Day…") { model.endDayFromPrompt() }
                     .buttonStyle(PrimaryButtonStyle())
-                Button("Keep working \(model.settings.extendWorkMinutes) min") {
+                Button("Keep Working \(model.settings.extendWorkMinutes) min") {
                     model.extendDaysWork()
                 }
                 .buttonStyle(SecondaryButtonStyle())
@@ -517,7 +517,7 @@ struct PopoverView: View {
                     .foregroundStyle(DL.accentText)
             }
             Spacer()
-            Button("Start lunch") { model.startLunchNow() }
+            Button("Start Lunch") { model.startLunchNow() }
                 .buttonStyle(LinkButtonStyle())
             Button("Later") {
                 model.lunchReminder = false
@@ -784,10 +784,10 @@ struct PopoverView: View {
             }
             Spacer()
             Menu {
-                Button("Take it at the desk") { model.takeStandingCall(as: .desk) }
-                Button("Take it on the walking pad") { model.takeStandingCall(as: .pad) }
+                Button("Take It at the Desk") { model.takeStandingCall(as: .desk) }
+                Button("Take It on the Walking Pad") { model.takeStandingCall(as: .pad) }
                 Divider()
-                Button("Not this one") { model.dismissStandingCall() }
+                Button("Not This One") { model.dismissStandingCall() }
             } label: {
                 Image(systemName: "ellipsis.circle")
                     .font(.system(size: 12))
@@ -798,7 +798,7 @@ struct PopoverView: View {
             .fixedSize()
             .help("Choose where to take it, or hide this occurrence")
             .accessibilityLabel("Standing call options")
-            Button(active ? (suggestion.target == .pad ? "I'm walking" : "I'm standing") : "Start standing") {
+            Button(active ? (suggestion.target == .pad ? "I'm Walking" : "I'm Standing") : "Start Standing") {
                 model.takeStandingCall()
             }
             .buttonStyle(LinkButtonStyle())
@@ -819,36 +819,13 @@ struct PopoverView: View {
                model.session == nil, model.pendingConfirmation == nil {
                 StartActivityMenu()
             }
-            Button("Journal entry") { model.openJournal() }
+            Button("New Entry…") { model.openJournal() }
                 .buttonStyle(SecondaryButtonStyle())
-            Button("Check in") { model.openCheckIn() }
+            Button("Check In…") { model.openCheckIn() }
                 .buttonStyle(SecondaryButtonStyle())
             Spacer()
         }
     }
-
-    private var focusOptions: [(Int, String)] {
-        let configured = model.settings.focusLengths.filter { $0 > 0 }.sorted()
-        let lengths = configured.isEmpty ? [60, 120] : configured
-        return [(0, "Off")] + lengths.map { minutes in
-            (minutes, minutes % 60 == 0 ? "\(minutes / 60) h" : "\(minutes) min")
-        }
-    }
-
-    private var focusSelection: Int {
-        guard model.isFocusActive else { return 0 }
-        if let minutes = model.today?.focusMinutes,
-           focusOptions.contains(where: { $0.0 == minutes }) {
-            return minutes
-        }
-        // State written before focusMinutes existed: infer the nearest option
-        // from the time left rather than showing "Off" during a focus block.
-        guard let until = model.decision.focusUntil else { return 0 }
-        let remaining = Int(until.timeIntervalSince(model.now) / 60)
-        return focusOptions.dropFirst()
-            .min { abs($0.0 - remaining) < abs($1.0 - remaining) }?.0 ?? 0
-    }
-
 
     /// A transient message with its own row. In the footer it competed with
     /// the navigation links for width and lost, so longer messages were cut
@@ -893,10 +870,10 @@ struct PopoverView: View {
             // the current-break card for the top of the popover.
             HStack(spacing: 10) {
                 Menu {
-                    ForEach(focusOptions, id: \.0) { option in
-                        Button(option.1) {
-                            if option.0 == 0 { model.clearFocus() }
-                            else { model.setFocus(minutes: option.0) }
+                    ForEach(model.focusOptions) { option in
+                        Button(option.title) {
+                            if option.minutes == 0 { model.clearFocus() }
+                            else { model.setFocus(minutes: option.minutes) }
                         }
                     }
                 } label: {
@@ -914,7 +891,7 @@ struct PopoverView: View {
                 .help("Focus mode hides break prompts for a set time")
                 .accessibilityLabel("Focus mode, \(focusLabel)")
 
-                Button(model.today?.isOff == true ? "Back on today" : "Off today") {
+                Button(model.today?.isOff == true ? "Back On Today" : "Take Today Off") {
                     model.toggleOffToday()
                 }
                 .buttonStyle(LinkButtonStyle())
@@ -944,9 +921,9 @@ struct PopoverView: View {
     }
 
     private var focusLabel: String {
-        let selection = focusSelection
+        let selection = model.focusSelection
         guard selection != 0 else { return "Focus off" }
-        return focusOptions.first { $0.0 == selection }?.1 ?? "Focus"
+        return model.focusOptions.first { $0.minutes == selection }?.title ?? "Focus"
     }
 
     private func cardBackground(_ fill: Color, _ border: Color) -> some View {

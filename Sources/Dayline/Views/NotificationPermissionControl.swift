@@ -20,7 +20,7 @@ struct NotificationPermissionControl: View {
                 }
                 .buttonStyle(SecondaryButtonStyle())
             } else {
-                Button("Allow notifications", action: request)
+                Button("Allow Notifications", action: request)
                     .buttonStyle(SecondaryButtonStyle())
             }
             if let message = message {

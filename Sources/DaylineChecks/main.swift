@@ -4024,6 +4024,61 @@ check(cutOffAlwaysResult.error.contains("cut off by the token limit"),
       "a plan cut off twice still reports why", cutOffAlwaysResult.error)
 equal(cutOffAlways.requests.count, 2, "and is not asked for a third time")
 
+// MARK: - Design improvements
+
+// Shortcuts. Dayline once used ⌘P, ⌘E, ⌘J and ⌘Y for its own windows, which
+// broke Print and the Find commands in every text field.
+check(ShortcutTable.duplicates().isEmpty, "no two menu commands share a shortcut",
+      ShortcutTable.duplicates().joined(separator: "; "))
+check(ShortcutTable.reservedClashes().isEmpty, "no menu command takes over a standard macOS shortcut",
+      ShortcutTable.reservedClashes().joined(separator: "; "))
+for key in ["p", "e", "j", "y", "f", "g", "n"] {
+    check(ShortcutTable.reserved.contains { $0.shortcut == KeyShortcut(key) },
+          "⌘\(key.uppercased()) is reserved for its standard meaning")
+    check(!ShortcutTable.entries.contains { $0.shortcut == KeyShortcut(key) },
+          "nothing in the menu bar uses ⌘\(key.uppercased())")
+}
+equal(Set(ShortcutTable.entries.map(\.command)).count, ShortcutTable.entries.count,
+      "a menu command has one shortcut, not two")
+let clashingTable: [(command: MenuCommand, shortcut: KeyShortcut)] = [
+    (.showPlan, KeyShortcut("p")), (.showSummaries, KeyShortcut("y")), (.showMeetings, KeyShortcut("y")),
+]
+equal(ShortcutTable.reservedClashes(in: clashingTable).count, 3,
+      "the old ⌘P and ⌘Y window shortcuts are reported as clashes")
+equal(ShortcutTable.duplicates(in: clashingTable).count, 1, "a shared key is reported once")
+equal(ShortcutTable.shortcut(for: .checkIn)?.display, "⇧⌘K", "Check In is ⇧⌘K")
+equal(ShortcutTable.shortcut(for: .toggleSidebar)?.display, "⌃⌘S", "Hide Sidebar is ⌃⌘S")
+equal(ShortcutTable.shortcut(for: .hideOthers)?.display, "⌥⌘H", "modifiers are written in macOS order")
+equal(ShortcutTable.shortcut(for: .redo)?.display, "⇧⌘Z", "Redo is ⇧⌘Z")
+equal([MenuCommand.showOverview, .showPlan, .showActivities, .showJournal, .showSummaries, .showMeetings]
+        .map { ShortcutTable.shortcut(for: $0)?.display ?? "" },
+      ["⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘6"], "the sections are ⌘1 to ⌘6 in sidebar order")
+// The global hotkeys are shown in the Break menu but never bound there. A
+// default that matched an in-app shortcut would still fire two actions.
+check(ShortcutTable.command(collidingWith: HotkeySetting()) == nil,
+      "the default journal hotkey is not an in-app shortcut")
+check(ShortcutTable.command(collidingWith: .breakDefault) == nil,
+      "the default break hotkey is not an in-app shortcut")
+var hotkeyOnCheckIn = HotkeySetting()
+hotkeyOnCheckIn.display = "⇧⌘K"
+equal(ShortcutTable.command(collidingWith: hotkeyOnCheckIn), .checkIn,
+      "a hotkey moved onto an in-app shortcut is caught")
+
+// Focus menus. The popover footer and Day › Focus read one list.
+equal(FocusOptions.options(lengths: []).map(\.title), ["Off", "1 h", "2 h"],
+      "focus falls back to one and two hours")
+equal(FocusOptions.options(lengths: [90, 0, 25, -5]).map(\.title), ["Off", "25 min", "90 min"],
+      "focus lengths are sorted and unusable ones dropped")
+let focusChoices = FocusOptions.options(lengths: [30, 60, 120])
+equal(FocusOptions.selection(active: false, storedMinutes: 60, remainingMinutes: 40, options: focusChoices), 0,
+      "no focus block means Off is checked")
+equal(FocusOptions.selection(active: true, storedMinutes: 60, remainingMinutes: 12, options: focusChoices), 60,
+      "the length a focus block started with stays checked as it runs down")
+equal(FocusOptions.selection(active: true, storedMinutes: nil, remainingMinutes: 100, options: focusChoices), 120,
+      "a block without a stored length checks the nearest option")
+equal(FocusOptions.selection(active: true, storedMinutes: 45, remainingMinutes: 20, options: focusChoices), 30,
+      "a stored length that is no longer offered falls back to the nearest")
+
 // MARK: - Result
 
 print("Ran \(checks) checks.")

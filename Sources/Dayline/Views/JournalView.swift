@@ -110,7 +110,7 @@ struct JournalView: View {
     private var sidebar: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 3) {
-                Button("New entry") {
+                Button("New Entry") {
                     ui.selectedDay = DayKey.make(model.now)
                 }
                 .buttonStyle(LinkButtonStyle())
@@ -241,7 +241,7 @@ struct JournalView: View {
                 }
                 .buttonStyle(SecondaryButtonStyle())
                 .disabled(ui.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                Button("Save entry") {
+                Button("Save Entry") {
                     let tagList = ui.tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
                     model.addJournalEntry(text: ui.draft, tags: tagList, at: model.now)
                     ui.draft = ""
@@ -347,7 +347,7 @@ struct JournalView: View {
                     .foregroundStyle(DL.muted)
             }
         } else if model.settings.ai.reflectionParagraph, model.reflectionParagraphEntryID == nil {
-            Button("Write an AI reflection for this day") {
+            Button("Write an AI Reflection for This Day") {
                 model.writeReflectionParagraph(entryID: entry.id, dayKey: entry.dayKey,
                                                manual: true)
             }

@@ -13,8 +13,10 @@ struct MainWindowView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            sidebar
-                .frame(width: 210)
+            if model.sidebarVisible {
+                sidebar
+                    .frame(width: 210)
+            }
             Group {
                 switch model.mainSection {
                 case .overview: OverviewView()
@@ -156,34 +158,34 @@ struct OverviewView: View {
             HStack(spacing: 10) {
                 switch model.decision.phase {
                 case .notStarted, .beforeHours:
-                    Button("Start day") { model.startDay() }
+                    Button("Start Day") { model.startDay() }
                         .buttonStyle(PrimaryButtonStyle())
                 case .active:
-                    Button(model.decision.isDue ? "Start break" : "Start a break now") { model.startBreakNow() }
+                    Button("Start Break") { model.startBreakNow() }
                         .buttonStyle(PrimaryButtonStyle())
                     StartActivityMenu()
                         .accessibilityIdentifier("overview.startActivity")
-                    Button("End day") { model.endDay() }
+                    Button("End Day…") { model.endDay() }
                         .buttonStyle(SecondaryButtonStyle())
                 case .inBreak:
-                    Button("Open session") { model.requestWindow?(.session) }
+                    Button("Open Session") { model.requestWindow?(.session) }
                         .buttonStyle(PrimaryButtonStyle())
                 case .ended, .afterHours:
                     if !metrics.hasReflection {
-                        Button("Reflect now") { model.openReflection(dayKey: todayKey) }
+                        Button("Reflect Now") { model.openReflection(dayKey: todayKey) }
                             .buttonStyle(PrimaryButtonStyle())
                     }
                 case .dayOff:
-                    Button("Back on today") { model.toggleOffToday() }
+                    Button("Back On Today") { model.toggleOffToday() }
                         .buttonStyle(SecondaryButtonStyle())
                 }
-                Button("Check in") { model.openCheckIn() }
+                Button("Check In…") { model.openCheckIn() }
                     .buttonStyle(SecondaryButtonStyle())
-                Button("New journal entry") { model.openJournal() }
+                Button("New Journal Entry…") { model.openJournal() }
                     .buttonStyle(SecondaryButtonStyle())
                 Spacer()
                 if let pending = model.pendingWrapUpDay {
-                    Button("Wrap up \(Fmt.weekdayLong.string(from: DayKey.date(from: pending) ?? model.now))") {
+                    Button("Wrap Up \(Fmt.weekdayLong.string(from: DayKey.date(from: pending) ?? model.now))") {
                         model.openReflection(dayKey: pending)
                     }
                     .buttonStyle(LinkButtonStyle())
@@ -205,7 +207,7 @@ struct OverviewView: View {
                     .foregroundStyle(DL.muted)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
-                Button("Open plan") { model.openPlan() }
+                Button("Open Plan") { model.openPlan() }
                     .buttonStyle(LinkButtonStyle())
                     .fixedSize()
             }
@@ -252,7 +254,7 @@ struct OverviewView: View {
                 HStack {
                     Eyebrow(text: "Activity targets")
                     Spacer()
-                    Button(progress.isEmpty ? "Set targets" : "Edit") {
+                    Button(progress.isEmpty ? "Set Targets" : "Edit") {
                         model.openSettings(tab: .breaks)
                     }
                     .buttonStyle(LinkButtonStyle())

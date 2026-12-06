@@ -43,9 +43,9 @@ struct BreakOverlayView: View {
                         .frame(maxWidth: 400)
                 }
                 HStack(spacing: 10) {
-                    Button("Start \(breakLength)") { model.startBreakNow() }
+                    Button("Start Break") { model.startBreakNow() }
                         .buttonStyle(PrimaryButtonStyle())
-                    Button("Snooze \(model.settings.snoozeMinutes) min") { model.snoozeBreak() }
+                    Button("Snooze \(model.settings.snoozeMinutes) Minutes") { model.snoozeBreak() }
                         .buttonStyle(SecondaryButtonStyle())
                         .disabled(model.decision.snoozesLeft == 0)
                     Menu {

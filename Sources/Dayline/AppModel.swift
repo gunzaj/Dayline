@@ -63,6 +63,8 @@ final class AppModel: ObservableObject {
     @Published var summaryTab: SummaryTab = .day
     @Published var settingsTab: SettingsTab = .schedule
     @Published var mainSection: MainSection = .overview
+    /// The main window's sidebar. View › Hide Sidebar and the toolbar toggle it.
+    @Published var sidebarVisible = true
     /// Set when an activity is picked without a preset length.
     @Published var activityDraft: ActivityStartDraft?
     /// The day shown in the activity editor.
@@ -2293,6 +2295,20 @@ extension AppModel {
         updateDay(day)
         save()
         recomputeDecision()
+    }
+
+    /// "Off" and the configured lengths. The popover and Day › Focus share it.
+    var focusOptions: [FocusOptions.Option] {
+        FocusOptions.options(lengths: settings.focusLengths)
+    }
+
+    /// The option that is current, 0 for off.
+    var focusSelection: Int {
+        FocusOptions.selection(
+            active: isFocusActive,
+            storedMinutes: today?.focusMinutes,
+            remainingMinutes: decision.focusUntil.map { Int($0.timeIntervalSince(now) / 60) },
+            options: focusOptions)
     }
 }
 

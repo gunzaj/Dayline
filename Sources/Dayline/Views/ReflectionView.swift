@@ -294,7 +294,7 @@ struct ReflectionView: View {
                 .font(.system(size: 11))
             Button("Later") { close() }
                 .buttonStyle(SecondaryButtonStyle())
-            Button("Save reflection") {
+            Button("Save Reflection") {
                 guard let selection = ui.selection else { return }
                 let promptAnswers = zip(ui.prompts, ui.answers).map { PromptAnswer(prompt: $0.0, answer: $0.1) }
                 model.saveReflection(dayKey: dayKey, selection: selection,

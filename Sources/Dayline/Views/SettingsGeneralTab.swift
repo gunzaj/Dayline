@@ -88,11 +88,11 @@ extension SettingsView {
                         .font(.system(size: 11.5))
                         .foregroundStyle(DL.muted)
                     HStack(spacing: 8) {
-                        Button("Back up now") { model.backupNow() }
+                        Button("Back Up Now") { model.backupNow() }
                             .buttonStyle(SecondaryButtonStyle())
-                        Button("Restore backup…") { ui.confirmRestoreBackup = true }
+                        Button("Restore Backup…") { ui.confirmRestoreBackup = true }
                             .buttonStyle(SecondaryButtonStyle())
-                        Button("Save diagnostics…") { model.exportDiagnostics() }
+                        Button("Save Diagnostics…") { model.exportDiagnostics() }
                             .buttonStyle(SecondaryButtonStyle())
                         Spacer()
                     }
@@ -108,9 +108,9 @@ extension SettingsView {
                         .font(.system(size: 11.5))
                         .foregroundStyle(DL.muted)
                     HStack(spacing: 8) {
-                        Button("Export journal…") { model.exportJournal() }
+                        Button("Export Journal…") { model.exportJournal() }
                             .buttonStyle(SecondaryButtonStyle())
-                        Button("Reveal data folder") {
+                        Button("Reveal Data Folder") {
                             NSWorkspace.shared.activateFileViewerSelecting([model.store.directory])
                         }
                         .buttonStyle(SecondaryButtonStyle())
@@ -118,9 +118,9 @@ extension SettingsView {
                     }
                     Divider().overlay(DL.line)
                     HStack(spacing: 8) {
-                        Button("Load sample year") { ui.confirmSeedDemo = true }
+                        Button("Load Sample Year") { ui.confirmSeedDemo = true }
                             .buttonStyle(SecondaryButtonStyle())
-                        Button("Clear sample data") { ui.confirmClearDemo = true }
+                        Button("Clear Sample Data") { ui.confirmClearDemo = true }
                             .buttonStyle(SecondaryButtonStyle())
                             .disabled(!model.settings.showDemoData)
                         Spacer()

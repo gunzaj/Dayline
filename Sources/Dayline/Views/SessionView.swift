@@ -191,7 +191,7 @@ struct SessionView: View {
                     .buttonStyle(SecondaryButtonStyle())
                     .accessibilityIdentifier("session.extend")
                 Spacer()
-                Button("Stop, no credit") { model.abandonSession() }
+                Button("Stop Without Credit") { model.abandonSession() }
                     .buttonStyle(GhostDestructiveButtonStyle())
                     .accessibilityIdentifier("session.abandon")
             }
@@ -202,7 +202,7 @@ struct SessionView: View {
                     .foregroundStyle(DL.muted)
                 Spacer()
                 if model.sessionBelongsToCurrentMeeting {
-                    Button("Meeting ended") { model.endMeetingNow() }
+                    Button("Meeting Ended") { model.endMeetingNow() }
                         .buttonStyle(SecondaryButtonStyle())
                         .accessibilityIdentifier("session.meetingEnded")
                 }
@@ -277,13 +277,13 @@ struct SessionView: View {
                 .font(.system(size: 12))
                 .foregroundStyle(DL.muted)
             HStack(spacing: 10) {
-                Button("Count it") { model.confirmPending(done: true) }
+                Button("Count It") { model.confirmPending(done: true) }
                     .buttonStyle(PrimaryButtonStyle())
                     .accessibilityIdentifier("confirmation.count")
-                Button("Don't count") { model.confirmPending(done: false) }
+                Button("Don't Count") { model.confirmPending(done: false) }
                     .buttonStyle(SecondaryButtonStyle())
                     .accessibilityIdentifier("confirmation.discard")
-                Button("Decide later") {
+                Button("Decide Later") {
                     model.deferConfirmation()
                     model.closeSessionWindow()
                 }
@@ -338,7 +338,7 @@ struct SessionView: View {
             Meter(progress: Double(ui.reps) / Double(max(1, target)), tint: ui.reps >= target ? DL.calm : DL.accent, height: 8)
                 .frame(width: 260)
             HStack(spacing: 10) {
-                Button("＋ One rep") {
+                Button("＋ One Rep") {
                     if ui.reps < target { ui.reps += 1 }
                     if ui.reps % 3 == 0 { SoundPlayer.tick(enabled: model.settings.sounds) }
                 }
@@ -505,7 +505,7 @@ struct SessionView: View {
                 }
                 .buttonStyle(SecondaryButtonStyle())
                 .disabled(resting)
-                Button(resting ? "Skip rest" : (ui.reps >= target ? "Finish set" : "Rest \(rest) s")) {
+                Button(resting ? "Skip Rest" : (ui.reps >= target ? "Finish Set" : "Rest \(rest) s")) {
                     if resting {
                         ui.restUntil = nil
                     } else if ui.reps >= target {

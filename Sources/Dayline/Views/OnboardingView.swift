@@ -94,7 +94,7 @@ struct OnboardingView: View {
                     .foregroundStyle(DL.calmText)
                     .accessibilityElement(children: .combine)
                 } else {
-                    Button("Allow calendar") { model.requestCalendarAccess() }
+                    Button("Allow Calendar") { model.requestCalendarAccess() }
                         .buttonStyle(SecondaryButtonStyle())
                 }
             }
@@ -217,7 +217,7 @@ struct OnboardingView: View {
             Text("Changes save as you go and can be changed later in Settings.")
                 .font(.system(size: 11.5))
                 .foregroundStyle(DL.faint)
-            Button(step >= 2 ? "Start using Dayline" : "Continue") {
+            Button(step >= 2 ? "Start Using Dayline" : "Continue") {
                 model.advanceOnboarding()
             }
             .buttonStyle(PrimaryButtonStyle())

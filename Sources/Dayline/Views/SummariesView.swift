@@ -327,7 +327,7 @@ struct SummariesView: View {
                 DatePicker("", selection: $ui.addStart, displayedComponents: [.hourAndMinute])
                     .labelsHidden()
                     .datePickerStyle(.compact)
-                Button("Add session") {
+                Button("Add Session") {
                     // The picker edits only the time; the date comes from the
                     // day being viewed, even if the editor was opened earlier.
                     let dayDate = DayKey.date(from: ui.dayKey) ?? model.now
@@ -427,10 +427,10 @@ struct SummariesView: View {
                     .disabled(ui.weekOffset >= 0)
                 Spacer()
                 if ui.weekOffset != 0 {
-                    Button("This week") { ui.weekOffset = 0 }
+                    Button("This Week") { ui.weekOffset = 0 }
                         .buttonStyle(LinkButtonStyle())
                 }
-                Button("Export journal") { model.exportJournal() }
+                Button("Export Journal") { model.exportJournal() }
                     .buttonStyle(SecondaryButtonStyle())
             }
 
@@ -502,7 +502,7 @@ struct SummariesView: View {
                 Eyebrow(text: "Activity mix")
                 Spacer()
                 if mix.targeted.isEmpty {
-                    Button("Set targets") { model.openSettings(tab: .breaks) }
+                    Button("Set Targets") { model.openSettings(tab: .breaks) }
                         .buttonStyle(LinkButtonStyle())
                 } else {
                     Text("\(mix.targeted.filter(\.isMet).count) of \(Fmt.count(mix.targeted.count, "target")) met")
@@ -932,7 +932,7 @@ struct SummariesView: View {
             detailRow("Stress", cell.stress.map(String.init) ?? "—")
             detailRow("Energy", cell.energy.map { "\($0) of 4" } ?? "—")
             Spacer(minLength: 0)
-            Button("Open day") { ui.dayKey = cell.dayKey; model.summaryTab = .day }
+            Button("Open Day") { ui.dayKey = cell.dayKey; model.summaryTab = .day }
                 .buttonStyle(LinkButtonStyle())
         }
         .padding(12)
@@ -972,7 +972,7 @@ struct SummariesView: View {
                             .font(.system(size: 11))
                             .foregroundStyle(DL.muted)
                             .fixedSize(horizontal: false, vertical: true)
-                        Button(model.aiBusy ? "Thinking…" : "Generate insight") {
+                        Button(model.aiBusy ? "Thinking…" : "Generate Insight") {
                             model.runInsights(period: problemPeriod)
                         }
                         .buttonStyle(PrimaryButtonStyle())

@@ -88,7 +88,7 @@ extension SettingsView {
                         }
                         .buttonStyle(SecondaryButtonStyle())
                         Spacer()
-                        Button("Restore defaults") {
+                        Button("Restore Defaults") {
                             model.updateSettings { $0.prompts = AppSettings.defaultPrompts }
                         }
                         .buttonStyle(LinkButtonStyle())

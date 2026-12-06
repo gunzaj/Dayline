@@ -84,11 +84,11 @@ extension SettingsView {
                 .labelsHidden()
                 .fixedSize()
                 .accessibilityLabel("\(option.title) target period")
-                removeButton("Remove the \(option.title) target") {
+                removeButton("Remove the \(option.title) Target") {
                     model.updateSettings { $0.removeActivityTarget(option.key) }
                 }
             } else {
-                Button("Set target") {
+                Button("Set Target") {
                     model.updateSettings { $0.setActivityTarget(option.suggestedTarget) }
                 }
                 .buttonStyle(LinkButtonStyle())
