@@ -40,13 +40,22 @@ struct MainWindowView: View {
                     Button {
                         model.openSettings()
                     } label: {
-                        Label("Settings", systemImage: "gearshape")
+                        // A plain button draws its icon in the text colour;
+                        // this one takes the sidebar tint like the rows above.
+                        Label {
+                            Text("Settings")
+                        } icon: {
+                            Image(systemName: "gearshape").foregroundStyle(.tint)
+                        }
                     }
                     .buttonStyle(.plain)
                     .help("Open Settings (⌘,)")
                 }
             }
             .listStyle(.sidebar)
+            // The app-wide tint is calm green, which means running and done.
+            // Sidebar icons carry the brand instead: Bitcoin orange.
+            .tint(DL.accentAction)
             .navigationSplitViewColumnWidth(min: 170, ideal: 200, max: 260)
         } detail: {
             Group {

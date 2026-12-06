@@ -192,6 +192,9 @@ Journal, Summaries and the plan are each reachable once from the popover.
 - Sidebar groups, in order: **Today** (Overview, Plan), **Log** (Activities,
   Journal), **Review** (Summaries, Meetings), then a Settings row that opens
   the Settings window.
+- Sidebar icons are Bitcoin orange (`accentAction`), Settings included. The
+  rest of the app keeps the calm green tint for switches and checkboxes,
+  where green reads as "on". The selected row keeps the system highlight.
 - The sidebar collapses from its toolbar button and from View › Hide Sidebar.
 - The toolbar shows the section as the title and the date as the subtitle,
   with Check In… and Start Break on the right.

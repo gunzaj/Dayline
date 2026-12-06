@@ -36,7 +36,9 @@
   Break one click away.
 - Settings is the last row of the sidebar, and also in the Dayline menu (⌘,)
   and behind the gear in the popover.
-- Start Day and every other primary button are Bitcoin orange (#F7931A).
+- Start Day, every other primary button and the sidebar icons are Bitcoin
+  orange (#F7931A). The icons were green, the colour Dayline keeps for
+  running and done.
 - A Help menu, with the search field macOS adds to it: type the name of any
   command to find it. Dayline Help (⌘?) opens the README.
 
