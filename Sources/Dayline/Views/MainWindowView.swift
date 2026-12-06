@@ -2,21 +2,42 @@ import AppKit
 import DaylineCore
 import SwiftUI
 
-/// The desktop window: a sidebar over everything Dayline knows, so the menu bar
-/// is a shortcut rather than the only way in.
+/// The desktop window: the system sidebar over everything Dayline knows, so
+/// the menu bar is a shortcut rather than the only way in.
+///
+/// `NavigationSplitView` brings the sidebar material, the collapse animation,
+/// the toolbar toggle and keyboard navigation with it. The window is still
+/// built by hand in `AppDelegate`; its hosting view passes the title and the
+/// toolbar declared here on to that window.
 struct MainWindowView: View {
     @EnvironmentObject private var model: AppModel
-    /// The clock publishes separately so this screen redraws every second
-    /// only when it shows live time, not on the model's 10-second tick.
-    @ObservedObject private var clock = AppModel.shared.clock
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// View > Hide Sidebar and the toolbar button drive the same flag.
+    private var columns: Binding<NavigationSplitViewVisibility> {
+        Binding(get: { model.sidebarVisible ? .all : .detailOnly },
+                set: { model.sidebarVisible = $0 != .detailOnly })
+    }
+
+    private var selection: Binding<MainSection?> {
+        Binding(get: { model.mainSection },
+                set: { if let section = $0 { model.mainSection = section } })
+    }
 
     var body: some View {
-        HStack(spacing: 0) {
-            if model.sidebarVisible {
-                sidebar
-                    .frame(width: 210)
+        NavigationSplitView(columnVisibility: columns) {
+            List(selection: selection) {
+                ForEach(MainSectionGroup.allCases) { group in
+                    Section(group.rawValue) {
+                        ForEach(group.sections) { section in
+                            Label(section.sidebarTitle, systemImage: section.symbol)
+                                .tag(section)
+                        }
+                    }
+                }
             }
+            .listStyle(.sidebar)
+            .navigationSplitViewColumnWidth(min: 170, ideal: 200, max: 260)
+        } detail: {
             Group {
                 switch model.mainSection {
                 case .overview: OverviewView()
@@ -33,68 +54,35 @@ struct MainWindowView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(DL.window)
         }
+        .navigationTitle(model.mainSection.rawValue)
+        .navigationSubtitle(model.now.formatted(.dateTime.weekday(.wide).day().month(.wide)))
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    model.openCheckIn()
+                } label: {
+                    Label("Check In…", systemImage: "heart.text.square")
+                }
+                .help("Note how you are doing")
+                Button {
+                    model.startBreakNow()
+                } label: {
+                    Label("Start Break", systemImage: "figure.walk")
+                }
+                .disabled(!canStartBreak)
+                .help(canStartBreak ? "Start the next break now" : "Start the day to take a break")
+            }
+        }
         .sheet(item: $model.activityDraft) { draft in
             ActivityStartSheet(draft: draft)
                 .environmentObject(model)
         }
     }
 
-    private var sidebar: some View {
-        VStack(alignment: .leading, spacing: Space.xxs) {
-            Text("Dayline")
-                .font(.dlCaption.weight(.semibold))
-                .foregroundStyle(DL.muted)
-                .padding(.horizontal, Space.sm)
-                .padding(.top, Space.md)
-                .padding(.bottom, Space.xs)
-            ForEach(MainSection.allCases) { section in
-                row(title: section.rawValue, symbol: section.symbol,
-                    active: model.mainSection == section) {
-                    model.mainSection = section
-                }
-            }
-            Spacer()
-            row(title: "Settings", symbol: "gearshape", active: false) {
-                model.openSettings(tab: model.settingsTab)
-            }
-            .padding(.bottom, Space.sm)
-        }
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(DL.sidebar)
-        .overlay(alignment: .trailing) {
-            Rectangle().fill(DL.line).frame(width: 1)
-        }
-    }
-
-    private func row(title: String, symbol: String, active: Bool,
-                     action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: Space.xs) {
-                Image(systemName: symbol)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(active ? DL.accentText : DL.muted)
-                    .frame(width: 16)
-                Text(title)
-                    .font(.dlBody.weight(active ? .semibold : .regular))
-                    .foregroundStyle(DL.ink)
-                Spacer()
-            }
-            .padding(.horizontal, Space.sm)
-            .frame(height: 32)
-            .background(
-                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
-                    .fill(active ? DL.accentSoft : Color.clear)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
-                    .strokeBorder(active ? DL.accentBorder : Color.clear, lineWidth: 1)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, Space.sm)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: active)
-        .accessibilityAddTraits(active ? .isSelected : [])
+    /// The same rule as Break > Start Break.
+    private var canStartBreak: Bool {
+        model.session == nil && model.pendingConfirmation == nil
+            && model.today?.start != nil && model.today?.end == nil
     }
 }
 

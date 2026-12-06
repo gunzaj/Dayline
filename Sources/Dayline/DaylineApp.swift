@@ -532,7 +532,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             window = makeWindow(title: "Dayline", size: NSSize(width: 1240, height: 820), route: route)
             window.minSize = NSSize(width: 960, height: 600)
             window.setFrameAutosaveName("dayline.main")
-            window.contentView = NSHostingView(rootView: MainWindowView().environmentObject(model).daylineTheme())
+            // The sidebar runs to the top of the window, under the toolbar.
+            window.styleMask.insert(.fullSizeContentView)
+            window.toolbarStyle = .unified
+            let host = NSHostingView(rootView: MainWindowView().environmentObject(model).daylineTheme())
+            // The split view's title, subtitle and toolbar belong to this
+            // hand-built window.
+            host.sceneBridgingOptions = [.title, .toolbars]
+            window.contentView = host
         case .reflection:
             window = makeWindow(title: "End of day", size: NSSize(width: 820, height: 760), route: route)
             // The reflection content has a fixed two-column chart/card row.

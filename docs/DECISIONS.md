@@ -425,6 +425,27 @@ workday started?".
 - There is no "start automatically" setting any more. `DayEdgeSource.auto`
   stays for days already recorded.
 
+## The main window's sidebar
+
+The main window uses `NavigationSplitView`, not a hand-drawn column. The system
+gives the sidebar its material, the collapse animation, the toolbar toggle,
+arrow-key navigation and VoiceOver's "sidebar" rotor for free, and it will keep
+following macOS as the look changes.
+
+- The window is still built by hand in `AppDelegate`, because the app has no
+  SwiftUI `App` scene. Its `NSHostingView` sets
+  `sceneBridgingOptions = [.title, .toolbars]`, so the title, subtitle and
+  toolbar declared in SwiftUI land on that window. This needs macOS 14, which
+  is the minimum anyway.
+- View > Hide Sidebar and the toolbar button drive one flag,
+  `AppModel.sidebarVisible`.
+- Settings is not in the sidebar. It is in the app menu and behind the popover
+  gear, as on every other Mac app.
+- The design spec allowed a fallback (keep the `HStack`, borrow the system
+  sidebar material and the grouping) if the split view misbehaved in a
+  hand-built window. It was not taken. Take it only for a fault that cannot be
+  fixed on the split view itself.
+
 ## What is intentionally not here
 
 - No cloud sync, accounts or telemetry.
