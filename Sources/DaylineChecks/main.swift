@@ -443,6 +443,27 @@ check(noTuning.isEmpty, "an empty customization changes nothing")
 noTuning.minutesLow = 2
 check(!noTuning.isEmpty, "any override makes a customization active")
 
+var matTuning = ExerciseCustomization()
+matTuning.intensity = 7
+matTuning.steps = ["  Cat–cow  ", "", "Child's pose"]
+check(!matTuning.isEmpty, "an intensity or steps override makes a customization active")
+let tunedMat = ExerciseLibrary.find("mat-mobility")!.customized(by: matTuning)
+equal(tunedMat.intensity, 3, "a custom intensity is kept within 1 to 3")
+equal(tunedMat.steps, ["Cat–cow", "Child's pose"], "custom steps are trimmed and blank lines dropped")
+var blankSteps = ExerciseCustomization()
+blankSteps.steps = ["", "  "]
+equal(ExerciseLibrary.find("mat-mobility")!.customized(by: blankSteps).steps,
+      ExerciseLibrary.find("mat-mobility")!.steps, "emptied steps fall back to the library's")
+
+var renamedSettings = AppSettings()
+renamedSettings.renameEquipment(.pranaMat, to: "Yoga mat")
+equal(renamedSettings.equipmentName(.pranaMat), "Yoga mat", "built-in equipment can be renamed")
+renamedSettings.renameEquipment(.pranaMat, to: "")
+equal(renamedSettings.equipmentName(.pranaMat), "Prana mat", "a blank name brings the built-in title back")
+let oldEquipment = try JSONDecoder().decode(Equipment.self, from: Data(
+    #"{"id":"pranaMat","enabled":true,"note":"Mat"}"#.utf8))
+equal(oldEquipment.displayName, "Prana mat", "equipment saved before renaming still loads")
+
 var resetSettings = tunedSettings
 resetSettings.customize("breathing-box") { customization in
     customization.minutesLow = nil

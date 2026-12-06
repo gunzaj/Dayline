@@ -20,11 +20,13 @@ final class SettingsUI: ObservableObject {
     /// The steps as typed. The stored list drops blank lines, so binding the
     /// editor to it would swallow every Return.
     @Published var equipmentStepsDraft = ""
+    /// The same, for built-in exercises, by exercise id.
+    @Published var exerciseStepsDrafts: [String: String] = [:]
     @Published var confirmSeedDemo = false
     @Published var confirmClearDemo = false
     @Published var confirmRestoreBackup = false
-    /// The row picked in the Equipment list: `builtin.<kind>` or a custom
-    /// item's id. Remove acts on it.
+    /// Whose details are open under the Equipment list: `builtin.<kind>` or
+    /// the id of equipment of your own.
     @Published var selectedEquipmentID: String?
 }
 
@@ -34,6 +36,8 @@ struct SettingsView: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @ObservedObject var ui = SettingsUI.shared
+    /// The equipment of your own whose name field has the cursor.
+    @FocusState var focusedEquipmentID: String?
 
     private var selection: Binding<SettingsTab?> {
         Binding(get: { model.settingsTab },
@@ -438,7 +442,7 @@ struct SettingsView: View {
                 ))
                 .toggleStyle(.checkbox)
                 if let equipment = exercise.equipment {
-                    Chip(text: equipment.title, style: .plain)
+                    Chip(text: model.settings.equipmentName(equipment), style: .plain)
                 }
                 if exercise.kind == .custom {
                     Chip(text: "Your equipment", style: .plain)
@@ -467,7 +471,7 @@ struct SettingsView: View {
 
     /// Labels sit in a grid column that is as wide as the longest one, so a
     /// longer word in another language still fits.
-    private func exerciseEditor(_ exercise: ExerciseDef) -> some View {
+    func exerciseEditor(_ exercise: ExerciseDef) -> some View {
         let resolved = model.settings.resolved(exercise)
         return Grid(alignment: .leading, horizontalSpacing: Space.sm, verticalSpacing: Space.xs) {
             GridRow {
@@ -480,6 +484,7 @@ struct SettingsView: View {
                     Spacer()
                     if model.settings.isCustomized(exercise.id) {
                         Button("Reset") {
+                            ui.exerciseStepsDrafts[exercise.id] = nil
                             model.updateSettings {
                                 $0.exerciseCustomizations.removeValue(forKey: exercise.id)
                             }

@@ -197,11 +197,20 @@ public struct Equipment: Codable, Identifiable, Hashable, Sendable {
     public var id: EquipmentKind
     public var enabled: Bool
     public var note: String
+    /// The user's own name for it. nil, or blank, shows the built-in title.
+    /// Optional, so a settings file from before renaming still decodes.
+    public var name: String?
 
-    public init(_ id: EquipmentKind, enabled: Bool = true, note: String? = nil) {
+    public init(_ id: EquipmentKind, enabled: Bool = true, note: String? = nil, name: String? = nil) {
         self.id = id
         self.enabled = enabled
         self.note = note ?? id.defaultNote
+        self.name = name
+    }
+
+    public var displayName: String {
+        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? id.title : trimmed
     }
 
     public static var defaults: [Equipment] {
@@ -416,13 +425,17 @@ public struct ExerciseCustomization: Codable, Equatable, Sendable {
     public var intervalRounds: Int?
     public var sets: Int?
     public var restSeconds: Int?
+    /// 1 to 3, as on `ExerciseDef`.
+    public var intensity: Int?
+    /// Replaces the library's steps. nil keeps them.
+    public var steps: [String]?
 
     public init() {}
 
     public var isEmpty: Bool {
         [minutesLow, minutesHigh, targetReps, inhaleSeconds, holdSeconds, exhaleSeconds,
          holdAfterExhaleSeconds, intervalWorkSeconds, intervalRestSeconds, intervalRounds,
-         sets, restSeconds].allSatisfy { $0 == nil }
+         sets, restSeconds, intensity].allSatisfy { $0 == nil } && steps == nil
     }
 }
 
@@ -525,6 +538,12 @@ public struct ExerciseDef: Codable, Identifiable, Hashable, Sendable {
         }
         if let sets = customization.sets { exercise.sets = max(1, sets) }
         if let seconds = customization.restSeconds { exercise.restSeconds = max(0, seconds) }
+        if let intensity = customization.intensity { exercise.intensity = max(1, min(3, intensity)) }
+        // A session with no steps would have nothing to show, so an emptied
+        // list falls back to the library's.
+        if let steps = customization.steps.map(CustomEquipment.cleaned), !steps.isEmpty {
+            exercise.steps = steps
+        }
         return exercise
     }
 }

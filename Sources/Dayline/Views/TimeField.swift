@@ -28,7 +28,12 @@ struct TimeField: View {
 
     var body: some View {
         HStack(spacing: Space.xxs) {
-            TextField("09:00", text: $ui.text)
+            // Inside a grouped Form a text field draws its title as a label
+            // beside it, which squeezed the time onto two lines. The title
+            // stays for VoiceOver; "09:00" is only the placeholder.
+            TextField("Time", text: $ui.text, prompt: Text("09:00"))
+                .labelsHidden()
+                .lineLimit(1)
                 .textFieldStyle(.plain)
                 .multilineTextAlignment(.center)
                 .font(.dlBody.monospacedDigit())
