@@ -40,7 +40,7 @@ struct ReflectionView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     header
                     if metrics.isOff {
-                        NoticeCard(title: "Day off", message: "This day is marked off. A reflection still saves, and streaks stay paused.", tint: DL.calm, background: DL.calmSoft)
+                        NoticeCard(title: "Day off", message: "This day is marked off. A reflection still saves, and streaks stay paused.", tone: .calm)
                     }
                     summaryGrid
                     chartsRow
@@ -49,7 +49,7 @@ struct ReflectionView: View {
                     promptsCard
                     if !entries.filter({ $0.kind == .reflection }).isEmpty {
                         Text("A reflection already exists for this day. Saving adds another entry.")
-                            .font(.system(size: 10.5))
+                            .font(.dlCaption)
                             .foregroundStyle(DL.muted)
                     }
                 }
@@ -80,12 +80,12 @@ struct ReflectionView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Kicker(text: dayKey == DayKey.make(model.now) ? "End of day" : "Wrap up")
                 Text("\(Fmt.weekdayLong.string(from: date)), \(Fmt.dayMonthYear.string(from: date))")
-                    .font(.system(size: 26, weight: .bold, design: .rounded))
+                    .font(.dlTitle)
                     .tracking(-0.4)
                 Text(dayKey == DayKey.make(model.now)
                      ? "Still at the desk. Two minutes to close the loop."
                      : "The day is over. What stayed with you?")
-                    .font(.system(size: 14))
+                    .font(.dlBody)
                     .foregroundStyle(DL.muted)
             }
             Spacer()
@@ -146,7 +146,7 @@ struct ReflectionView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Eyebrow(text: "Breaks")
                 if breaks.isEmpty {
-                    Text("No breaks recorded.").font(.system(size: 11)).foregroundStyle(DL.muted)
+                    Text("No breaks recorded.").font(.dlCaption).foregroundStyle(DL.muted)
                 } else {
                     ForEach(breaks.filter { $0.outcome != .planned }) { brk in
                         HStack(spacing: 7) {
@@ -154,10 +154,10 @@ struct ReflectionView: View {
                                 .font(.system(size: 9.5, weight: .semibold))
                                 .foregroundStyle(brk.outcome == .done ? DL.calm : DL.muted)
                             Text(Fmt.time.string(from: brk.startedAt ?? brk.plannedAt))
-                                .font(.system(size: 10).monospacedDigit())
+                                .font(.dlCaption.monospacedDigit())
                                 .foregroundStyle(DL.muted)
                             Text("\(brk.displayTitle) · \(brk.minutes) min")
-                                .font(.system(size: 11))
+                                .font(.dlCaption)
                             Spacer()
                             if let reason = brk.skipReason {
                                 Chip(text: reason.label, style: .warn)
@@ -170,7 +170,7 @@ struct ReflectionView: View {
                 }
                 if let reason = mostCommonSkip {
                     Text("Most common skip reason: \(reason).")
-                        .font(.system(size: 10.5))
+                        .font(.dlCaption)
                         .foregroundStyle(DL.muted)
                 }
             }
@@ -185,19 +185,19 @@ struct ReflectionView: View {
                     ForEach(events.filter(\.blocksTime)) { event in
                         HStack(spacing: 7) {
                             Text(Fmt.time.string(from: event.start))
-                                .font(.system(size: 10).monospacedDigit())
+                                .font(.dlCaption.monospacedDigit())
                                 .foregroundStyle(DL.muted)
                             Text(event.title)
-                                .font(.system(size: 11))
+                                .font(.dlCaption)
                                 .lineLimit(1)
                             Spacer()
                             Text("\(event.minutes)m")
-                                .font(.system(size: 10))
+                                .font(.dlCaption)
                                 .foregroundStyle(DL.muted)
                         }
                     }
                 } else {
-                    Text("No calendar snapshots for this day.").font(.system(size: 11)).foregroundStyle(DL.muted)
+                    Text("No calendar snapshots for this day.").font(.dlCaption).foregroundStyle(DL.muted)
                 }
             }
             .padding(11)
@@ -222,7 +222,7 @@ struct ReflectionView: View {
                     Eyebrow(text: "Mood and energy")
                     Spacer()
                     Text("No default. Pick a side on both axes.")
-                        .font(.system(size: 10.5))
+                        .font(.dlCaption)
                         .foregroundStyle(DL.muted)
                 }
                 MoodGridView(selection: $ui.selection,
@@ -240,15 +240,15 @@ struct ReflectionView: View {
                     Eyebrow(text: "Guided prompts")
                     Spacer()
                     Text("Answer what matters. One is enough.")
-                        .font(.system(size: 10.5))
+                        .font(.dlCaption)
                         .foregroundStyle(DL.muted)
                 }
                 ForEach(Array(ui.prompts.enumerated()), id: \.offset) { index, prompt in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(prompt)
-                            .font(.system(size: 12.5, weight: .semibold))
+                            .font(.dlBody.weight(.semibold))
                         TextEditor(text: bindingFor(index))
-                            .font(.system(size: 12.5))
+                            .font(.dlBody)
                             .scrollContentBackground(.hidden)
                             .padding(6)
                             .frame(minHeight: 52, maxHeight: 110)
@@ -277,21 +277,21 @@ struct ReflectionView: View {
                     QuadrantDot(quadrant: selection.quadrant)
                     Text(selection.title)
                         .lineLimit(1)
-                        .font(.system(size: 11.5))
+                        .font(.dlCaption)
                         .foregroundStyle(DL.muted)
                 }
             } else {
                 HStack(spacing: 6) {
                     Circle().fill(DL.warnFill).frame(width: 7, height: 7)
                     Text("Pick a square to save. Words are optional.")
-                        .font(.system(size: 13, weight: .medium))
+                        .font(.dlBody.weight(.semibold))
                         .foregroundStyle(DL.warn)
                 }
             }
             Spacer()
             Toggle("Add prompts to journal", isOn: $ui.addToJournal)
                 .toggleStyle(.checkbox)
-                .font(.system(size: 11))
+                .font(.dlCaption)
             Button("Later") { close() }
                 .buttonStyle(SecondaryButtonStyle())
             Button("Save Reflection") {
