@@ -439,8 +439,10 @@ following macOS as the look changes.
   is the minimum anyway.
 - View > Hide Sidebar and the toolbar button drive one flag,
   `AppModel.sidebarVisible`.
-- Settings is not in the sidebar. It is in the app menu and behind the popover
-  gear, as on every other Mac app.
+- Settings is the last row of the sidebar, under the three groups, as well
+  as in the app menu (⌘,) and behind the popover gear. It was taken out to
+  match other Mac apps, and people went looking for it there first. The row
+  is a button, not a selection: it opens the Settings window.
 - The design spec allowed a fallback (keep the `HStack`, borrow the system
   sidebar material and the grouping) if the split view misbehaved in a
   hand-built window. It was not taken. Take it only for a fault that cannot be

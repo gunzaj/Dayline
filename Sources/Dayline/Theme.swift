@@ -64,13 +64,13 @@ extension Color {
     static let textDisabled        = Color(light: 0x9AA0AC, dark: 0x6B665D)
     static let textOnAccent        = Color(hex: 0xFFFFFF)
 
-    // Primary action: Sun Orange. `accentAction` carries white labels at AA
-    // contrast in both modes; `accentPrimary` stays for fills, progress and
-    // due markers, and `accentText` is the orange that reads as text.
+    // Primary action: Bitcoin Orange (#F7931A) with white labels, by choice
+    // over AA contrast. `accentPrimary` stays Sun Orange for fills, progress
+    // and due markers, and `accentText` is the orange that reads as text.
     static let accentPrimary       = Color(light: 0xF27D16, dark: 0xF58A2A)
     static let accentPrimaryHover  = Color(light: 0xD96B0B, dark: 0xFF9A3D)
-    static let accentAction        = Color(hex: 0xB85C00)
-    static let accentActionHover   = Color(light: 0xA85000, dark: 0xCB6A08)
+    static let accentAction        = Color(hex: 0xF7931A)
+    static let accentActionHover   = Color(hex: 0xE0820C)
     static let accentText          = Color(light: 0xA85000, dark: 0xFFA95C)
     static let accentPrimaryTint   = Color(light: 0xFFF3E6, dark: 0x3A2814)
     static let accentPrimaryBorder = Color(light: 0xFAD7B3, dark: 0x6B4520)
