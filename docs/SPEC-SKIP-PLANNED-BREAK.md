@@ -54,7 +54,7 @@ me then.
 | Option | For | Against |
 |---|---|---|
 | **A. Mark the slot as skipped** (recommended) | Does exactly what the menu says; visible; undoable; nothing else moves | One new saved list; a small engine rule |
-| B. Start a Focus block covering the slot | No new concept | Silences everything in that window, has to be scheduled ahead (Focus cannot be today), hides the decision |
+| B. Start a Focus block covering the slot | No new concept | Silences everything in that window, has to be started at that moment (Focus cannot be scheduled), hides the decision |
 | C. Remove the slot from the plan | Simplest to draw | The break vanishes; no undo; skip rates under-count |
 
 **Recommendation: A.**

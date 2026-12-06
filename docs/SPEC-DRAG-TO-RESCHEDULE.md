@@ -21,7 +21,7 @@ where it will, so I keep the break instead of skipping it.
 - A planned break can have its exercise changed or pinned. Its time cannot be
   changed.
 - The only answers to a badly timed break are to skip it when it comes due, or
-  snooze it in 10-minute steps.
+  snooze it a few minutes at a time.
 
 ## What changes
 
