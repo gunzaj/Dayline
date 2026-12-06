@@ -105,7 +105,7 @@ struct SessionView: View {
                         .font(.system(size: 12))
                         .foregroundStyle(DL.muted)
                     Text("Started \(Fmt.time.string(from: session.startedAt)) · ends \(Fmt.time.string(from: session.endTime(at: ui.clock)))")
-                        .font(.system(size: 11, design: .monospaced))
+                        .font(.system(size: 11).monospacedDigit())
                         .foregroundStyle(DL.muted)
                 }
                 Spacer()
@@ -257,7 +257,7 @@ struct SessionView: View {
                 .multilineTextAlignment(.center)
                 .foregroundStyle(DL.ink)
             Text("\(pending.title) · \(Fmt.time.string(from: pending.startedAt))–\(Fmt.time.string(from: pending.endedAt))")
-                .font(.system(size: 13, design: .monospaced))
+                .font(.system(size: 13).monospacedDigit())
                 .foregroundStyle(DL.muted)
             if pending.kind == .standingBlock || pending.kind == .walkingPad {
                 let metrics = model.todayMetrics
@@ -371,7 +371,7 @@ struct SessionView: View {
                 Chip(text: "Step \(index + 1) of \(count)", style: .accent)
                 Spacer()
                 Text("\(Int(ceil(stepRemaining)))s on this one")
-                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                    .font(.system(size: 11.5, weight: .medium).monospacedDigit())
                     .foregroundStyle(DL.muted)
             }
             Text(steps.indices.contains(index) ? steps[index] : "Move gently")
@@ -448,7 +448,7 @@ struct SessionView: View {
                 Chip(text: isWork ? "Rock" : "Rest", style: isWork ? .accent : .calm)
                 Spacer()
                 Text("Round \(round) of \(pattern.rounds)")
-                    .font(.system(size: 11.5, weight: .medium, design: .monospaced))
+                    .font(.system(size: 11.5, weight: .medium).monospacedDigit())
                     .foregroundStyle(DL.muted)
             }
             Text("\(Int(ceil(remaining)))")

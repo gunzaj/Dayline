@@ -165,9 +165,9 @@ struct PlanView: View {
                     HStack(alignment: .top, spacing: 10) {
                         VStack(alignment: .trailing, spacing: 1) {
                             Text(Fmt.time.string(from: item.start))
-                                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                .font(.system(size: 11, weight: .medium).monospacedDigit())
                             Text(Fmt.time.string(from: item.end))
-                                .font(.system(size: 9, design: .monospaced))
+                                .font(.system(size: 9).monospacedDigit())
                                 .foregroundStyle(DL.muted.opacity(0.7))
                         }
                         .frame(width: 42, alignment: .trailing)
@@ -372,7 +372,7 @@ struct PlanView: View {
         let past = item.gapEnd <= model.now
         return HStack(alignment: .top, spacing: 8) {
             Text(Fmt.time.string(from: item.gapStart))
-                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .font(.system(size: 11, weight: .medium).monospacedDigit())
                 .foregroundStyle(DL.muted)
                 .frame(width: 44, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) {
@@ -497,7 +497,7 @@ struct PlanView: View {
                         let status = standingStatus(suggestion)
                         HStack(spacing: 8) {
                             Text(Fmt.time.string(from: suggestion.event.start))
-                                .font(.system(size: 11, design: .monospaced))
+                                .font(.system(size: 11).monospacedDigit())
                                 .foregroundStyle(DL.muted)
                                 .frame(width: 40, alignment: .leading)
                             Text(suggestion.event.title)

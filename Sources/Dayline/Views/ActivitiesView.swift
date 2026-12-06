@@ -190,7 +190,7 @@ struct ActivitiesView: View {
             .textFieldStyle(.plain)
             .accessibilityLabel("Minutes")
             .multilineTextAlignment(.center)
-            .font(.system(size: 12.5, design: .monospaced))
+            .font(.system(size: 12.5).monospacedDigit())
             .frame(width: 62)
             .padding(.vertical, 4)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))

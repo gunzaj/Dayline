@@ -231,7 +231,7 @@ struct OverviewView: View {
                             .frame(width: 150, alignment: .leading)
                         Meter(progress: goal.progress, tint: goal.hit ? DL.calm : DL.accent)
                         Text(goal.goal.targetLabel(targets))
-                            .font(.system(size: 11, design: .monospaced))
+                            .font(.system(size: 11).monospacedDigit())
                             .foregroundStyle(DL.muted)
                             .frame(width: 64, alignment: .trailing)
                     }
@@ -277,7 +277,7 @@ struct OverviewView: View {
                             Chip(text: "Behind", style: .warn)
                         }
                         Text(item.summary)
-                            .font(.system(size: 11, design: .monospaced))
+                            .font(.system(size: 11).monospacedDigit())
                             .foregroundStyle(DL.muted)
                             .frame(width: 150, alignment: .trailing)
                     }
@@ -313,7 +313,7 @@ struct OverviewView: View {
                     ForEach(items.suffix(6)) { item in
                         HStack(spacing: 8) {
                             Text(Fmt.time.string(from: item.startedAt ?? item.plannedAt))
-                                .font(.system(size: 10.5, design: .monospaced))
+                                .font(.system(size: 10.5).monospacedDigit())
                                 .foregroundStyle(DL.muted)
                             Image(systemName: item.outcome == .done ? "checkmark.circle.fill" : "xmark.circle")
                                 .font(.system(size: 10.5))

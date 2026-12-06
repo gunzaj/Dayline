@@ -101,12 +101,12 @@ struct PatternsView: View {
             }
             Spacer()
             Text("\(Int(effect.stressBefore.rounded())) → \(Int(effect.stressAfter.rounded()))")
-                .font(.system(size: 12, design: .monospaced))
+                .font(.system(size: 12).monospacedDigit())
                 .foregroundStyle(DL.muted)
             Chip(text: "stress \(BreakEffects.signed(effect.stressDelta))", style: style)
             if let battery = effect.batteryDelta {
                 Text("battery \(BreakEffects.signed(battery))")
-                    .font(.system(size: 10.5, design: .monospaced))
+                    .font(.system(size: 10.5).monospacedDigit())
                     .foregroundStyle(DL.muted)
                     .frame(width: 78, alignment: .trailing)
             }

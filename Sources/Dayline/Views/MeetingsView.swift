@@ -226,7 +226,7 @@ struct MeetingsView: View {
                     }
                     Spacer()
                     Text("−\(Fmt.compactDuration(candidate.savedMinutes))")
-                        .font(.system(size: 12, design: .monospaced))
+                        .font(.system(size: 12).monospacedDigit())
                         .foregroundStyle(DL.calmText)
                 }
                 .padding(.vertical, 4)
@@ -459,7 +459,7 @@ struct MeetingsView: View {
                         }
                         Spacer()
                         Text(Fmt.compactDuration(call.minutes))
-                            .font(.system(size: 10.5, design: .monospaced))
+                            .font(.system(size: 10.5).monospacedDigit())
                             .foregroundStyle(DL.ink)
                     }
                 }

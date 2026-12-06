@@ -449,7 +449,7 @@ struct PopoverView: View {
                 Eyebrow(text: "Waiting to be counted")
                 Spacer()
                 Text("\(model.unresolvedConfirmations.count)")
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
                     .foregroundStyle(DL.warn)
             }
             ForEach(model.unresolvedConfirmations.suffix(3)) { event in
@@ -722,7 +722,7 @@ struct PopoverView: View {
                         ForEach(Array(items)) { item in
                             HStack(spacing: 8) {
                                 Text(Fmt.time.string(from: item.start))
-                                    .font(.system(size: 11, weight: .medium, design: .monospaced))
+                                    .font(.system(size: 11, weight: .medium).monospacedDigit())
                                     .foregroundStyle(DL.muted)
                                     .frame(minWidth: 38, alignment: .leading)
                                     .fixedSize()

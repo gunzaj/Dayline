@@ -167,7 +167,7 @@ struct WeekBars: View {
                     ForEach(days) { day in
                         VStack(spacing: 3) {
                             Text("\(day.movedMinutes)")
-                                .font(.system(size: 9, weight: .medium, design: .monospaced))
+                                .font(.system(size: 9, weight: .medium).monospacedDigit())
                                 .foregroundStyle(DL.muted)
                             RoundedRectangle(cornerRadius: 4)
                                 .fill(day.movedMinutes >= target ? DL.calm : DL.accent.opacity(0.55))
@@ -279,7 +279,7 @@ private struct MeetingWeekColumn: View {
 
     private var valueLabel: some View {
         Text(valueText)
-            .font(.system(size: 9.5, weight: .medium, design: .monospaced))
+            .font(.system(size: 9.5, weight: .medium).monospacedDigit())
             .foregroundStyle(overLimit ? DL.warn : DL.muted)
             .lineLimit(1)
             .minimumScaleFactor(0.7)

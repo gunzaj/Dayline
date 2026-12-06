@@ -128,7 +128,7 @@ struct ActivityStartSheet: View {
                     .textFieldStyle(.plain)
                     .accessibilityLabel("Minutes")
                     .multilineTextAlignment(.center)
-                    .font(.system(size: 13, design: .monospaced))
+                    .font(.system(size: 13).monospacedDigit())
                     .frame(width: 56)
                     .padding(.vertical, 5)
                     .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))

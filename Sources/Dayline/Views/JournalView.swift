@@ -266,7 +266,7 @@ struct JournalView: View {
                 Text(entry.kind == .reflection ? "Reflection" : "Note")
                     .font(.system(size: 11, weight: .semibold))
                 Text(Fmt.time.string(from: entry.at))
-                    .font(.system(size: 10.5, design: .monospaced))
+                    .font(.system(size: 10.5).monospacedDigit())
                     .foregroundStyle(DL.muted)
                 Spacer()
                 if !entry.tags.isEmpty {

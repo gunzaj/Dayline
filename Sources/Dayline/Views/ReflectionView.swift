@@ -154,7 +154,7 @@ struct ReflectionView: View {
                                 .font(.system(size: 9.5, weight: .semibold))
                                 .foregroundStyle(brk.outcome == .done ? DL.calm : DL.muted)
                             Text(Fmt.time.string(from: brk.startedAt ?? brk.plannedAt))
-                                .font(.system(size: 10, design: .monospaced))
+                                .font(.system(size: 10).monospacedDigit())
                                 .foregroundStyle(DL.muted)
                             Text("\(brk.displayTitle) · \(brk.minutes) min")
                                 .font(.system(size: 11))
@@ -185,7 +185,7 @@ struct ReflectionView: View {
                     ForEach(events.filter(\.blocksTime)) { event in
                         HStack(spacing: 7) {
                             Text(Fmt.time.string(from: event.start))
-                                .font(.system(size: 10, design: .monospaced))
+                                .font(.system(size: 10).monospacedDigit())
                                 .foregroundStyle(DL.muted)
                             Text(event.title)
                                 .font(.system(size: 11))

@@ -31,7 +31,7 @@ struct TimeField: View {
             TextField("09:00", text: $ui.text)
                 .textFieldStyle(.plain)
                 .multilineTextAlignment(.center)
-                .font(.system(size: 12.5, design: .monospaced))
+                .font(.system(size: 12.5).monospacedDigit())
                 .focused($focused)
                 .frame(width: 42)
             Button {
@@ -279,7 +279,7 @@ struct TimeField: View {
         } label: {
             HStack(spacing: 6) {
                 Text(TimeOfDay(minutes).display)
-                    .font(.system(size: 12.5, design: .monospaced))
+                    .font(.system(size: 12.5).monospacedDigit())
                     .foregroundStyle(DL.ink)
                 if let label {
                     Text(label)

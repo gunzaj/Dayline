@@ -189,7 +189,7 @@ struct SummariesView: View {
                     ForEach(entries) { entry in
                         HStack(alignment: .top, spacing: 8) {
                             Text(Fmt.time.string(from: entry.at))
-                                .font(.system(size: 10, design: .monospaced))
+                                .font(.system(size: 10).monospacedDigit())
                                 .foregroundStyle(DL.muted)
                                 .frame(width: 38, alignment: .leading)
                             VStack(alignment: .leading, spacing: 2) {
@@ -252,7 +252,7 @@ struct SummariesView: View {
                 ForEach(breaks.sorted { ($0.startedAt ?? $0.plannedAt) < ($1.startedAt ?? $1.plannedAt) }) { brk in
                     HStack(spacing: 7) {
                         Text(Fmt.time.string(from: brk.startedAt ?? brk.plannedAt))
-                            .font(.system(size: 10, design: .monospaced))
+                            .font(.system(size: 10).monospacedDigit())
                             .foregroundStyle(DL.muted)
                         Image(systemName: brk.outcome == .done ? "checkmark.circle.fill" : (brk.outcome == .skipped ? "xmark.circle" : "zzz.circle"))
                             .font(.system(size: 10))
@@ -367,11 +367,11 @@ struct SummariesView: View {
                             .lineLimit(1)
                     }
                     Text("E\(checkIn.energy) · P\(checkIn.mood)")
-                        .font(.system(size: 10, design: .monospaced))
+                        .font(.system(size: 10).monospacedDigit())
                         .foregroundStyle(DL.muted)
                     Spacer()
                     Text(Fmt.time.string(from: checkIn.at))
-                        .font(.system(size: 10, design: .monospaced))
+                        .font(.system(size: 10).monospacedDigit())
                         .foregroundStyle(DL.muted)
                 }
             }
@@ -473,7 +473,7 @@ struct SummariesView: View {
                                     .font(.system(size: 11))
                                 Spacer()
                                 Text("E\(day.energy ?? 0) · P\(day.mood ?? 0)")
-                                    .font(.system(size: 9.5, design: .monospaced))
+                                    .font(.system(size: 9.5).monospacedDigit())
                                     .foregroundStyle(DL.muted)
                             } else {
                                 Text(day.isOff ? "Day off" : "No check-in")
@@ -537,13 +537,12 @@ struct SummariesView: View {
                         .frame(width: 170, alignment: .leading)
                         ForEach(Array(row.perDay.enumerated()), id: \.offset) { _, count in
                             Text(count == 0 ? "·" : "\(count)")
-                                .font(.system(size: 11, weight: count == 0 ? .regular : .semibold,
-                                              design: .monospaced))
+                                .font(.system(size: 11, weight: count == 0 ? .regular : .semibold).monospacedDigit())
                                 .foregroundStyle(count == 0 ? DL.faint : DL.ink)
                                 .frame(width: 30)
                         }
                         Text("\(row.sessions)× · \(Fmt.compactDuration(row.minutes))")
-                            .font(.system(size: 10.5, design: .monospaced))
+                            .font(.system(size: 10.5).monospacedDigit())
                             .foregroundStyle(DL.muted)
                             .frame(width: 96, alignment: .leading)
                         if let target = row.target {
@@ -643,7 +642,7 @@ struct SummariesView: View {
                 .padding(.vertical, 3)
             ForEach(days) { day in
                 Text(value(day))
-                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                     .foregroundStyle(day.hasData ? DL.ink : DL.muted.opacity(0.6))
                     .frame(maxWidth: .infinity)
             }

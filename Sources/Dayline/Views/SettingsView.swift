@@ -245,7 +245,7 @@ struct SettingsView: View {
             .textFieldStyle(.plain)
             .accessibilityLabel("Number")
             .multilineTextAlignment(.center)
-            .font(.system(size: 12.5, design: .monospaced))
+            .font(.system(size: 12.5).monospacedDigit())
             .frame(width: width)
             .padding(.vertical, 4)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
@@ -286,7 +286,7 @@ struct SettingsView: View {
                             if day.enabled {
                                 let hours = max(0, day.end.minutes - day.start.minutes)
                                 Text("\(hours / 60) h \(hours % 60) min")
-                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .font(.system(size: 10.5).monospacedDigit())
                                     .foregroundStyle(DL.muted)
                             } else {
                                 Chip(text: "Off", style: .plain)
@@ -338,7 +338,7 @@ struct SettingsView: View {
                     SettingRow("Longest seated stretch", subtitle: "The engine escalates once this is exceeded.") {
                         HStack(spacing: 6) {
                             Text("\(model.settings.moveIntervalMax + model.settings.escalationOverlayAfter) min")
-                                .font(.system(size: 12, design: .monospaced))
+                                .font(.system(size: 12).monospacedDigit())
                                 .foregroundStyle(DL.muted)
                         }
                     }
@@ -519,7 +519,7 @@ struct SettingsView: View {
                 }
                 Spacer()
                 Text("\(resolved.minutesLow)–\(resolved.minutesHigh) min")
-                    .font(.system(size: 10.5, design: .monospaced))
+                    .font(.system(size: 10.5).monospacedDigit())
                     .foregroundStyle(DL.muted)
                 Button(expanded ? "Done" : "Adjust") {
                     withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
@@ -1057,7 +1057,7 @@ struct SettingsView: View {
                     Eyebrow(text: "Sync and thresholds").padding(.bottom, 4)
                     if let device = model.state.lastDeviceSync {
                         SettingRow("Last device sync", subtitle: "Reported by the Garmin helper.") {
-                            Text(device).font(.system(size: 11, design: .monospaced)).foregroundStyle(DL.muted)
+                            Text(device).font(.system(size: 11).monospacedDigit()).foregroundStyle(DL.muted)
                         }
                     }
                     if !model.state.lastGarminWarnings.isEmpty {
