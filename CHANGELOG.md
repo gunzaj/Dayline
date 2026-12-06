@@ -1,5 +1,43 @@
 # Changelog
 
+## Unreleased
+
+### A real Mac menu bar
+
+- New Day, Break and View menus. Everything the popover can do is now in the
+  menu bar: start or end the day, take today off, start a focus block, start,
+  snooze or skip a break, check in, write a journal entry.
+- A command that does not apply right now is greyed out instead of missing, so
+  the menus always look the same.
+- The sections of the window are on ⌘1 to ⌘6, and View › Hide Sidebar is ⌃⌘S.
+  ⌘P, ⌘F, ⌘G, ⌘E, ⌘J and ⌘Y went back to Print and Find, which they had been
+  taken from.
+- Buttons and menu items are in Title Case, the way the rest of macOS writes
+  them: Start Break, Snooze 10 Minutes, Check In…
+
+### Easier to read
+
+- Skip, Delete and error messages are a darker red that passes the contrast
+  standard. The old red did not.
+- Four text levels that look different from one another, instead of two greys
+  that were hard to tell apart.
+- The small print on an amber, green or red card takes the card's colour
+  instead of grey.
+- Times and countdowns are in the system font with fixed-width digits, not a
+  typewriter face.
+
+### Faster to the touch
+
+- Every button dips slightly when pressed.
+- Switching section, Settings tab or Summaries tab is instant. The fades are
+  gone from anything you do many times a day.
+- The break overlay's close button is easier to hit.
+
+### For contributors
+
+- `docs/DESIGN.md` holds the design rules: colours with their contrast, type,
+  spacing, motion, wording and what not to build.
+
 ## 1.2.3 — 2026-12-01
 
 ### The day starts when you say so

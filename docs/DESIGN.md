@@ -1,0 +1,212 @@
+# Design
+
+The rules Dayline's screens follow. The source of each rule is
+`docs/DESIGN-IMPROVEMENTS.md`; the values live in `Sources/Dayline/Theme.swift`
+and `Sources/Dayline/DesignSystem.swift`. Change the code and this page
+together.
+
+## Colour
+
+Every token has a light and a dark value and resolves against the window it
+draws in. A view never checks which mode it is in.
+
+### Surfaces
+
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| `bgCanvas` | `#FAF9F6` | `#1A1917` | Window and popover background |
+| `bgCard` | `#FFFFFF` | `#24221F` | Cards |
+| `bgSidebar` | `#F4F2EC` | `#151412` | Sidebar, quote blocks |
+| `bgInput` | `#FAF9F6` | `#1C1B18` | Text fields |
+| `borderHairline` | `#E8E5DE` | `#35322D` | Card and row borders |
+| `borderStrong` | `#D8D3C8` | `#4A463F` | Button outlines |
+
+### Text
+
+Four levels that look different side by side. Contrast is light / dark.
+
+| Token | Light | Dark | On canvas | On card | On sidebar | Use |
+|---|---|---|---|---|---|---|
+| `textPrimary` | `#14213D` | `#F2EFE8` | 15.2 / 15.3 | 16.0 / 13.8 | 14.3 / 16.0 | Body and titles |
+| `textSecondary` | `#47536A` | `#BDB7AB` | 7.4 / 8.8 | 7.7 / 8.0 | 6.9 / 9.2 | Supporting text, section headers |
+| `textMuted` | `#5F687B` | `#9A9488` | 5.3 / 5.8 | 5.6 / 5.3 | 5.0 / 6.1 | Meta, captions, times |
+| `textDisabled` | `#9AA0AC` | `#6B665D` | 2.5 / 3.1 | 2.6 / 2.8 | 2.3 / 3.2 | Disabled controls only |
+
+Every level except disabled clears 4.5:1 on all three surfaces. Disabled text
+is exempt, and nothing a person needs to read uses it.
+
+### Colour that is read
+
+A fill colour is not a text colour. Each hue has a text token that clears
+4.5:1 on the canvas, on a card and on its own tint.
+
+| Token | Light | Dark | On canvas | On card | On its tint | Use |
+|---|---|---|---|---|---|---|
+| `accentText` | `#A85000` | `#FFA95C` | 5.2 / 9.3 | 5.5 / 8.4 | 5.0 / 7.4 | Orange text, links |
+| `semanticCalmText` | `#1F6B53` | `#7FD6B8` | 6.1 / 10.2 | 6.4 / 9.2 | 5.8 / 8.2 | Running, done, positive |
+| `semanticWarmText` | `#8F5A0B` | `#F0C272` | 5.5 / 10.6 | 5.8 / 9.6 | 5.4 / 8.5 | Snoozed, caution |
+| `semanticWarmTextSecondary` | `#6E4F1A` | `#E3C58E` | n/a | n/a | 7.0 / 8.5 | Supporting text on a warm card only |
+| `semanticAlertText` | `#A8463A` | `#E07A6A` | 5.5 / 6.0 | 5.8 / 5.4 | 5.1 / 5.1 | Skip, Delete, errors |
+
+`semanticAlert` (`#C85A4A` light) is 4.0:1 on the canvas and 3.6:1 on its
+tint. It stays for fills, icons and charts and is never used for text.
+
+White on `accentAction` (`#B85C00`), the primary button, is 4.6:1.
+
+### Text on a tinted card
+
+Supporting text on a coloured card takes the card's hue, not grey:
+
+| Card | Title | Supporting text |
+|---|---|---|
+| Warm | `semanticWarmText` | `semanticWarmTextSecondary` |
+| Calm | `semanticCalmText` | `semanticCalmText` |
+| Alert | `semanticAlertText` | `semanticAlertText` |
+| Accent | `accentText` | `accentText` |
+
+`CardTone` in `DesignSystem.swift` carries the fill, border and both text
+colours for each.
+
+### Menu bar icon
+
+The menu bar follows the wallpaper as well as the system appearance, so the
+icon's tints have their own pair of values (`StatusTint` in `Theme.swift`).
+The icon is a template image, drawn by the system in the menu bar's own
+colour, in every state except two: a break that is due (accent, with the word
+"Due") and a break that is overdue (alert). A running or paused countdown is
+monochrome.
+
+## Type
+
+Four sizes. SF Pro throughout.
+
+| Style | Size | Weight | Use |
+|---|---|---|---|
+| `dlCaption` | 11 | regular | Meta, captions, times, chips |
+| `dlBody` | 13 | regular | Body, buttons, form labels, section headers (semibold) |
+| `dlHeadline` | 15 | semibold | Card titles |
+| `dlTitle` | 22 | bold, rounded | Page and overlay titles |
+
+- Nothing is smaller than 11 pt.
+- One exception, Display: the timer numerals in the session window and the
+  break overlay, 30 to 92 pt.
+- SF Symbol sizes are not text sizes and are set per icon.
+- Numbers that change in place (times, countdowns, counts in a column) use
+  `.monospacedDigit()`. Monospace is for code and identifiers only: model IDs,
+  URLs, keys.
+
+## Spacing
+
+`Space` holds the whole scale: 4, 8, 12, 16, 24, 32. Padding and stack spacing
+come from it. Control heights (28 and 32) and fixed frame sizes are sizes, not
+spacing, and stay as numbers.
+
+## Corner radii
+
+| Token | Value | Use |
+|---|---|---|
+| `Radius.control` | 8 | Buttons, fields, chips with corners |
+| `Radius.card` | 12 | Cards |
+| `Radius.overlayCard` | 16 | The break overlay card and the popover's due card |
+
+A shape inside a card uses `Radius.inner(outer:padding:)`, the outer radius
+minus the padding between them and never less than 4, so the two curves stay
+parallel.
+
+## Motion
+
+Motion is feedback, not decoration.
+
+| What | How |
+|---|---|
+| Any button, while pressed | Scale to 0.97 over 120 ms |
+| Break overlay arriving | Backdrop fades in over 200 ms; the card rises from 0.96 scale and fades in over 320 ms. One entrance, no stagger |
+| Toast | Slides in |
+| Switching section, Settings pane or Summaries tab | Instant |
+| Popover status card changing | Instant |
+
+- One curve everywhere: `Motion.curve`, a strong ease-out
+  (`0.23, 1, 0.32, 1`).
+- Nothing a person does tens of times a day fades.
+- With Reduce Motion on, nothing scales or moves. The overlay keeps its fade.
+
+## Words
+
+| Rule | Example |
+|---|---|
+| Buttons, menu items and section headers are in Title Case | Start Break, Snooze 10 Minutes, Take Today Off |
+| Short words stay lowercase inside a title | Back On Today is the exception: "On" is part of the verb |
+| An ellipsis means the command asks for more before it acts | Check In…, New Entry…, Add Equipment… |
+| No ellipsis when it acts at once or only opens a window | Start Break, Open Plan |
+| A label in front of a pop-up or field ends with a colon | Default intensity: |
+| Sentences stay in sentence case | "No snoozes left. Start or skip." |
+| No ALL-CAPS labels anywhere | |
+
+## Menus
+
+- Every action in the popover is also in the menu bar: Dayline, Edit, Day,
+  Break, View, Window, Help.
+- An item that cannot be used now is disabled, never hidden.
+- Shortcuts come from one table, `ShortcutTable` in `DaylineCore`. The checks
+  fail if two commands share a key or if a command takes ⌘P, ⌘E, ⌘J, ⌘Y, ⌘F,
+  ⌘G or ⌘N for anything but its standard meaning.
+- Sections are ⌘1 to ⌘6. Hide Sidebar is ⌃⌘S.
+- A global hotkey is shown beside its menu item but not bound there, so one
+  press never fires twice.
+- Right-click offers the actions that belong to the thing clicked: a planned
+  break, an activity, a journal entry, a meeting. Every right-click action is
+  also reachable another way.
+
+## Switch or checkbox
+
+- A **switch** turns a whole section or feature on or off. Its effect is
+  immediate, and the controls it governs go disabled, not hidden.
+- A **checkbox** picks an item in a list or one option among several.
+- A segmented choice is the system segmented control.
+
+## Empty, loading and error states
+
+Every screen that can be empty says why and offers the next step, with
+`EmptyStateView`: one line of what is missing and one button that fixes it
+(Set Up Garmin…, Open Privacy Settings…, Add Key…, Retry).
+
+## Layout
+
+- No fixed width on a text button or label. A layout has to survive labels
+  40% longer.
+- Table columns are the exception: they truncate on one line and show the full
+  text in a tooltip.
+- Every icon-only control has a tooltip and an accessibility label.
+
+## Banned
+
+| Pattern | Use instead |
+|---|---|
+| ALL-CAPS kickers and eyebrows | A Title Case section header, or fold the text into the subtitle |
+| A coloured stripe down the side of a quote or card | A filled block (`bgSidebar`, radius 8) |
+| Monospaced times and counters | SF Pro with `.monospacedDigit()` |
+| Rings standing in for content | Labelled bars with the number beside them |
+| Fades on frequent actions | An instant swap |
+| Stat tiles of big numbers | The day calendar, which shows the same facts in place |
+| Grey supporting text on a coloured card | The card's own text colour |
+| A hidden menu item | A disabled one |
+| Hard-coded hex in a view | A token in `Theme.swift` |
+
+## Where the sources disagree
+
+The review behind this work drew on seven design guides, and they do not
+always agree. These are the calls Dayline made.
+
+| Question | One side | Other side | Dayline |
+|---|---|---|---|
+| How to show the day | A signature strip unique to the product | Familiarity: build on what people know | A traditional day calendar. The day reads like every other calendar |
+| How much personality | Spend boldness in one place | Look like the system | Native structure (menus, sidebar, Settings, controls); the warm palette and the due card carry the brand |
+| Animation | One orchestrated entrance per container | Remove animation from anything frequent | Both: the break overlay gets one entrance; sections, tabs and the popover get none |
+| Smallest text | 10 pt is allowed on macOS | Fewer sizes, nothing tiny | 11 pt minimum, four sizes |
+| Section labels | Uppercase eyebrows add hierarchy | macOS uses Title Case headers | Title Case, 13 pt semibold, secondary colour |
+| Coloured menu bar icon | Colour shows state at a glance | Menu bar icons are template images | Template always, colour only when a break is due or overdue |
+| Custom controls | A custom segmented picker matches the palette | Use the system control | System controls in Settings |
+| Progress rings | Compact and recognisable | Rings hide the number they stand for | Bars with the value written beside them |
+
+Where `docs/DESIGN-IMPROVEMENTS.md` and the prototype canvas disagree, the
+spec wins.
