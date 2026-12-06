@@ -252,8 +252,11 @@ and streaks on the right.
 
 Equipment is the model: the switch governs the list, each item is a checkbox
 with its length beside it, and switching off dims the list with its ticks
-still showing. Add Equipment… and Remove sit under the list; Remove is
-disabled until a row is selected.
+still showing. Each row has its own remove button (trash, and Remove on
+right-click); a removed built-in piece can be added back. Under the list, Add
+Equipment… adds equipment of your own. Once a built-in piece has been removed,
+it becomes a menu that offers that piece first. Clicking a row of your own
+opens its details below.
 
 ## Empty, loading and error states
 

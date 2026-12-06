@@ -23,8 +23,8 @@ final class SettingsUI: ObservableObject {
     @Published var confirmSeedDemo = false
     @Published var confirmClearDemo = false
     @Published var confirmRestoreBackup = false
-    /// The row picked in the Equipment list: `builtin.<kind>` or a custom
-    /// item's id. Remove acts on it.
+    /// The id of the equipment of your own whose details are open under the
+    /// Equipment list.
     @Published var selectedEquipmentID: String?
 }
 

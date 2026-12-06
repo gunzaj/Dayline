@@ -23,17 +23,8 @@ extension SettingsView {
         }
     }
 
-    private static let builtInPrefix = "builtin."
-
     private var selectedCustomEquipment: CustomEquipment? {
         model.settings.customEquipment.first { $0.id == ui.selectedEquipmentID }
-    }
-
-    /// False for nothing picked, and for a pick that has since been removed.
-    private var hasEquipmentSelection: Bool {
-        guard let id = ui.selectedEquipmentID else { return false }
-        if selectedCustomEquipment != nil { return true }
-        return model.settings.equipment.contains { Self.builtInPrefix + $0.id.rawValue == id }
     }
 
     private var equipmentListSection: some View {
@@ -47,31 +38,41 @@ extension SettingsView {
             ForEach(model.settings.customEquipment) { item in
                 customEquipmentRow(item)
             }
-            HStack(spacing: Space.xs) {
-                Menu("Add Equipment…") {
-                    ForEach(model.settings.missingBuiltInEquipment) { kind in
-                        Button(kind.title) {
-                            model.updateSettings { $0.addEquipment(kind) }
-                            ui.selectedEquipmentID = Self.builtInPrefix + kind.rawValue
-                        }
-                        .disabled(!model.usesBuiltInEquipment)
-                    }
-                    if !model.settings.missingBuiltInEquipment.isEmpty {
-                        Divider()
-                    }
-                    Button("Something Else") { addNewEquipment() }
-                }
-                .fixedSize()
-                Button("Remove") { removeSelectedEquipment() }
-                    .buttonStyle(SecondaryButtonStyle())
-                    .disabled(!hasEquipmentSelection)
-                    .help(hasEquipmentSelection ? "Remove the selected equipment" : "Click a row to select it first")
-                Spacer()
-            }
+            addEquipmentControl
         } header: {
             Text("Your Equipment")
         } footer: {
             Text("Unticking or removing a piece of equipment takes every exercise that needs it out of the picker. Activities you already logged stay in your history. Bodyweight breaks and breathing stay available.")
+        }
+    }
+
+    /// With every built-in piece already in the list, a menu would hold one
+    /// item, so Add Equipment… goes straight to equipment of your own. Once a
+    /// built-in piece has been removed, the menu offers it back first.
+    @ViewBuilder
+    private var addEquipmentControl: some View {
+        let missing = model.settings.missingBuiltInEquipment
+        HStack(spacing: Space.xs) {
+            if missing.isEmpty {
+                Button("Add Equipment…") { addNewEquipment() }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .help("Add something of your own and set up its activity")
+            } else {
+                Menu("Add Equipment") {
+                    Section("Built-in") {
+                        ForEach(missing) { kind in
+                            Button(kind.title) {
+                                model.updateSettings { $0.addEquipment(kind) }
+                            }
+                            .disabled(!model.usesBuiltInEquipment)
+                        }
+                    }
+                    Divider()
+                    Button("Your Own Equipment…") { addNewEquipment() }
+                }
+                .fixedSize()
+            }
+            Spacer()
         }
     }
 
@@ -86,15 +87,9 @@ extension SettingsView {
         }
     }
 
-    func removeSelectedEquipment() {
-        guard let id = ui.selectedEquipmentID else { return }
-        if let custom = selectedCustomEquipment {
-            model.removeCustomEquipment(id: custom.id)
-        } else if id.hasPrefix(Self.builtInPrefix),
-                  let kind = EquipmentKind(rawValue: String(id.dropFirst(Self.builtInPrefix.count))) {
-            model.updateSettings { $0.removeEquipment(kind) }
-        }
-        ui.selectedEquipmentID = nil
+    func removeCustomEquipment(_ item: CustomEquipment) {
+        if ui.selectedEquipmentID == item.id { ui.selectedEquipmentID = nil }
+        model.removeCustomEquipment(id: item.id)
     }
 
     func removeButton(_ label: String, action: @escaping () -> Void) -> some View {
@@ -107,7 +102,7 @@ extension SettingsView {
         .help(label)
     }
 
-    /// A row that can be picked, so Remove knows what to act on.
+    /// A row of equipment you added: clicking it opens its details below.
     private func equipmentRow<Content: View>(id: String, onSelect: @escaping () -> Void = {},
                                              @ViewBuilder content: () -> Content) -> some View {
         let selected = ui.selectedEquipmentID == id
@@ -146,7 +141,8 @@ extension SettingsView {
         // While the switch is off the list shows the ticks it will come back
         // with.
         let ticked = inUse ? item.enabled : model.parkedEquipment.contains(kind)
-        return equipmentRow(id: Self.builtInPrefix + kind.rawValue) {
+        let remove = { model.updateSettings { $0.removeEquipment(kind) } }
+        return HStack(spacing: Space.xs) {
             Toggle(isOn: Binding(
                 get: { ticked },
                 set: { value in model.updateSettings { $0.setEquipment(kind, enabled: value) } }
@@ -155,13 +151,19 @@ extension SettingsView {
                 Text(kind.defaultNote)
             }
             .toggleStyle(.checkbox)
+            .disabled(!inUse)
             Spacer(minLength: Space.xs)
             Text(builtInLength(kind))
                 .font(.dlCaption.monospacedDigit())
                 .foregroundStyle(DL.muted)
                 .help("Set the length of each exercise in Breaks")
+                .disabled(!inUse)
+            // Removing works with the switch off too: the row is dimmed, not
+            // locked. Add Equipment brings a removed piece back.
+            removeButton("Remove \(kind.title)", action: remove)
         }
-        .disabled(!inUse)
+        .padding(.vertical, Space.xxs)
+        .contextMenu { Button("Remove \(kind.title)", action: remove) }
     }
 
     /// The usual session lengths, plus whatever this item is set to.
@@ -190,6 +192,12 @@ extension SettingsView {
             }
             .labelsHidden()
             .fixedSize()
+            removeButton("Remove \(item.name.isEmpty ? "Unnamed" : item.name)") {
+                removeCustomEquipment(item)
+            }
+        }
+        .contextMenu {
+            Button("Remove \(item.name.isEmpty ? "Unnamed" : item.name)") { removeCustomEquipment(item) }
         }
     }
 

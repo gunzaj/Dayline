@@ -50,8 +50,9 @@
   standing-call rules and check-ins are checkboxes.
 - Equipment: one Use built-in equipment switch over the list of what you own.
   Switching it off dims the list and keeps your ticks for when you switch it
-  back on. Add Equipment… and Remove are under the list; click a row to select
-  it.
+  back on. Each row has a trash button, and Remove on right-click. Add
+  Equipment… adds equipment of your own; once a built-in piece is removed, it
+  is offered back there first.
 - Standing-call rules choose Include or Exclude from a pop-up.
 - If calendar access was refused, Settings offers Open Privacy Settings…,
   the only place macOS lets you change it.
