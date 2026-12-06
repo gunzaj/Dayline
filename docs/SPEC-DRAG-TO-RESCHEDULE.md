@@ -95,6 +95,11 @@ where it will, so I keep the break instead of skipping it.
 - Breaks that were moved are taken more often than breaks that were snoozed.
 - Fewer "Busy" skips at the times where breaks get moved away from.
 
+## Decided
+
+1. Moving one break leaves the others where they are (option A, not C).
+   Decided Dec 6, 2026.
+
 ## Open questions
 
 1. Should the AI morning plan be told about a move, so it stops suggesting the

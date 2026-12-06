@@ -100,5 +100,8 @@ overlay.
 
 1. Should the pill also show the snoozed break coming back? Recommendation:
    yes, it is the same moment.
-2. Should clicking the pill start the break at once or open the popover?
-   Recommendation: start it. The popover is one click away in the menu bar.
+
+## Decided
+
+1. Clicking the pill starts the break at once. The popover is one click away
+   in the menu bar. Decided Dec 6, 2026.

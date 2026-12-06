@@ -1,6 +1,6 @@
 # Skip a break that is still ahead
 
-Dec 6, 2026 · Gunther · Status: draft for review
+Dec 6, 2026 · Gunther · Status: approved, ready to build
 
 Let me take one planned break out of today, before it comes due, without
 moving anything else.
@@ -79,10 +79,13 @@ me then.
 - Overlays dismissed with "Busy" go down, because the decision was made
   earlier.
 
+## Decided
+
+1. A break skipped ahead counts toward the skip rate the engine learns from
+   ("you usually skip at 3 pm"). It is the same signal, given earlier.
+   Decided Dec 6, 2026.
+
 ## Open questions
 
-1. Should a break skipped ahead count toward the skip rate the engine learns
-   from ("you usually skip at 3 pm")? Recommendation: yes. It is the same
-   signal, given earlier.
-2. Should the reason be asked at all for a skip ahead? Recommendation: yes, as
+1. Should the reason be asked at all for a skip ahead? Recommendation: yes, as
    a submenu, so it stays one gesture.
