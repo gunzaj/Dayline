@@ -9,10 +9,10 @@ struct NotificationPermissionControl: View {
     var request: () -> Void
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 5) {
+        VStack(alignment: .trailing, spacing: Space.xxs) {
             if notifications.authorized {
                 Text("Connected")
-                    .font(.system(size: 12.5, weight: .semibold))
+                    .font(.dlBody.weight(.semibold))
                     .foregroundStyle(DL.faint)
             } else if notifications.denied {
                 Button("Open Settings") {
@@ -20,16 +20,16 @@ struct NotificationPermissionControl: View {
                 }
                 .buttonStyle(SecondaryButtonStyle())
             } else {
-                Button("Allow notifications", action: request)
+                Button("Allow Notifications", action: request)
                     .buttonStyle(SecondaryButtonStyle())
             }
             if let message = message {
                 Text(message)
-                    .font(.system(size: 10.5))
+                    .font(.dlCaption)
                     .foregroundStyle(DL.warn)
                     .multilineTextAlignment(.trailing)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(width: 230, alignment: .trailing)
+                    .frame(maxWidth: 230, alignment: .trailing)
             }
         }
         .onAppear { notifications.refreshStatus() }

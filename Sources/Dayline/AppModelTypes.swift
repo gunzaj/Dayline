@@ -12,13 +12,18 @@ enum WindowRoute: String, Identifiable {
 /// The sections of the desktop window's sidebar.
 enum MainSection: String, CaseIterable, Identifiable {
     case overview = "Overview"
-    case plan = "Today's plan"
+    case plan = "Today's Plan"
     case activities = "Activities"
     case journal = "Journal"
     case summaries = "Summaries"
     case meetings = "Meetings"
 
     var id: String { rawValue }
+
+    /// The sidebar says "Plan": its group is already called Today.
+    var sidebarTitle: String {
+        self == .plan ? "Plan" : rawValue
+    }
 
     var symbol: String {
         switch self {
@@ -28,6 +33,24 @@ enum MainSection: String, CaseIterable, Identifiable {
         case .journal: return "book.closed"
         case .summaries: return "chart.bar"
         case .meetings: return "person.2"
+        }
+    }
+}
+
+/// The sidebar's groups, in order: what is happening, what was logged, and
+/// what it adds up to.
+enum MainSectionGroup: String, CaseIterable, Identifiable {
+    case today = "Today"
+    case log = "Log"
+    case review = "Review"
+
+    var id: String { rawValue }
+
+    var sections: [MainSection] {
+        switch self {
+        case .today: return [.overview, .plan]
+        case .log: return [.activities, .journal]
+        case .review: return [.summaries, .meetings]
         }
     }
 }
@@ -78,7 +101,9 @@ struct AdviceCacheKey: Hashable {
     var lastExerciseID: String
 }
 
+/// The Settings panes, in sidebar order.
 enum SettingsTab: String, CaseIterable, Identifiable {
+    case general = "General"
     case schedule = "Schedule"
     case breaks = "Breaks"
     case equipment = "Equipment"
@@ -86,7 +111,6 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case garmin = "Garmin"
     case journal = "Journal"
     case ai = "AI"
-    case general = "General"
 
     var id: String { rawValue }
 

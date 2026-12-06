@@ -597,28 +597,28 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, Obs
         self.snoozeMinutes = max(1, snoozeMinutes)
         let center = UNUserNotificationCenter.current()
         center.delegate = self
-        let start = UNNotificationAction(identifier: "START", title: "Start", options: [.foreground])
+        let start = UNNotificationAction(identifier: "START", title: "Start Break", options: [.foreground])
         let snooze = UNNotificationAction(identifier: "SNOOZE",
-                                          title: "Snooze \(self.snoozeMinutes) min", options: [])
+                                          title: "Snooze \(self.snoozeMinutes) Minutes", options: [])
         let skip = UNNotificationAction(identifier: "SKIP", title: "Skip", options: [.foreground])
         let breakCategory = UNNotificationCategory(identifier: Self.breakCategory,
                                                    actions: [start, snooze, skip],
                                                    intentIdentifiers: [], options: [])
-        let reflect = UNNotificationAction(identifier: "REFLECT", title: "Reflect now", options: [.foreground])
-        let endDay = UNNotificationAction(identifier: "ENDDAY", title: "End day", options: [.foreground])
+        let reflect = UNNotificationAction(identifier: "REFLECT", title: "Reflect Now", options: [.foreground])
+        let endDay = UNNotificationAction(identifier: "ENDDAY", title: "End Day", options: [.foreground])
         let keepWorking = UNNotificationAction(identifier: "KEEPWORKING",
-                                               title: "Keep working", options: [])
+                                               title: "Keep Working", options: [])
         let windDown = UNNotificationCategory(identifier: Self.windDownCategory,
                                               actions: [endDay, keepWorking, reflect],
                                               intentIdentifiers: [], options: [])
         // Standing calls stay in the menu bar. Taking one must not steal focus
         // from the call that is still running.
-        let stand = UNNotificationAction(identifier: "STAND", title: "Take it standing", options: [])
-        let dismiss = UNNotificationAction(identifier: "DISMISS", title: "Not this time", options: [])
+        let stand = UNNotificationAction(identifier: "STAND", title: "Take It Standing", options: [])
+        let dismiss = UNNotificationAction(identifier: "DISMISS", title: "Not This Time", options: [])
         let standing = UNNotificationCategory(identifier: Self.standingCategory,
                                               actions: [stand, dismiss], intentIdentifiers: [], options: [])
-        let count = UNNotificationAction(identifier: "COUNT", title: "Count it", options: [.foreground])
-        let discard = UNNotificationAction(identifier: "DISCARD", title: "Don't count", options: [])
+        let count = UNNotificationAction(identifier: "COUNT", title: "Count It", options: [.foreground])
+        let discard = UNNotificationAction(identifier: "DISCARD", title: "Don't Count", options: [])
         let session = UNNotificationCategory(identifier: Self.sessionCategory,
                                              actions: [count, discard], intentIdentifiers: [], options: [])
         // A lunch reminder is not a due break; its actions must not start or
@@ -933,24 +933,43 @@ final class HotKeyManager: @unchecked Sendable {
 
     deinit { unregister() }
 
+    /// True while Carbon holds the key. A menu only shows a hotkey that works.
+    var isRegistered: Bool { hotKeyRef != nil }
+
+    private static let keyNames: [UInt32: String] = [
+        0: "A", 1: "S", 2: "D", 3: "F", 4: "H", 5: "G", 6: "Z", 7: "X",
+        8: "C", 9: "V", 11: "B", 12: "Q", 13: "W", 14: "E", 15: "R",
+        16: "Y", 17: "T", 32: "U", 34: "I", 31: "O", 35: "P",
+        37: "L", 38: "J", 40: "K", 45: "N", 46: "M",
+        18: "1", 19: "2", 20: "3", 21: "4", 22: "6", 23: "5",
+        25: "9", 26: "7", 28: "8", 29: "0",
+        27: "-", 24: "=", 33: "[", 30: "]", 41: ";", 39: "'",
+        43: ",", 47: ".", 44: "/", 42: "\\", 50: "`",
+        36: "↩", 48: "⇥", 49: "Space", 51: "⌫", 53: "Esc",
+        123: "←", 124: "→", 125: "↓", 126: "↑",
+    ]
+
     static func describe(_ setting: HotkeySetting) -> String {
         var out = ""
         if setting.control { out += "⌃" }
         if setting.option { out += "⌥" }
         if setting.shift { out += "⇧" }
         if setting.command { out += "⌘" }
-        let names: [UInt32: String] = [0: "A", 1: "S", 2: "D", 3: "F", 4: "H", 5: "G", 6: "Z", 7: "X",
-                                       8: "C", 9: "V", 11: "B", 12: "Q", 13: "W", 14: "E", 15: "R",
-                                       16: "Y", 17: "T", 32: "U", 34: "I", 31: "O", 35: "P",
-                                       37: "L", 38: "J", 40: "K", 45: "N", 46: "M",
-                                       18: "1", 19: "2", 20: "3", 21: "4", 22: "6", 23: "5",
-                                       25: "9", 26: "7", 28: "8", 29: "0",
-                                       27: "-", 24: "=", 33: "[", 30: "]", 41: ";", 39: "'",
-                                       43: ",", 47: ".", 44: "/", 42: "\\", 50: "`",
-                                       36: "↩", 48: "⇥", 49: "Space", 51: "⌫", 53: "Esc",
-                                       123: "←", 124: "→", 125: "↓", 126: "↑"]
-        out += names[setting.keyCode] ?? "Key \(setting.keyCode)"
+        out += keyNames[setting.keyCode] ?? "Key \(setting.keyCode)"
         return out
+    }
+
+    /// The hotkey as a menu key equivalent, so a menu item can draw it in the
+    /// shortcut column. nil for keys a menu cannot draw from one character.
+    static func menuKey(for setting: HotkeySetting) -> (key: String, modifiers: NSEvent.ModifierFlags)? {
+        guard let name = keyNames[setting.keyCode], name.count == 1,
+              let scalar = name.unicodeScalars.first, scalar.isASCII else { return nil }
+        var flags: NSEvent.ModifierFlags = []
+        if setting.control { flags.insert(.control) }
+        if setting.option { flags.insert(.option) }
+        if setting.shift { flags.insert(.shift) }
+        if setting.command { flags.insert(.command) }
+        return (name.lowercased(), flags)
     }
 }
 

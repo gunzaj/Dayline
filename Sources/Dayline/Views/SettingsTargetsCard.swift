@@ -8,46 +8,29 @@ extension SettingsView {
     /// set one; a row with a target edits it in place.
     var activityTargetsCard: some View {
         let options = ActivityTargets.options(settings: model.settings)
-        return DlCard {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Eyebrow(text: "Activity targets")
-                    Spacer()
-                    Text(model.settings.activityTargets.isEmpty
-                         ? "None set"
-                         : Fmt.count(model.settings.activityTargets.count, "target"))
-                        .font(.system(size: 10.5)).foregroundStyle(DL.muted)
-                }
-                Text("Say how much of each activity you want. Whatever is behind is suggested first; without a target, every exercise takes turns.")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(DL.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.bottom, 4)
-                if options.isEmpty {
-                    Text("Nothing to set a target for. Switch on some equipment or exercises first.")
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(DL.muted)
-                }
-                ForEach(options) { option in
-                    activityTargetRow(option)
-                }
-                Text("Breathing and lunch keep the daily targets above.")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(DL.muted)
-                    .padding(.top, 4)
+        return Section {
+            if options.isEmpty {
+                caption("Nothing to set a target for. Tick some equipment or exercises first.")
             }
+            ForEach(options) { option in
+                activityTargetRow(option)
+            }
+        } header: {
+            Text("Activity Targets")
+        } footer: {
+            Text("\(model.settings.activityTargets.isEmpty ? "None set" : Fmt.count(model.settings.activityTargets.count, "target")). Say how much of each activity you want. Whatever is behind is suggested first; without a target, every exercise takes turns. Breathing and lunch keep the daily targets above.")
         }
     }
 
     private func activityTargetRow(_ option: ActivityOption) -> some View {
         let target = model.settings.activityTarget(for: option.key)
-        return HStack(spacing: 8) {
+        return HStack(spacing: Space.xs) {
             Image(systemName: option.symbol)
                 .font(.system(size: 12))
                 .foregroundStyle(target == nil ? DL.muted : DL.accent)
                 .frame(width: 18)
+                .accessibilityHidden(true)
             Text(option.title)
-                .font(.system(size: 12.5, weight: target == nil ? .regular : .medium))
             if !option.isAvailable {
                 Chip(text: "Switched off", style: .plain)
             }
@@ -84,11 +67,11 @@ extension SettingsView {
                 .labelsHidden()
                 .fixedSize()
                 .accessibilityLabel("\(option.title) target period")
-                removeButton("Remove the \(option.title) target") {
+                removeButton("Remove the \(option.title) Target") {
                     model.updateSettings { $0.removeActivityTarget(option.key) }
                 }
             } else {
-                Button("Set target") {
+                Button("Set Target") {
                     model.updateSettings { $0.setActivityTarget(option.suggestedTarget) }
                 }
                 .buttonStyle(LinkButtonStyle())
@@ -96,7 +79,6 @@ extension SettingsView {
                 .accessibilityLabel("Set a target for \(option.title)")
             }
         }
-        .padding(.vertical, 3)
     }
 
     private func updateTarget(_ key: String, _ change: (inout ActivityTarget) -> Void) {

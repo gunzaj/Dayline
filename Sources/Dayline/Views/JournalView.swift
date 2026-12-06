@@ -71,50 +71,49 @@ struct JournalView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Kicker(text: "Journal")
+        HStack(alignment: .center, spacing: Space.sm) {
+            VStack(alignment: .leading, spacing: Space.xxs) {
                 Text("How the work felt")
-                    .font(.system(size: 26, weight: .bold, design: .rounded))
+                    .font(.dlTitle)
                     .tracking(-0.4)
                     .foregroundStyle(DL.ink)
                 Text("Entries keep the day's context: meetings, stress, Body Battery, breaks.")
-                    .font(.system(size: 14))
+                    .font(.dlBody)
                     .foregroundStyle(DL.muted)
             }
             Spacer()
-            HStack(spacing: 6) {
+            HStack(spacing: Space.xs) {
                 Image(systemName: "magnifyingglass").font(.system(size: 11)).foregroundStyle(DL.muted)
                 TextField("Search", text: $ui.search)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 12))
+                    .font(.dlBody)
                     .frame(width: 130)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+            .padding(.horizontal, Space.xs)
+            .padding(.vertical, Space.xxs)
+            .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(DL.field))
+            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
             if !model.state.settings.lastExportFolder.isEmpty {
                 Text(model.state.settings.lastExportFolder.split(separator: "/").last.map(String.init) ?? "Exported")
-                    .font(.system(size: 10.5))
+                    .font(.dlCaption)
                     .foregroundStyle(DL.muted)
             }
             Button("Export") { model.exportJournal() }
                 .buttonStyle(SecondaryButtonStyle())
         }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 16)
+        .padding(.horizontal, Space.lg)
+        .padding(.vertical, Space.md)
         .background(DL.titlebar)
     }
 
     private var sidebar: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 3) {
-                Button("New entry") {
+            LazyVStack(alignment: .leading, spacing: Space.xxs) {
+                Button("New Entry") {
                     ui.selectedDay = DayKey.make(model.now)
                 }
                 .buttonStyle(LinkButtonStyle())
-                .padding(.bottom, 4)
+                .padding(.bottom, Space.xxs)
                 ForEach(model.journalDayKeys(), id: \.self) { dayKey in
                     let date = DayKey.date(from: dayKey) ?? model.now
                     let entries = model.state.journal(on: dayKey)
@@ -122,13 +121,13 @@ struct JournalView: View {
                     Button {
                         ui.selectedDay = dayKey
                     } label: {
-                        HStack(spacing: 7) {
+                        HStack(spacing: Space.xs) {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(Fmt.dayMonth.string(from: date))
-                                    .font(.system(size: 12, weight: ui.selectedDay == dayKey ? .semibold : .regular))
+                                    .font(.dlBody.weight(ui.selectedDay == dayKey ? .semibold : .regular))
                                     .foregroundStyle(DL.ink)
                                 Text("\(Fmt.weekdayShort.string(from: date)) · \(entries.count) \(entries.count == 1 ? "entry" : "entries")")
-                                    .font(.system(size: 10))
+                                    .font(.dlCaption)
                                     .foregroundStyle(DL.muted)
                             }
                             Spacer()
@@ -136,11 +135,11 @@ struct JournalView: View {
                                 QuadrantDot(quadrant: q)
                             }
                         }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .padding(.horizontal, Space.xs)
+                        .padding(.vertical, Space.xxs)
+                        .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
                             .fill(ui.selectedDay == dayKey ? DL.accentSoft : .clear))
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
                             .strokeBorder(ui.selectedDay == dayKey ? DL.accentBorder : .clear, lineWidth: 1))
                         .contentShape(Rectangle())
                     }
@@ -148,12 +147,12 @@ struct JournalView: View {
                 }
                 if model.journalDayKeys().isEmpty {
                     Text("No entries yet. The hotkey ⌥⌘J opens this window from anywhere.")
-                        .font(.system(size: 11))
+                        .font(.dlCaption)
                         .foregroundStyle(DL.muted)
-                        .padding(.top, 12)
+                        .padding(.top, Space.sm)
                 }
             }
-            .padding(10)
+            .padding(Space.sm)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(DL.sidebar)
@@ -161,7 +160,7 @@ struct JournalView: View {
 
     private var detail: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: Space.md) {
                 dayHeader
                 if ui.selectedDay == DayKey.make(model.now) {
                     composer
@@ -178,19 +177,19 @@ struct JournalView: View {
                     }
                 }
             }
-            .padding(18)
+            .padding(Space.md)
         }
     }
 
     private var dayHeader: some View {
         let date = DayKey.date(from: ui.selectedDay) ?? model.now
         let metrics = model.metrics(for: ui.selectedDay)
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: Space.xxs) {
             HStack(alignment: .firstTextBaseline) {
                 Text(Fmt.weekdayLong.string(from: date))
-                    .font(.system(size: 18, weight: .semibold))
+                    .font(.dlHeadline)
                 Text(Fmt.dayMonthYear.string(from: date))
-                    .font(.system(size: 13))
+                    .font(.dlBody)
                     .foregroundStyle(DL.muted)
                 Spacer()
                 if metrics.isOff {
@@ -199,7 +198,7 @@ struct JournalView: View {
                     Chip(text: "Reflected", style: .calm, symbol: "checkmark")
                 }
             }
-            HStack(spacing: 6) {
+            HStack(spacing: Space.xs) {
                 Chip(text: Fmt.count(metrics.breaksTaken, "break"), style: .plain)
                 Chip(text: "\(Fmt.compactDuration(metrics.movedMinutes)) moving", style: .plain)
                 Chip(text: "\(String(format: "%.1f", metrics.meetingHours)) h calls", style: .plain)
@@ -210,30 +209,30 @@ struct JournalView: View {
     }
 
     private var composer: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: Space.xs) {
             HStack {
-                Eyebrow(text: ui.justSaved ? "Saved" : "New entry")
+                SectionHeader(text: ui.justSaved ? "Saved" : "New Entry")
                 Spacer()
                 Text("\(ui.draft.split(separator: " ").count) words")
-                    .font(.system(size: 10.5))
+                    .font(.dlCaption)
                     .foregroundStyle(DL.muted)
             }
             TextEditor(text: $ui.draft)
-                .font(.system(size: 13))
+                .font(.dlBody)
                 .scrollContentBackground(.hidden)
-                .padding(8)
+                .padding(Space.xs)
                 .frame(minHeight: 90, maxHeight: 180)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+                .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(DL.field))
+                .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
             HStack {
                 TextField("Tags, comma separated", text: $ui.tags)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 11.5))
+                    .font(.dlCaption)
                     .frame(width: 200)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+                    .padding(.horizontal, Space.xs)
+                    .padding(.vertical, Space.xxs)
+                    .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(DL.field))
+                    .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
                 Spacer()
                 Button("Discard") {
                     ui.draft = ""
@@ -241,7 +240,7 @@ struct JournalView: View {
                 }
                 .buttonStyle(SecondaryButtonStyle())
                 .disabled(ui.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                Button("Save entry") {
+                Button("Save Entry") {
                     let tagList = ui.tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
                     model.addJournalEntry(text: ui.draft, tags: tagList, at: model.now)
                     ui.draft = ""
@@ -253,20 +252,20 @@ struct JournalView: View {
                 .disabled(ui.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
-        .padding(14)
+        .padding(Space.md)
         .daylineCard()
     }
 
     private func entryCard(_ entry: JournalEntry) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: Space.xs) {
+            HStack(spacing: Space.xs) {
                 Image(systemName: entry.kind == .reflection ? "moon.stars" : "pencil.line")
                     .font(.system(size: 10))
                     .foregroundStyle(DL.muted)
                 Text(entry.kind == .reflection ? "Reflection" : "Note")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.dlCaption.weight(.semibold))
                 Text(Fmt.time.string(from: entry.at))
-                    .font(.system(size: 10.5, design: .monospaced))
+                    .font(.dlCaption.monospacedDigit())
                     .foregroundStyle(DL.muted)
                 Spacer()
                 if !entry.tags.isEmpty {
@@ -275,35 +274,36 @@ struct JournalView: View {
                     }
                 }
                 Button {
-                    model.deleteJournalEntry(id: entry.id)
+                    model.confirmDeleteJournalEntry(id: entry.id)
                 } label: {
                     Image(systemName: "trash").font(.system(size: 9.5))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableIconStyle())
                 .foregroundStyle(DL.muted)
                 .help("Delete entry")
                 .accessibilityLabel("Delete this journal entry")
             }
             if entry.promptAnswers.isEmpty {
                 Text(entry.text)
-                    .font(.system(size: 13))
+                    .font(.dlBody)
                     .foregroundStyle(DL.ink)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
                 ForEach(entry.promptAnswers) { answer in
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: Space.xxs) {
                         Text(answer.prompt)
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.dlCaption.weight(.semibold))
                             .foregroundStyle(DL.muted)
                         Text(answer.answer)
-                            .font(.system(size: 12.5))
+                            .font(.dlBody)
                             .foregroundStyle(DL.ink)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    .padding(.leading, 9)
-                    .overlay(alignment: .leading) {
-                        Rectangle().fill(DL.lineStrong).frame(width: 2)
-                    }
+                    .padding(.leading, Space.sm)
+                    .padding([.vertical, .trailing], Space.xs)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                        .fill(Color.bgSidebar))
                 }
             }
             if entry.kind == .reflection {
@@ -311,43 +311,48 @@ struct JournalView: View {
             }
             contextLine(entry.context)
         }
-        .padding(14)
+        .padding(Space.md)
         .daylineCard()
+        .contextMenu {
+            Button("Copy") { model.copyJournalEntry(id: entry.id) }
+            Divider()
+            Button("Delete", role: .destructive) { model.confirmDeleteJournalEntry(id: entry.id) }
+        }
     }
 
     /// The model's paragraph, visibly separate from the person's own words.
     @ViewBuilder
     private func reflectionParagraph(_ entry: JournalEntry) -> some View {
         if let paragraph = entry.aiParagraph, !paragraph.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 5) {
+            VStack(alignment: .leading, spacing: Space.xxs) {
+                HStack(spacing: Space.xxs) {
                     Image(systemName: "sparkles").font(.system(size: 9.5, weight: .semibold))
-                    Text("AI reflection").font(.system(size: 11, weight: .semibold))
+                    Text("AI reflection").font(.dlCaption.weight(.semibold))
                     Spacer()
                     Button("Remove") { model.removeReflectionParagraph(entryID: entry.id) }
                         .buttonStyle(.plain)
-                        .font(.system(size: 11))
-                        .foregroundStyle(DL.muted)
+                        .font(.dlCaption)
+                        .foregroundStyle(DL.accentText)
                 }
                 .foregroundStyle(DL.accentText)
                 Text(paragraph)
-                    .font(.system(size: 12.5))
+                    .font(.dlBody)
                     .foregroundStyle(DL.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
-            .padding(10)
+            .padding(Space.sm)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.accentSoft))
+            .background(RoundedRectangle(cornerRadius: Radius.inner(outer: Radius.card, padding: Space.md), style: .continuous).fill(DL.accentSoft))
         } else if model.reflectionParagraphEntryID == entry.id {
-            HStack(spacing: 6) {
+            HStack(spacing: Space.xs) {
                 ProgressView().controlSize(.small)
                 Text("Writing a reflection paragraph…")
-                    .font(.system(size: 11))
+                    .font(.dlCaption)
                     .foregroundStyle(DL.muted)
             }
         } else if model.settings.ai.reflectionParagraph, model.reflectionParagraphEntryID == nil {
-            Button("Write an AI reflection for this day") {
+            Button("Write an AI Reflection for This Day") {
                 model.writeReflectionParagraph(entryID: entry.id, dayKey: entry.dayKey,
                                                manual: true)
             }
@@ -356,36 +361,36 @@ struct JournalView: View {
     }
 
     private func checkInCard(_ checkIn: CheckIn) -> some View {
-        HStack(spacing: 9) {
+        HStack(spacing: Space.xs) {
             ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
                     .fill(DL.quadrantSoft(checkIn.quadrant))
                     .frame(width: 34, height: 34)
                 Text(String(checkIn.label.prefix(1)))
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.dlHeadline)
                     .foregroundStyle(DL.quadrant(checkIn.quadrant))
             }
             VStack(alignment: .leading, spacing: 1) {
                 Text(checkIn.title)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.dlBody.weight(.semibold))
                 Text("\(Fmt.time.string(from: checkIn.at)) · energy \(checkIn.energy) of 4, pleasantness \(checkIn.mood) of 4")
-                    .font(.system(size: 10.5))
+                    .font(.dlCaption)
                     .foregroundStyle(DL.muted)
                 if !checkIn.drivers.isEmpty {
                     Text("Driven by \(checkIn.drivers.map(\.label).joined(separator: ", ").lowercased())")
-                        .font(.system(size: 10.5))
+                        .font(.dlCaption)
                         .foregroundStyle(DL.muted)
                 }
                 if !checkIn.note.isEmpty {
                     Text(checkIn.note)
-                        .font(.system(size: 11.5))
+                        .font(.dlCaption)
                         .foregroundStyle(DL.ink)
                 }
             }
             Spacer()
         }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.quadrantSoft(checkIn.quadrant).opacity(0.6)))
+        .padding(Space.sm)
+        .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.quadrantSoft(checkIn.quadrant).opacity(0.6)))
     }
 
     private func contextLine(_ context: EntryContext) -> some View {
@@ -396,10 +401,10 @@ struct JournalView: View {
         parts.append("\(context.standingMinutes) min moving")
         if context.meetingHours > 0 { parts.append(String(format: "%.1f h calls", context.meetingHours)) }
         if let last = context.lastMeetingTitle { parts.append("after \(last)") }
-        return HStack(spacing: 5) {
+        return HStack(spacing: Space.xxs) {
             Image(systemName: "waveform.path.ecg").font(.system(size: 9.5))
             Text(parts.joined(separator: " · "))
-                .font(.system(size: 10))
+                .font(.dlCaption)
                 .lineLimit(2)
         }
         .foregroundStyle(DL.muted)
@@ -407,27 +412,27 @@ struct JournalView: View {
 
     private var searchList: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 10) {
+            LazyVStack(alignment: .leading, spacing: Space.sm) {
                 Text("\(searchResults.count) result\(searchResults.count == 1 ? "" : "s") for “\(ui.search)”")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.dlBody.weight(.semibold))
                 ForEach(searchResults) { entry in
                     Button {
                         ui.selectedDay = entry.dayKey
                         ui.search = ""
                     } label: {
-                        VStack(alignment: .leading, spacing: 3) {
+                        VStack(alignment: .leading, spacing: Space.xxs) {
                             Text(Fmt.dayMonthYear.string(from: entry.at))
-                                .font(.system(size: 10.5))
+                                .font(.dlCaption)
                                 .foregroundStyle(DL.muted)
                             Text(entry.text)
-                                .font(.system(size: 12.5))
+                                .font(.dlBody)
                                 .foregroundStyle(DL.ink)
                                 .lineLimit(3)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(10)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DL.panel))
-                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+                        .padding(Space.sm)
+                        .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.panel))
+                        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                 }
@@ -435,7 +440,7 @@ struct JournalView: View {
                     EmptyStateView(symbol: "magnifyingglass", title: "No matches", message: "Try a word you remember writing.")
                 }
             }
-            .padding(18)
+            .padding(Space.md)
         }
     }
 }

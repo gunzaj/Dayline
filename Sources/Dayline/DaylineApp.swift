@@ -53,17 +53,6 @@ final class OverlayWindow: NSWindow {
     override var canBecomeMain: Bool { true }
 }
 
-/// One entry from the app menu's "Start activity" submenus.
-private final class ActivityMenuChoice: NSObject {
-    let exerciseID: String
-    let minutes: Int
-
-    init(exerciseID: String, minutes: Int) {
-        self.exerciseID = exerciseID
-        self.minutes = minutes
-    }
-}
-
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate {
     let model = AppModel.shared
@@ -75,13 +64,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private var statusAppearanceObservation: NSKeyValueObservation?
     private var noticePanel: NSPanel?
     private var noticeObservation: AnyCancellable?
+    /// The main menu bar and the status item's right-click menu.
+    private lazy var menus = MenuController(model: model,
+                                            show: { [weak self] route in self?.show(route) },
+                                            showAbout: { [weak self] in self?.showAbout() })
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildStatusItem()
         buildPopover()
-        buildMenu()
         wireModel()
         model.start()
+        // After `start()`: the Break menu shows the global hotkeys, and only
+        // the ones that registered.
+        menus.install()
         // DAYLINE_SHOW is the screenshot/debug route. It skips onboarding so the
         // requested screen is the one captured.
         if model.onboardingStep != nil,
@@ -142,7 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         guard let button = statusItem.button else { return }
         button.image = statusImage()
         button.imagePosition = .imageLeading
-        button.font = .systemFont(ofSize: 11.5, weight: .medium)
+        button.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
         button.target = self
         button.action = #selector(statusItemClicked(_:))
         button.setAccessibilityLabel("Dayline")
@@ -155,29 +150,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         updateStatusItem()
     }
 
-    /// The colours the menu bar icon can take. Each has a brighter variant
-    /// for a dark menu bar and a deeper one for a light menu bar.
-    private enum StatusTint {
-        case accent, calm, warm, alert
-
-        func color(onDark: Bool) -> NSColor {
-            switch self {
-            case .accent: return onDark ? NSColor(Color(hex: 0xFF9A3D)) : NSColor(Color(hex: 0xD96B0B))
-            case .calm:   return onDark ? NSColor(Color(hex: 0x5FD0A8)) : NSColor(Color(hex: 0x1F7A5E))
-            case .warm:   return onDark ? NSColor(Color(hex: 0xF5BC5C)) : NSColor(Color(hex: 0xA86A0C))
-            case .alert:  return onDark ? NSColor(Color(hex: 0xFF8A78)) : NSColor(Color(hex: 0xC2412F))
-            }
-        }
-    }
-
     private var menuBarIsDark: Bool {
         let appearance = statusItem.button?.effectiveAppearance ?? NSApp.effectiveAppearance
         let match = appearance.bestMatch(from: [.aqua, .darkAqua, .vibrantLight, .vibrantDark])
         return match == .darkAqua || match == .vibrantDark
     }
 
-    /// The Dayline glyph in the given colour, at both 1x and 2x.
-    private func statusImage(_ tint: StatusTint = .accent) -> NSImage? {
+    /// The Dayline glyph at both 1x and 2x. With no tint it is a template
+    /// image, which the menu bar draws in its own colour like every other
+    /// icon there; a tint is only for a due or overdue break.
+    private func statusImage(_ tint: StatusTint? = nil) -> NSImage? {
         let size = NSSize(width: 18, height: 18)
         let glyph = NSImage(size: size)
         for name in ["MenuBarIcon.png", "MenuBarIcon@2x.png"] {
@@ -188,6 +170,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             glyph.addRepresentation(rep)
         }
         guard !glyph.representations.isEmpty else { return symbolIcon("figure.walk", tint) }
+        guard let tint else {
+            glyph.isTemplate = true
+            return glyph
+        }
         let color = tint.color(onDark: menuBarIsDark)
         let image = NSImage(size: size, flipped: false) { rect in
             glyph.draw(in: rect)
@@ -246,132 +232,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     }
 
     private func showStatusMenu() {
-        let menu = NSMenu()
-        let open = NSMenuItem(title: "Open Dayline", action: #selector(menuOpen), keyEquivalent: "")
-        open.target = self
-        menu.addItem(open)
-        menu.addItem(.separator())
-        // Whatever is running can be paused or ended from here.
-        if let session = model.session {
-            if model.sessionBelongsToCurrentMeeting {
-                addItem(to: menu, "Meeting ended, end \(session.exercise.displayTitle)", #selector(menuMeetingEnded))
-            }
-            addItem(to: menu, "End \(session.exercise.displayTitle) now", #selector(menuEndSession))
-            addItem(to: menu, session.isPaused ? "Resume" : "Pause",
-                    session.isPaused ? #selector(menuResumeSession) : #selector(menuPauseSession))
-            addItem(to: menu, "Stop, no credit", #selector(menuAbandonSession))
-            menu.addItem(.separator())
-        } else if model.endableMeeting != nil {
-            addItem(to: menu, "Meeting ended", #selector(menuMeetingEnded))
-            menu.addItem(.separator())
-        }
-        if model.session == nil, model.today?.end == nil, model.today?.start != nil {
-            let brk = NSMenuItem(title: "Start a break", action: #selector(menuBreak), keyEquivalent: "")
-            brk.target = self
-            menu.addItem(brk)
-            let activity = NSMenuItem(title: "Start activity", action: nil, keyEquivalent: "")
-            activity.submenu = startActivityMenu()
-            menu.addItem(activity)
-        }
-        if model.today?.start == nil {
-            let start = NSMenuItem(title: "Start day", action: #selector(menuStartDay), keyEquivalent: "")
-            start.target = self
-            menu.addItem(start)
-        } else if model.today?.end == nil {
-            let end = NSMenuItem(title: "End day", action: #selector(menuEndDay), keyEquivalent: "")
-            end.target = self
-            menu.addItem(end)
-        }
-        let quick = NSMenuItem(title: "Quick break", action: nil, keyEquivalent: "")
-        let quickMenu = NSMenu(title: "Quick break")
-        for (title, kind) in [("Box breathing", BreakKind.boxBreathing),
-                              ("Walk on the pad", .walkingPad),
-                              ("Stand up and stretch", .standUpStretch),
-                              ("Squats", .squats),
-                              ("Eye rest", .eyeRest),
-                              ("Walk outside", .outdoorWalk),
-                              ("Lunch away", .lunch)] {
-            let item = NSMenuItem(title: title, action: #selector(menuQuickBreak(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = kind.rawValue
-            quickMenu.addItem(item)
-        }
-        quick.submenu = quickMenu
-        menu.addItem(quick)
-        let off = NSMenuItem(title: model.today?.isOff == true ? "Back on today" : "Off today",
-                             action: #selector(menuOff), keyEquivalent: "")
-        off.target = self
-        menu.addItem(off)
-        menu.addItem(.separator())
-        let quit = NSMenuItem(title: "Quit Dayline", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        menu.addItem(quit)
-        statusItem.menu = menu
+        statusItem.menu = menus.statusMenu()
         statusItem.button?.performClick(nil)
         statusItem.menu = nil
-    }
-
-    private func addItem(to menu: NSMenu, _ title: String, _ action: Selector) {
-        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
-        item.target = self
-        menu.addItem(item)
-    }
-
-    @objc private func menuEndSession() { model.endSession() }
-    @objc private func menuPauseSession() { model.pauseSession() }
-    @objc private func menuResumeSession() { model.resumeSession() }
-    @objc private func menuAbandonSession() { model.abandonSession() }
-    @objc private func menuMeetingEnded() { model.endMeetingNow() }
-    @objc private func menuOpen() { show(.main) }
-    @objc private func menuBreak() { model.startBreakNow() }
-    @objc private func menuStartDay() { model.startDay() }
-    @objc private func menuEndDay() { model.endDay() }
-    @objc private func menuOff() { model.toggleOffToday() }
-    @objc private func menuQuickBreak(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String,
-              let kind = BreakKind(rawValue: raw) else { return }
-        model.startBreak(kind: kind)
-    }
-
-    /// Every activity, with the picker's lengths under each one. Blocks come
-    /// first so a meeting-length standing block is two clicks away.
-    private func startActivityMenu() -> NSMenu {
-        let menu = NSMenu(title: "Start activity")
-        var didSeparateBreaks = false
-        for exercise in model.activityChoices {
-            let isBlock = exercise.isBlock
-            if !isBlock, !didSeparateBreaks {
-                menu.addItem(.separator())
-                didSeparateBreaks = true
-            }
-            let parent = NSMenuItem(title: exercise.name, action: nil, keyEquivalent: "")
-            let lengths = NSMenu(title: exercise.name)
-            for minutes in exercise.durationPresets {
-                let item = NSMenuItem(title: "\(minutes) min",
-                                      action: #selector(menuStartActivity(_:)), keyEquivalent: "")
-                item.target = self
-                item.representedObject = ActivityMenuChoice(exerciseID: exercise.id, minutes: minutes)
-                lengths.addItem(item)
-            }
-            lengths.addItem(.separator())
-            let custom = NSMenuItem(title: "Custom minutes…",
-                                    action: #selector(menuCustomActivity(_:)), keyEquivalent: "")
-            custom.target = self
-            custom.representedObject = exercise.id
-            lengths.addItem(custom)
-            parent.submenu = lengths
-            menu.addItem(parent)
-        }
-        return menu
-    }
-
-    @objc private func menuStartActivity(_ sender: NSMenuItem) {
-        guard let choice = sender.representedObject as? ActivityMenuChoice else { return }
-        model.startActivity(id: choice.exerciseID, minutes: choice.minutes)
-    }
-
-    @objc private func menuCustomActivity(_ sender: NSMenuItem) {
-        guard let exerciseID = sender.representedObject as? String else { return }
-        model.openActivityPicker(exerciseID: exerciseID)
     }
 
     private func updateStatusItem() {
@@ -386,7 +249,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         } else if decision.phase == .dayOff {
             title = ""
         } else if decision.isDue {
-            title = decision.step == .overlay ? "Break" : (decision.kind?.shortTitle ?? "Break")
+            title = "Due"
         } else if decision.isPausedByMedia, let meeting = decision.waitingForMeeting {
             title = Meetings.isMeetingCandidate(meeting) ? "In call" : "Busy"
         } else if let seconds = model.secondsUntilDue, seconds <= 60 * 60 {
@@ -398,7 +261,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         if let warning = model.meetingWarning, title.isEmpty {
             title = "\(Int(ceil(warning.occupiedHours)))h"
         }
-        button.title = title.isEmpty ? "" : " " + title
+        let shown = title.isEmpty ? "" : " " + title
+        if let tint = dueTint(decision), !shown.isEmpty {
+            // Only a due break is drawn in colour, word included.
+            button.attributedTitle = NSAttributedString(string: shown, attributes: [
+                .foregroundColor: tint.color(onDark: menuBarIsDark),
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium),
+            ])
+        } else {
+            // A plain title is drawn by the menu bar in its own colour.
+            button.title = shown
+        }
         button.contentTintColor = nil
         let baseTooltip = model.session.map {
             "\($0.exercise.displayTitle) · \(max(0, Int(ceil(Double(model.sessionSecondsRemaining) / 60)))) min left. Click to pause or end it."
@@ -417,21 +290,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         button.imagePosition = .imageLeading
     }
 
-    /// The dot said "something is wrong" from the moment the app launched.
-    /// The icon says what is actually happening, in colour: a session (green),
-    /// a due break (orange), a warning (red), or how much of today's standing
-    /// target is done.
+    /// The colour for a break that is due, and nil for everything else. A
+    /// break that has reached the overlay step is overdue and turns red.
+    private func dueTint(_ decision: BreakDecision) -> StatusTint? {
+        guard model.session == nil, model.pendingConfirmation == nil,
+              decision.phase != .dayOff, decision.isDue else { return nil }
+        return decision.step == .overlay ? .alert : .accent
+    }
+
+    /// The icon says what is happening by its shape: a timer for a session, a
+    /// bell for a due break, an arc for how much of today's standing target
+    /// is done. It is monochrome, like the icons around it, except when a
+    /// break is due.
     private func menuBarIcon(decision: BreakDecision, warning: MeetingWarning?) -> NSImage? {
         if let session = model.session {
             let name = session.kind == .boxBreathing
                 ? "lungs.fill"
                 : (session.isPaused ? "pause.circle.fill" : "timer")
-            let tint: StatusTint = session.isPaused ? .warm : .calm
-            return symbolIcon(name, tint) ?? statusImage(tint)
+            return symbolIcon(name, nil) ?? statusImage()
         }
-        if model.pendingConfirmation != nil { return symbolIcon("checkmark.circle.fill", .calm) }
-        if decision.isDue { return symbolIcon("bell.fill", .accent) }
-        if warning != nil { return symbolIcon("exclamationmark.triangle.fill", .alert) }
+        if model.pendingConfirmation != nil { return symbolIcon("checkmark.circle.fill", nil) }
+        if let tint = dueTint(decision) { return symbolIcon("bell.fill", tint) }
+        if warning != nil { return symbolIcon("exclamationmark.triangle.fill", nil) }
         if decision.phase == .dayOff { return statusImage() }
         let targets = model.today?.targets ?? model.settings.targets
         let moved = model.todayMetrics.movedMinutes
@@ -439,29 +319,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         return progressIcon(Double(moved) / Double(targets.standingMinutes))
     }
 
-    private func symbolIcon(_ name: String, _ tint: StatusTint) -> NSImage? {
-        let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
-            .applying(.init(paletteColors: [tint.color(onDark: menuBarIsDark)]))
+    private func symbolIcon(_ name: String, _ tint: StatusTint?) -> NSImage? {
+        var config = NSImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
+        if let tint {
+            config = config.applying(.init(paletteColors: [tint.color(onDark: menuBarIsDark)]))
+        }
         guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
             .withSymbolConfiguration(config) else { return nil }
-        image.isTemplate = false
+        image.isTemplate = tint == nil
         return image
     }
 
-    /// A 16 pt arc. The track is a faint tone of the menu bar's own text
-    /// colour; the completed part is solid accent.
+    /// A 16 pt arc, as a template image: the track is faint, the completed
+    /// part solid, and the menu bar supplies the colour.
     private func progressIcon(_ fraction: Double) -> NSImage {
         let side: CGFloat = 16
-        let onDark = menuBarIsDark
-        let trackColor = (onDark ? NSColor.white : NSColor.black).withAlphaComponent(0.32)
-        let arcColor = StatusTint.accent.color(onDark: onDark)
         let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { _ in
             let center = NSPoint(x: side / 2, y: side / 2)
             let radius: CGFloat = 5.6
             let track = NSBezierPath()
             track.appendArc(withCenter: center, radius: radius, startAngle: 0, endAngle: 360)
             track.lineWidth = 1.6
-            trackColor.setStroke()
+            NSColor.black.withAlphaComponent(0.32).setStroke()
             track.stroke()
             let done = min(1, max(0, fraction))
             if done > 0.01 {
@@ -470,76 +349,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                               startAngle: 90, endAngle: 90 - 360 * done, clockwise: true)
                 arc.lineWidth = 2.4
                 arc.lineCapStyle = .round
-                arcColor.setStroke()
+                NSColor.black.setStroke()
                 arc.stroke()
             }
             return true
         }
-        image.isTemplate = false
+        image.isTemplate = true
         return image
     }
 
-    private func buildMenu() {
-        let main = NSMenu()
-        let appItem = NSMenuItem()
-        main.addItem(appItem)
-        let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "About Dayline", action: #selector(showAbout), keyEquivalent: "")
-            .target = self
-        appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Settings…", action: #selector(menuSettings), keyEquivalent: ",")
-            .target = self
-        appMenu.addItem(withTitle: "Journal…", action: #selector(menuJournal), keyEquivalent: "j")
-            .target = self
-        appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Quit Dayline", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        appItem.submenu = appMenu
-
-        let editItem = NSMenuItem()
-        main.addItem(editItem)
-        let edit = NSMenu(title: "Edit")
-        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
-        edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
-        edit.addItem(.separator())
-        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        editItem.submenu = edit
-
-        let windowItem = NSMenuItem()
-        main.addItem(windowItem)
-        let window = NSMenu(title: "Window")
-        window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
-        window.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        window.addItem(.separator())
-        window.addItem(withTitle: "Dayline", action: #selector(menuOpen), keyEquivalent: "0").target = self
-        window.addItem(withTitle: "Today's plan", action: #selector(menuPlan), keyEquivalent: "p").target = self
-        window.addItem(withTitle: "Summaries", action: #selector(menuSummaries), keyEquivalent: "y").target = self
-        window.addItem(withTitle: "Meetings", action: #selector(menuMeetings), keyEquivalent: "e").target = self
-        windowItem.submenu = window
-        NSApp.mainMenu = main
-    }
-
-    @objc private func showAbout() {
+    private func showAbout() {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"
         let alert = NSAlert()
         alert.messageText = "Dayline \(version) (\(build))"
         alert.informativeText = "A workday coach that gets you out of the chair.\n\nLocal-first. Calendar and idle signals stay on this Mac. Nothing is sent anywhere without your choice."
         alert.addButton(withTitle: "OK")
-        alert.addButton(withTitle: "Save diagnostics…")
+        alert.addButton(withTitle: "Save Diagnostics…")
         NSApp.activate(ignoringOtherApps: true)
         if alert.runModal() == .alertSecondButtonReturn {
             model.exportDiagnostics()
         }
     }
-
-    @objc private func menuSettings() { show(.settings) }
-    @objc private func menuJournal() { show(.journal) }
-    @objc private func menuPlan() { show(.plan) }
-    @objc private func menuSummaries() { show(.summaries) }
-    @objc private func menuMeetings() { show(.meetings) }
 
     // MARK: - Model wiring
 
@@ -701,7 +532,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             window = makeWindow(title: "Dayline", size: NSSize(width: 1240, height: 820), route: route)
             window.minSize = NSSize(width: 960, height: 600)
             window.setFrameAutosaveName("dayline.main")
-            window.contentView = NSHostingView(rootView: MainWindowView().environmentObject(model).daylineTheme())
+            // The sidebar runs to the top of the window, under the toolbar.
+            window.styleMask.insert(.fullSizeContentView)
+            window.toolbarStyle = .unified
+            let host = NSHostingView(rootView: MainWindowView().environmentObject(model).daylineTheme())
+            // The split view's title, subtitle and toolbar belong to this
+            // hand-built window.
+            host.sceneBridgingOptions = [.title, .toolbars]
+            window.contentView = host
         case .reflection:
             window = makeWindow(title: "End of day", size: NSSize(width: 820, height: 760), route: route)
             // The reflection content has a fixed two-column chart/card row.
@@ -711,7 +549,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             window = makeWindow(title: "Dayline Settings", size: NSSize(width: 900, height: 700), route: route)
             // The widest settings controls need more than the generic minimum.
             window.minSize = NSSize(width: 820, height: 640)
-            window.contentView = NSHostingView(rootView: SettingsView().environmentObject(model).daylineTheme())
+            window.styleMask.insert(.fullSizeContentView)
+            window.toolbarStyle = .unified
+            let host = NSHostingView(rootView: SettingsView().environmentObject(model).daylineTheme())
+            // The pane's name in the toolbar comes from the SwiftUI side.
+            host.sceneBridgingOptions = [.title, .toolbars]
+            window.contentView = host
         case .checkIn:
             window = makeWindow(title: "How are you doing?", size: NSSize(width: 540, height: 800), route: route)
             window.minSize = NSSize(width: 520, height: 620)

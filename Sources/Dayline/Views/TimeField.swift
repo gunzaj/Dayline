@@ -27,11 +27,11 @@ struct TimeField: View {
     @FocusState private var filterFocused: Bool
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: Space.xxs) {
             TextField("09:00", text: $ui.text)
                 .textFieldStyle(.plain)
                 .multilineTextAlignment(.center)
-                .font(.system(size: 12.5, design: .monospaced))
+                .font(.dlBody.monospacedDigit())
                 .focused($focused)
                 .frame(width: 42)
             Button {
@@ -44,18 +44,18 @@ struct TimeField: View {
                     .frame(width: 16, height: 18)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableIconStyle())
             .accessibilityLabel("Choose time")
             .help("Choose a time")
             .popover(isPresented: $ui.showsPicker, arrowEdge: .bottom) {
                 picker
             }
         }
-        .padding(.horizontal, 5)
-        .padding(.vertical, 4)
+        .padding(.horizontal, Space.xxs)
+        .padding(.vertical, Space.xxs)
         .frame(width: 74)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(DL.field))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(DL.field))
+        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
         .help("Type a time like 0930, or click the clock for quick times")
         .onAppear {
             ui.text = value
@@ -183,25 +183,25 @@ struct TimeField: View {
     }
 
     private var picker: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Eyebrow(text: "Pick a time")
+        VStack(alignment: .leading, spacing: Space.sm) {
+            HStack(spacing: Space.xs) {
+                SectionHeader(text: "Pick a Time")
                 Spacer()
                 Button("Now") {
                     choose(TimeOfDay.now())
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 11.5, weight: .semibold))
+                .font(.dlCaption.weight(.semibold))
                 .foregroundStyle(DL.accentText)
             }
             filterField
             timeList
             Text("15-minute steps. Type an exact time, like 0910.")
-                .font(.system(size: 9.5))
+                .font(.dlCaption)
                 .foregroundStyle(DL.muted)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(12)
+        .padding(Space.sm)
         .frame(width: 228)
         .onAppear {
             ui.query = ""
@@ -211,13 +211,13 @@ struct TimeField: View {
     }
 
     private var filterField: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: Space.xxs) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 9.5, weight: .semibold))
                 .foregroundStyle(DL.muted)
             TextField("Type a time", text: $ui.query)
                 .textFieldStyle(.plain)
-                .font(.system(size: 11.5))
+                .font(.dlCaption)
                 .focused($filterFocused)
                 .accessibilityLabel("Filter times")
                 .onSubmit { chooseFirstMatch() }
@@ -229,14 +229,15 @@ struct TimeField: View {
                         .font(.system(size: 10))
                         .foregroundStyle(DL.muted)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressableIconStyle())
                 .accessibilityLabel("Clear filter")
+                .help("Clear the filter")
             }
         }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 5)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(DL.field))
-        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous)
+        .padding(.horizontal, Space.xs)
+        .padding(.vertical, Space.xxs)
+        .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(DL.field))
+        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
             .strokeBorder(filterFocused ? DL.accentBorder : DL.line, lineWidth: 1))
     }
 
@@ -253,14 +254,14 @@ struct TimeField: View {
                     }
                     if listSlots.isEmpty && exactMatch == nil {
                         Text("No times match.")
-                            .font(.system(size: 11))
+                            .font(.dlCaption)
                             .foregroundStyle(DL.muted)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 10)
+                            .padding(.horizontal, Space.xs)
+                            .padding(.vertical, Space.xs)
                     }
                 }
-                .padding(.vertical, 2)
+                .padding(.vertical, Space.xxs)
             }
             .frame(height: 244)
             .onAppear {
@@ -277,13 +278,13 @@ struct TimeField: View {
         return Button {
             choose(TimeOfDay(minutes))
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: Space.xs) {
                 Text(TimeOfDay(minutes).display)
-                    .font(.system(size: 12.5, design: .monospaced))
+                    .font(.dlBody.monospacedDigit())
                     .foregroundStyle(DL.ink)
                 if let label {
                     Text(label)
-                        .font(.system(size: 9, weight: .medium))
+                        .font(.dlCaption.weight(.semibold))
                         .foregroundStyle(DL.muted)
                 }
                 Spacer(minLength: 0)
@@ -293,11 +294,11 @@ struct TimeField: View {
                         .foregroundStyle(DL.accentText)
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .padding(.horizontal, Space.xs)
+            .padding(.vertical, Space.xxs)
+            .background(RoundedRectangle(cornerRadius: Radius.inner(outer: Radius.control, padding: Space.xxs), style: .continuous)
                 .fill(rowFill(minutes)))
-            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .overlay(RoundedRectangle(cornerRadius: Radius.inner(outer: Radius.control, padding: Space.xxs), style: .continuous)
                 .strokeBorder(selected ? DL.accentBorder : .clear, lineWidth: 1))
             .contentShape(Rectangle())
         }

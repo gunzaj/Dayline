@@ -1,5 +1,134 @@
 # Changelog
 
+## Unreleased
+
+### A real Mac menu bar
+
+- New Day, Break and View menus. Everything the popover can do is now in the
+  menu bar: start or end the day, take today off, start a focus block, start,
+  snooze or skip a break, check in, write a journal entry.
+- A command that does not apply right now is greyed out instead of missing, so
+  the menus always look the same.
+- The sections of the window are on ⌘1 to ⌘6, and View › Hide Sidebar is ⌃⌘S.
+  ⌘P, ⌘F, ⌘G, ⌘E, ⌘J and ⌘Y went back to Print and Find, which they had been
+  taken from.
+- Buttons and menu items are in Title Case, the way the rest of macOS writes
+  them: Start Break, Snooze 10 Minutes, Check In…
+
+### A window that works like a Mac window
+
+- The main window has the standard Mac sidebar, grouped into Today (Overview,
+  Plan), Log (Activities, Journal) and Review (Summaries, Meetings). Hide it
+  from the toolbar or with ⌃⌘S.
+- The toolbar shows where you are and today's date, with Check In… and Start
+  Break one click away.
+- Settings moved out of the sidebar. It is where every Mac app keeps it: in
+  the Dayline menu (⌘,) and behind the gear in the popover.
+- A Help menu, with the search field macOS adds to it: type the name of any
+  command to find it. Dayline Help (⌘?) opens the README.
+
+### Settings
+
+- Settings looks and behaves like System Settings: a sidebar of eight panes
+  (General, Schedule, Breaks, Equipment, Calendar, Garmin, Journal, AI), each
+  a list of grouped rows, with the pane's name in the toolbar.
+- Settings reopens on the pane you last used.
+- A switch now always means "this whole feature, on or off", and a checkbox
+  always means "this item in a list". Workdays, calendars, exercises,
+  standing-call rules and check-ins are checkboxes.
+- Equipment: one Use built-in equipment switch over the list of what you own.
+  Switching it off dims the list and keeps your ticks for when you switch it
+  back on. Add Equipment… and Remove are under the list; click a row to select
+  it.
+- Standing-call rules choose Include or Exclude from a pop-up.
+- If calendar access was refused, Settings offers Open Privacy Settings…,
+  the only place macOS lets you change it.
+
+### When something is missing
+
+- Screens that depend on something that is not there now say so, and offer the
+  one thing that fixes it: Set Up Garmin… or Retry, Open Privacy Settings… for
+  a refused calendar, Add Key… for AI insights.
+- A day off and a weekday with no work hours say that nothing is planned,
+  instead of showing an empty plan.
+- The first time you open Dayline, the Overview says what to do first.
+- Clock times, table labels and buttons make room for longer text (a 12-hour
+  clock, a longer word) instead of cutting it off. Table columns that cannot
+  grow show the full text when you point at them.
+
+### Easier to read
+
+- Skip, Delete and error messages are a darker red that passes the contrast
+  standard. The old red did not.
+- Four text levels that look different from one another, instead of two greys
+  that were hard to tell apart.
+- The small print on an amber, green or red card takes the card's colour
+  instead of grey.
+- Times and countdowns are in the system font with fixed-width digits, not a
+  typewriter face.
+
+### The day as a calendar
+
+- The Overview opens on a day calendar, like every other calendar you use:
+  meetings, lunch, the breaks you took, the one that is due and the ones still
+  planned, with a line for now. It replaces the five big-number tiles.
+- The calendar covers your work hours and stretches to fit anything outside
+  them. Overlapping meetings sit side by side; past items fade.
+- Next to it: the break that is due or next, today's goals as bars with the
+  numbers written out, and your streaks.
+
+### A calmer popover
+
+- One status card with one clear action, instead of up to four cards stacked.
+- The title is how far into the day you are ("3 h 12 min in"), with the date
+  and your pace under it ("On pace for 5 of 6 breaks").
+- Next Up shows the next three things on the plan as calendar rows.
+- Goals are four bars with their numbers, replacing the four rings.
+- Everything waiting on you (breaks to confirm, the wind-down, lunch,
+  yesterday's wrap-up, a call to stand for) is one row with a Review… menu.
+- The footer is one row: Focus, Take Today Off and Settings.
+- The Garmin tiles and the Friday week card moved out of the popover; both
+  are in Summaries.
+
+### Right-click
+
+- Right-click a planned break to change its exercise, pin it or open it in the
+  plan; a meeting to open it in Calendar or choose standing or seated; an
+  activity to edit or delete it; a journal entry to copy or delete it.
+- Deleting a journal entry now asks first.
+
+### The break overlay
+
+- It arrives in one movement: the background fades in and the card rises with
+  everything on it. With Reduce Motion on, it only fades.
+- Shorter: the exercise, then one line with the length, the type and the
+  reason. Return starts the break and Esc hides the overlay, and both keys
+  are shown.
+
+### One visual system
+
+- Four text sizes instead of fourteen: 11, 13, 15 and 22 pt. Nothing is
+  smaller than 11 pt any more.
+- Spacing sits on one scale (4, 8, 12, 16, 24, 32), so cards and rows line up
+  from screen to screen.
+- No more ALL-CAPS labels. Section headings are in Title Case, and the date on
+  the Overview moved into the line under the title.
+- The menu bar icon is monochrome like its neighbours. It turns orange and
+  says "Due" only when a break is due, and red when the break is overdue.
+- Journal answers sit in a soft filled block instead of beside a grey stripe.
+
+### Faster to the touch
+
+- Every button dips slightly when pressed.
+- Switching section, Settings tab or Summaries tab is instant. The fades are
+  gone from anything you do many times a day.
+- The break overlay's close button is easier to hit.
+
+### For contributors
+
+- `docs/DESIGN.md` holds the design rules: colours with their contrast, type,
+  spacing, motion, wording and what not to build.
+
 ## 1.2.3 — 2026-12-01
 
 ### The day starts when you say so

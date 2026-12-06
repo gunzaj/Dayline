@@ -2,19 +2,42 @@ import AppKit
 import DaylineCore
 import SwiftUI
 
-/// The desktop window: a sidebar over everything Dayline knows, so the menu bar
-/// is a shortcut rather than the only way in.
+/// The desktop window: the system sidebar over everything Dayline knows, so
+/// the menu bar is a shortcut rather than the only way in.
+///
+/// `NavigationSplitView` brings the sidebar material, the collapse animation,
+/// the toolbar toggle and keyboard navigation with it. The window is still
+/// built by hand in `AppDelegate`; its hosting view passes the title and the
+/// toolbar declared here on to that window.
 struct MainWindowView: View {
     @EnvironmentObject private var model: AppModel
-    /// The clock publishes separately so this screen redraws every second
-    /// only when it shows live time, not on the model's 10-second tick.
-    @ObservedObject private var clock = AppModel.shared.clock
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// View > Hide Sidebar and the toolbar button drive the same flag.
+    private var columns: Binding<NavigationSplitViewVisibility> {
+        Binding(get: { model.sidebarVisible ? .all : .detailOnly },
+                set: { model.sidebarVisible = $0 != .detailOnly })
+    }
+
+    private var selection: Binding<MainSection?> {
+        Binding(get: { model.mainSection },
+                set: { if let section = $0 { model.mainSection = section } })
+    }
 
     var body: some View {
-        HStack(spacing: 0) {
-            sidebar
-                .frame(width: 210)
+        NavigationSplitView(columnVisibility: columns) {
+            List(selection: selection) {
+                ForEach(MainSectionGroup.allCases) { group in
+                    Section(group.rawValue) {
+                        ForEach(group.sections) { section in
+                            Label(section.sidebarTitle, systemImage: section.symbol)
+                                .tag(section)
+                        }
+                    }
+                }
+            }
+            .listStyle(.sidebar)
+            .navigationSplitViewColumnWidth(min: 170, ideal: 200, max: 260)
+        } detail: {
             Group {
                 switch model.mainSection {
                 case .overview: OverviewView()
@@ -25,76 +48,41 @@ struct MainWindowView: View {
                 case .meetings: MeetingsView()
                 }
             }
-            // A section change used to cut to a full new page. A short fade
-            // keeps the sidebar still while the content settles.
+            // Switching section is done tens of times a day, so the page
+            // swaps at once: no fade to wait through.
             .id(model.mainSection)
-            .transition(reduceMotion ? .identity : .opacity)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(DL.window)
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: model.mainSection)
+        .navigationTitle(model.mainSection.rawValue)
+        .navigationSubtitle(model.now.formatted(.dateTime.weekday(.wide).day().month(.wide)))
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    model.openCheckIn()
+                } label: {
+                    Label("Check In…", systemImage: "heart.text.square")
+                }
+                .help("Note how you are doing")
+                Button {
+                    model.startBreakNow()
+                } label: {
+                    Label("Start Break", systemImage: "figure.walk")
+                }
+                .disabled(!canStartBreak)
+                .help(canStartBreak ? "Start the next break now" : "Start the day to take a break")
+            }
+        }
         .sheet(item: $model.activityDraft) { draft in
             ActivityStartSheet(draft: draft)
                 .environmentObject(model)
         }
     }
 
-    private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("Dayline")
-                .font(.system(size: 11, weight: .bold))
-                .foregroundStyle(DL.muted)
-                .padding(.horizontal, 10)
-                .padding(.top, 20)
-                .padding(.bottom, 8)
-            ForEach(MainSection.allCases) { section in
-                row(title: section.rawValue, symbol: section.symbol,
-                    active: model.mainSection == section) {
-                    model.mainSection = section
-                }
-            }
-            Spacer()
-            row(title: "Settings", symbol: "gearshape", active: false) {
-                model.openSettings(tab: model.settingsTab)
-            }
-            .padding(.bottom, 14)
-        }
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(DL.sidebar)
-        .overlay(alignment: .trailing) {
-            Rectangle().fill(DL.line).frame(width: 1)
-        }
-    }
-
-    private func row(title: String, symbol: String, active: Bool,
-                     action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: symbol)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(active ? DL.accentText : DL.muted)
-                    .frame(width: 16)
-                Text(title)
-                    .font(.system(size: 12.5, weight: active ? .semibold : .regular))
-                    .foregroundStyle(DL.ink)
-                Spacer()
-            }
-            .padding(.horizontal, 10)
-            .frame(height: 32)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(active ? DL.accentSoft : Color.clear)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(active ? DL.accentBorder : Color.clear, lineWidth: 1)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 10)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: active)
-        .accessibilityAddTraits(active ? .isSelected : [])
+    /// The same rule as Break > Start Break.
+    private var canStartBreak: Bool {
+        model.session == nil && model.pendingConfirmation == nil
+            && model.today?.start != nil && model.today?.end == nil
     }
 }
 
@@ -109,87 +97,123 @@ struct OverviewView: View {
     private var targets: DayTargets { model.today?.targets ?? model.settings.targets }
 
     var body: some View {
-        let metrics = self.metrics
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                PageHeader(eyebrow: "\(Fmt.weekdayLong.string(from: model.now)), \(Fmt.dayMonth.string(from: model.now))",
-                           title: headline,
-                           subtitle: model.decision.why.isEmpty ? nil : model.decision.why)
-                statusCard
-                feasibilityLine
-                HStack(alignment: .top, spacing: 12) {
-                    StatCard(value: Fmt.compactDuration(metrics.movedMinutes),
-                             label: "standing / walking · target \(Fmt.compactDuration(targets.standingMinutes))",
-                             tint: metrics.standingGoalHit ? DL.calm : Color.textPrimary)
-                    StatCard(value: "\(metrics.breaksTaken)",
-                             label: "breaks · \(metrics.breaksSkipped) skipped")
-                    StatCard(value: "\(metrics.lunchMinutes) min", label: "lunch away")
-                    StatCard(value: Fmt.compactDuration(metrics.longestSeatedMinutes),
-                             label: "longest seated stretch")
-                    StatCard(value: String(format: "%.1f h", metrics.meetingHours), label: "meetings")
+        ScrollView {
+            VStack(alignment: .leading, spacing: Space.md) {
+                PageHeader(title: headline, subtitle: overviewSubtitle)
+                if isFirstRun {
+                    DlCard {
+                        EmptyStateView(symbol: "hand.wave", title: "Welcome to Dayline",
+                                       message: "Start the day when you sit down. Dayline plans breaks around your meetings, tells you when one is due and keeps the count here.",
+                                       actionTitle: "Start Day",
+                                       action: { model.startDay() },
+                                       compact: true)
+                    }
                 }
-                HStack(alignment: .top, spacing: 16) {
-                    goalsCard(metrics)
-                    activitiesCard
+                feasibilityLine
+                // The day on the left, as every other calendar shows it; what
+                // to do about it on the right.
+                HStack(alignment: .top, spacing: Space.md) {
+                    calendarCard
+                        .frame(maxWidth: .infinity)
+                    VStack(alignment: .leading, spacing: Space.md) {
+                        StatusCardView()
+                        actions
+                        goalsCard
+                        streaksCard
+                    }
+                    .frame(width: 360)
                 }
                 activityTargetsCard
-                streaksCard
-                weekCard
+                HStack(alignment: .top, spacing: Space.md) {
+                    activitiesCard
+                    weekCard
+                }
             }
-            .padding(.horizontal, 32)
-            .padding(.vertical, 28)
+            .padding(.horizontal, Space.xl)
+            .padding(.vertical, Space.lg)
             .frame(maxWidth: 1040, alignment: .leading)
         }
         .background(DL.window)
     }
 
+    /// The date, then where the day stands: "Tuesday, 8 December. On pace for
+    /// 5 of 6 breaks."
+    private var overviewSubtitle: String {
+        let date = "\(Fmt.weekdayLong.string(from: model.now)), \(Fmt.dayMonth.string(from: model.now))."
+        guard model.decision.phase == .active || model.decision.phase == .inBreak,
+              let pace = DayPaceLine.text(model.breakPace) else { return date }
+        return "\(date) \(pace)"
+    }
+
     private var headline: String {
         switch model.decision.phase {
-        case .dayOff: return "Day off"
-        case .notStarted, .beforeHours: return "Not started yet"
-        case .ended, .afterHours: return "Day closed"
-        case .inBreak: return model.decision.kind?.sessionLabel ?? "In a break"
-        case .active: return model.nextBreakLabel
+        case .dayOff: return "Day Off"
+        case .notStarted, .beforeHours: return "Not Started Yet"
+        case .ended, .afterHours: return "Day Closed"
+        case .inBreak, .active:
+            guard let start = model.today?.start else { return model.nextBreakLabel }
+            return DayPaceLine.elapsed(minutes: Int(model.now.timeIntervalSince(start) / 60))
         }
     }
 
-    private var statusCard: some View {
+    /// Nothing has ever been started or logged: say what to do first.
+    private var isFirstRun: Bool {
+        !model.settings.showDemoData
+            && model.state.breaks.isEmpty
+            && !model.state.days.contains { $0.start != nil }
+    }
+
+    private var calendarCard: some View {
         DlCard {
-            HStack(spacing: 10) {
-                switch model.decision.phase {
-                case .notStarted, .beforeHours:
-                    Button("Start day") { model.startDay() }
-                        .buttonStyle(PrimaryButtonStyle())
-                case .active:
-                    Button(model.decision.isDue ? "Start break" : "Start a break now") { model.startBreakNow() }
-                        .buttonStyle(PrimaryButtonStyle())
-                    StartActivityMenu()
-                        .accessibilityIdentifier("overview.startActivity")
-                    Button("End day") { model.endDay() }
-                        .buttonStyle(SecondaryButtonStyle())
-                case .inBreak:
-                    Button("Open session") { model.requestWindow?(.session) }
-                        .buttonStyle(PrimaryButtonStyle())
-                case .ended, .afterHours:
-                    if !metrics.hasReflection {
-                        Button("Reflect now") { model.openReflection(dayKey: todayKey) }
-                            .buttonStyle(PrimaryButtonStyle())
-                    }
-                case .dayOff:
-                    Button("Back on today") { model.toggleOffToday() }
-                        .buttonStyle(SecondaryButtonStyle())
+            VStack(alignment: .leading, spacing: Space.sm) {
+                HStack {
+                    SectionHeader(text: "Today")
+                    Spacer()
+                    Button("Open Plan") { model.openPlan() }
+                        .buttonStyle(LinkButtonStyle())
                 }
-                Button("Check in") { model.openCheckIn() }
-                    .buttonStyle(SecondaryButtonStyle())
-                Button("New journal entry") { model.openJournal() }
-                    .buttonStyle(SecondaryButtonStyle())
-                Spacer()
-                if let pending = model.pendingWrapUpDay {
-                    Button("Wrap up \(Fmt.weekdayLong.string(from: DayKey.date(from: pending) ?? model.now))") {
-                        model.openReflection(dayKey: pending)
-                    }
-                    .buttonStyle(LinkButtonStyle())
+                if model.today?.isOff == true {
+                    EmptyStateView(symbol: "moon.zzz", title: "Off Today",
+                                   message: "Nothing is planned and your streaks are paused. To undo, choose Day › Back On Today.")
+                } else if let layout = model.dayCalendarLayout {
+                    // The breaks still show without the calendar; the state
+                    // above them says why the meetings do not.
+                    CalendarAccessState(compact: true)
+                    DayCalendarView(layout: layout)
+                } else {
+                    EmptyStateView(symbol: "calendar.badge.clock", title: "No Work Hours Today",
+                                   message: "The schedule is off for this weekday, so there is nothing to plan. Workdays are set in Settings › Schedule.")
                 }
+            }
+        }
+    }
+
+    /// What the status card does not cover: starting any activity, closing
+    /// the day, and the two things you can do at any moment.
+    private var actions: some View {
+        let running = model.today?.start != nil && model.today?.end == nil
+        let canStart = running && model.session == nil && model.pendingConfirmation == nil
+        return VStack(alignment: .leading, spacing: Space.xs) {
+            HStack(spacing: Space.xs) {
+                StartActivityMenu()
+                    .accessibilityIdentifier("overview.startActivity")
+                    .disabled(!canStart)
+                    .opacity(canStart ? 1 : 0.4)
+                Button("End Day…") { model.endDay() }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .disabled(!running)
+            }
+            HStack(spacing: Space.xs) {
+                Button("Check In…") { model.openCheckIn() }
+                    .buttonStyle(SecondaryButtonStyle())
+                Button("New Journal Entry…") { model.openJournal() }
+                    .buttonStyle(SecondaryButtonStyle())
+            }
+            if let pending = model.pendingWrapUpDay {
+                Button("Wrap Up \(Fmt.weekdayLong.string(from: DayKey.date(from: pending) ?? model.now))") {
+                    model.openReflection(dayKey: pending)
+                }
+                .buttonStyle(LinkButtonStyle())
             }
         }
     }
@@ -199,50 +223,35 @@ struct OverviewView: View {
     @ViewBuilder
     private var feasibilityLine: some View {
         if let report = model.feasibility, let first = report.concerns.first {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
                 Chip(text: report.headline, style: report.level == .short ? .crit : .warn,
                      symbol: "exclamationmark.triangle")
                 Text(first.text)
-                    .font(.system(size: 12))
+                    .font(.dlBody)
                     .foregroundStyle(DL.muted)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
-                Button("Open plan") { model.openPlan() }
+                Button("Open Plan") { model.openPlan() }
                     .buttonStyle(LinkButtonStyle())
                     .fixedSize()
             }
         }
     }
 
-    private func goalsCard(_ metrics: DayMetrics) -> some View {
-        DlCard {
-            VStack(alignment: .leading, spacing: 10) {
+    private var goalsCard: some View {
+        let metrics = self.metrics
+        return DlCard {
+            VStack(alignment: .leading, spacing: Space.sm) {
                 HStack {
-                    Eyebrow(text: "Today's goals")
+                    SectionHeader(text: "Goals Today")
                     Spacer()
-                    Text("\(metrics.goalsHit) of \(metrics.goalsTotal) hit")
-                        .font(.system(size: 11)).foregroundStyle(DL.muted)
+                    Text("\(metrics.goalsHit) of \(metrics.goalsTotal) met")
+                        .font(.dlCaption).foregroundStyle(DL.muted)
                 }
-                ForEach(metrics.goals) { goal in
-                    HStack(spacing: 10) {
-                        Image(systemName: goal.hit ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: 12))
-                            .foregroundStyle(goal.hit ? DL.calm : DL.muted)
-                        Text(goal.goal.title)
-                            .font(.system(size: 12.5))
-                            .frame(width: 150, alignment: .leading)
-                        Meter(progress: goal.progress, tint: goal.hit ? DL.calm : DL.accent)
-                        Text(goal.goal.targetLabel(targets))
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(DL.muted)
-                            .frame(width: 64, alignment: .trailing)
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityValue(goal.hit ? "Hit" : "\(Int(goal.progress * 100)) percent")
-                }
+                GoalBarsView(bars: GoalBar.today(metrics: metrics, targets: targets,
+                                                 includeReflection: true))
             }
         }
-        .frame(maxWidth: .infinity)
     }
 
     /// What the user asked for of each activity, and where it stands. Behind
@@ -250,38 +259,42 @@ struct OverviewView: View {
     private var activityTargetsCard: some View {
         let progress = model.activityProgress
         return DlCard {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: Space.sm) {
                 HStack {
-                    Eyebrow(text: "Activity targets")
+                    SectionHeader(text: "Activity Targets")
                     Spacer()
-                    Button(progress.isEmpty ? "Set targets" : "Edit") {
+                    Button(progress.isEmpty ? "Set Targets" : "Edit") {
                         model.openSettings(tab: .breaks)
                     }
                     .buttonStyle(LinkButtonStyle())
                 }
                 if progress.isEmpty {
                     Text("No targets yet. Say how often you want each activity and Dayline suggests whatever is behind first.")
-                        .font(.system(size: 11.5)).foregroundStyle(DL.muted)
+                        .font(.dlCaption).foregroundStyle(DL.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 ForEach(progress) { item in
-                    HStack(spacing: 10) {
+                    HStack(spacing: Space.xs) {
                         Image(systemName: item.isMet ? "checkmark.circle.fill"
                               : ActivityTargets.symbol(for: item.id))
                             .font(.system(size: 12))
                             .foregroundStyle(item.isMet ? DL.calm : DL.muted)
                             .frame(width: 16)
                         Text(item.title)
-                            .font(.system(size: 12.5))
+                            .font(.dlBody)
+                            .lineLimit(1)
                             .frame(width: 150, alignment: .leading)
+                            .help(item.title)
                         Meter(progress: item.fraction, tint: item.isMet ? DL.calm : DL.accent)
                         if item.isBehind {
                             Chip(text: "Behind", style: .warn)
                         }
                         Text(item.summary)
-                            .font(.system(size: 11, design: .monospaced))
+                            .font(.dlCaption.monospacedDigit())
                             .foregroundStyle(DL.muted)
+                            .lineLimit(1)
                             .frame(width: 150, alignment: .trailing)
+                            .help(item.summary)
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel("\(item.title), \(item.summary)")
@@ -294,9 +307,9 @@ struct OverviewView: View {
     private var activitiesCard: some View {
         let items = model.activities(on: todayKey)
         return DlCard {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: Space.xs) {
                 HStack {
-                    Eyebrow(text: "Today's activities")
+                    SectionHeader(text: "Today's Activities")
                     Spacer()
                     Button("Edit") {
                         model.activitiesDayKey = todayKey
@@ -305,25 +318,35 @@ struct OverviewView: View {
                     .buttonStyle(LinkButtonStyle())
                 }
                 if items.isEmpty {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: Space.xxs) {
                         Text("Nothing logged yet.")
-                            .font(.system(size: 11.5)).foregroundStyle(DL.muted)
+                            .font(.dlCaption).foregroundStyle(DL.muted)
                         Text("Start a movement block and today fills in.")
-                            .font(.system(size: 10.5)).foregroundStyle(DL.faint)
+                            .font(.dlCaption).foregroundStyle(DL.faint)
                     }
                 } else {
                     ForEach(items.suffix(6)) { item in
-                        HStack(spacing: 8) {
+                        HStack(spacing: Space.xs) {
                             Text(Fmt.time.string(from: item.startedAt ?? item.plannedAt))
-                                .font(.system(size: 10.5, design: .monospaced))
+                                .font(.dlCaption.monospacedDigit())
                                 .foregroundStyle(DL.muted)
                             Image(systemName: item.outcome == .done ? "checkmark.circle.fill" : "xmark.circle")
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(item.outcome == .done ? DL.calm : DL.muted)
-                            Text(item.displayTitle).font(.system(size: 12))
+                            Text(item.displayTitle).font(.dlBody)
                             Spacer()
                             Text(item.outcome == .done ? "\(item.minutes) min" : "skipped")
-                                .font(.system(size: 10.5)).foregroundStyle(DL.muted)
+                                .font(.dlCaption).foregroundStyle(DL.muted)
+                        }
+                        .contentShape(Rectangle())
+                        .contextMenu {
+                            Button("Edit…") {
+                                model.activitiesDayKey = todayKey
+                                model.mainSection = .activities
+                            }
+                            Divider()
+                            Button("Delete", role: .destructive) { model.confirmDeleteActivity(id: item.id) }
+                                .disabled(item.id == model.session?.eventID)
                         }
                     }
                 }
@@ -335,23 +358,19 @@ struct OverviewView: View {
     private var streaksCard: some View {
         let streaks = model.streaks
         return DlCard {
-            VStack(alignment: .leading, spacing: 10) {
-                Eyebrow(text: "Streaks")
-                HStack(spacing: 12) {
-                    ForEach(streaks) { streak in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                                Text("\(streak.current)")
-                                    .font(.system(size: 20, weight: .bold, design: .rounded))
-                                Text(streak.current == 1 ? "day" : "days")
-                                    .font(.system(size: 11)).foregroundStyle(DL.muted)
-                            }
-                            Text(streak.goal.shortTitle)
-                                .font(.system(size: 11.5)).foregroundStyle(DL.muted)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityElement(children: .combine)
+            VStack(alignment: .leading, spacing: Space.xs) {
+                SectionHeader(text: "Streaks")
+                ForEach(streaks) { streak in
+                    HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
+                        Text(Fmt.count(streak.current, "day"))
+                            .font(.dlBody.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(streak.current > 0 ? DL.ink : DL.muted)
+                        Text(streak.goal.shortTitle.lowercased())
+                            .font(.dlBody)
+                            .foregroundStyle(DL.muted)
+                        Spacer(minLength: 0)
                     }
+                    .accessibilityElement(children: .combine)
                 }
             }
         }
@@ -360,9 +379,9 @@ struct OverviewView: View {
     private var weekCard: some View {
         let week = model.currentWeek
         return DlCard {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: Space.sm) {
                 HStack {
-                    Eyebrow(text: "Standing and walking this week")
+                    SectionHeader(text: "Standing and Walking This Week")
                     Spacer()
                     Button("Week") { model.openSummaries(tab: .week) }
                         .buttonStyle(LinkButtonStyle())

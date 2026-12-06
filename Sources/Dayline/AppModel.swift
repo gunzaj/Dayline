@@ -61,8 +61,18 @@ final class AppModel: ObservableObject {
     /// An on-demand exercise for the current gap, overriding the card.
     @Published private(set) var breakAdvice: BreakAdvice?
     @Published var summaryTab: SummaryTab = .day
-    @Published var settingsTab: SettingsTab = .schedule
+    /// The pane Settings shows. Remembered between launches, so reopening
+    /// Settings comes back to the last one used.
+    @Published var settingsTab: SettingsTab = AppModel.storedSettingsTab() {
+        didSet { UserDefaults.standard.set(settingsTab.rawValue, forKey: AppModel.settingsTabKey) }
+    }
+    private nonisolated static let settingsTabKey = "dayline.settingsTab"
+    private nonisolated static func storedSettingsTab() -> SettingsTab {
+        UserDefaults.standard.string(forKey: settingsTabKey).flatMap(SettingsTab.init(rawValue:)) ?? .general
+    }
     @Published var mainSection: MainSection = .overview
+    /// The main window's sidebar. View › Hide Sidebar and the toolbar toggle it.
+    @Published var sidebarVisible = true
     /// Set when an activity is picked without a preset length.
     @Published var activityDraft: ActivityStartDraft?
     /// The day shown in the activity editor.
@@ -1933,6 +1943,49 @@ extension AppModel {
 // MARK: - Equipment
 
 extension AppModel {
+    // MARK: Built-in equipment switch
+
+    private nonisolated static let parkedEquipmentKey = "dayline.parkedBuiltInEquipment"
+
+    /// False while "Use built-in equipment" is off. The switch is not a
+    /// stored setting: off means every built-in item is disabled in settings,
+    /// with the ticks it had kept in the app's preferences so they come back.
+    /// Nothing in `state.json` or the engine knows about it.
+    var usesBuiltInEquipment: Bool {
+        UserDefaults.standard.object(forKey: Self.parkedEquipmentKey) == nil
+            || settings.equipment.contains(where: \.enabled)
+    }
+
+    /// The built-in items that were ticked when the switch went off.
+    var parkedEquipment: [EquipmentKind] {
+        guard !usesBuiltInEquipment else { return [] }
+        return (UserDefaults.standard.stringArray(forKey: Self.parkedEquipmentKey) ?? [])
+            .compactMap(EquipmentKind.init(rawValue:))
+    }
+
+    func setUsesBuiltInEquipment(_ on: Bool) {
+        guard on != usesBuiltInEquipment else { return }
+        if on {
+            let parked = parkedEquipment
+            UserDefaults.standard.removeObject(forKey: Self.parkedEquipmentKey)
+            objectWillChange.send()
+            updateSettings { settings in
+                for kind in parked where settings.equipment.contains(where: { $0.id == kind }) {
+                    settings.setEquipment(kind, enabled: true)
+                }
+            }
+        } else {
+            let ticked = settings.equipment.filter(\.enabled).map(\.id.rawValue)
+            UserDefaults.standard.set(ticked, forKey: Self.parkedEquipmentKey)
+            objectWillChange.send()
+            updateSettings { settings in
+                for item in settings.equipment {
+                    settings.setEquipment(item.id, enabled: false)
+                }
+            }
+        }
+    }
+
     func addCustomEquipment(name: String, minutes: Int, countsAsStanding: Bool) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -2045,6 +2098,32 @@ extension AppModel {
         state.journal.removeAll { $0.id == id }
         invalidateMetricsCache()
         save()
+    }
+
+    /// Asks first: a deleted journal entry cannot be brought back.
+    func confirmDeleteJournalEntry(id: String) {
+        guard let entry = state.journal.first(where: { $0.id == id }) else { return }
+        let alert = NSAlert()
+        alert.messageText = entry.kind == .reflection ? "Delete this reflection?" : "Delete this entry?"
+        alert.informativeText = "It is removed from the journal and from this day's summary. This cannot be undone."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Delete")
+        alert.addButton(withTitle: "Cancel")
+        if alert.runModal() == .alertFirstButtonReturn {
+            deleteJournalEntry(id: id)
+        }
+    }
+
+    /// Puts an entry's words on the clipboard: the text, or each prompt with
+    /// its answer.
+    func copyJournalEntry(id: String) {
+        guard let entry = state.journal.first(where: { $0.id == id }) else { return }
+        let text = entry.promptAnswers.isEmpty
+            ? entry.text
+            : entry.promptAnswers.map { "\($0.prompt)\n\($0.answer)" }.joined(separator: "\n\n")
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        toast = "Entry copied."
     }
 
     func entryContext(at date: Date) -> EntryContext {
@@ -2189,9 +2268,17 @@ extension AppModel {
         requestWindow?(.summaries)
     }
 
-    func openSettings(tab: SettingsTab = .schedule) {
-        settingsTab = tab
+    /// Opens Settings on a pane, or on the last one used when none is named.
+    func openSettings(tab: SettingsTab? = nil) {
+        if let tab { settingsTab = tab }
         requestWindow?(.settings)
+    }
+
+    /// macOS remembers a no to calendar access and never asks again, so the
+    /// way back is its Privacy pane.
+    func openCalendarPrivacySettings() {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") else { return }
+        NSWorkspace.shared.open(url)
     }
 
     func openPlan() {
@@ -2293,6 +2380,20 @@ extension AppModel {
         updateDay(day)
         save()
         recomputeDecision()
+    }
+
+    /// "Off" and the configured lengths. The popover and Day › Focus share it.
+    var focusOptions: [FocusOptions.Option] {
+        FocusOptions.options(lengths: settings.focusLengths)
+    }
+
+    /// The option that is current, 0 for off.
+    var focusSelection: Int {
+        FocusOptions.selection(
+            active: isFocusActive,
+            storedMinutes: today?.focusMinutes,
+            remainingMinutes: decision.focusUntil.map { Int($0.timeIntervalSince(now) / 60) },
+            options: focusOptions)
     }
 }
 

@@ -4024,6 +4024,350 @@ check(cutOffAlwaysResult.error.contains("cut off by the token limit"),
       "a plan cut off twice still reports why", cutOffAlwaysResult.error)
 equal(cutOffAlways.requests.count, 2, "and is not asked for a third time")
 
+// MARK: - Design improvements
+
+// Shortcuts. Dayline once used ⌘P, ⌘E, ⌘J and ⌘Y for its own windows, which
+// broke Print and the Find commands in every text field.
+check(ShortcutTable.duplicates().isEmpty, "no two menu commands share a shortcut",
+      ShortcutTable.duplicates().joined(separator: "; "))
+check(ShortcutTable.reservedClashes().isEmpty, "no menu command takes over a standard macOS shortcut",
+      ShortcutTable.reservedClashes().joined(separator: "; "))
+for key in ["p", "e", "j", "y", "f", "g", "n"] {
+    check(ShortcutTable.reserved.contains { $0.shortcut == KeyShortcut(key) },
+          "⌘\(key.uppercased()) is reserved for its standard meaning")
+    check(!ShortcutTable.entries.contains { $0.shortcut == KeyShortcut(key) },
+          "nothing in the menu bar uses ⌘\(key.uppercased())")
+}
+equal(Set(ShortcutTable.entries.map(\.command)).count, ShortcutTable.entries.count,
+      "a menu command has one shortcut, not two")
+let clashingTable: [(command: MenuCommand, shortcut: KeyShortcut)] = [
+    (.showPlan, KeyShortcut("p")), (.showSummaries, KeyShortcut("y")), (.showMeetings, KeyShortcut("y")),
+]
+equal(ShortcutTable.reservedClashes(in: clashingTable).count, 3,
+      "the old ⌘P and ⌘Y window shortcuts are reported as clashes")
+equal(ShortcutTable.duplicates(in: clashingTable).count, 1, "a shared key is reported once")
+equal(ShortcutTable.shortcut(for: .checkIn)?.display, "⇧⌘K", "Check In is ⇧⌘K")
+equal(ShortcutTable.shortcut(for: .toggleSidebar)?.display, "⌃⌘S", "Hide Sidebar is ⌃⌘S")
+equal(ShortcutTable.shortcut(for: .hideOthers)?.display, "⌥⌘H", "modifiers are written in macOS order")
+equal(ShortcutTable.shortcut(for: .redo)?.display, "⇧⌘Z", "Redo is ⇧⌘Z")
+equal(ShortcutTable.shortcut(for: .help)?.display, "⌘?", "Dayline Help is ⌘?, as in every Mac app")
+equal([MenuCommand.showOverview, .showPlan, .showActivities, .showJournal, .showSummaries, .showMeetings]
+        .map { ShortcutTable.shortcut(for: $0)?.display ?? "" },
+      ["⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘6"], "the sections are ⌘1 to ⌘6 in sidebar order")
+// The global hotkeys are shown in the Break menu but never bound there. A
+// default that matched an in-app shortcut would still fire two actions.
+check(ShortcutTable.command(collidingWith: HotkeySetting()) == nil,
+      "the default journal hotkey is not an in-app shortcut")
+check(ShortcutTable.command(collidingWith: .breakDefault) == nil,
+      "the default break hotkey is not an in-app shortcut")
+var hotkeyOnCheckIn = HotkeySetting()
+hotkeyOnCheckIn.display = "⇧⌘K"
+equal(ShortcutTable.command(collidingWith: hotkeyOnCheckIn), .checkIn,
+      "a hotkey moved onto an in-app shortcut is caught")
+
+// Focus menus. The popover footer and Day › Focus read one list.
+equal(FocusOptions.options(lengths: []).map(\.title), ["Off", "1 h", "2 h"],
+      "focus falls back to one and two hours")
+equal(FocusOptions.options(lengths: [90, 0, 25, -5]).map(\.title), ["Off", "25 min", "90 min"],
+      "focus lengths are sorted and unusable ones dropped")
+let focusChoices = FocusOptions.options(lengths: [30, 60, 120])
+equal(FocusOptions.selection(active: false, storedMinutes: 60, remainingMinutes: 40, options: focusChoices), 0,
+      "no focus block means Off is checked")
+equal(FocusOptions.selection(active: true, storedMinutes: 60, remainingMinutes: 12, options: focusChoices), 60,
+      "the length a focus block started with stays checked as it runs down")
+equal(FocusOptions.selection(active: true, storedMinutes: nil, remainingMinutes: 100, options: focusChoices), 120,
+      "a block without a stored length checks the nearest option")
+equal(FocusOptions.selection(active: true, storedMinutes: 45, remainingMinutes: 20, options: focusChoices), 30,
+      "a stored length that is no longer offered falls back to the nearest")
+
+// The day calendar. The Overview draws exactly what DayCalendarLayout returns,
+// so the awkward days are proved here.
+do {
+    let dayKey = "2026-12-08"
+    func item(_ id: String, _ kind: DayCalendarItem.Kind, _ h1: Int, _ m1: Int, _ h2: Int, _ m2: Int,
+              allDay: Bool = false) -> DayCalendarItem {
+        DayCalendarItem(id: id, kind: kind, start: at(dayKey, h1, m1), end: at(dayKey, h2, m2),
+                        title: id, isAllDay: allDay)
+    }
+    let workStart = at(dayKey, 9), workEnd = at(dayKey, 18)
+    let noon = at(dayKey, 12)
+
+    // An empty day still has its work hours, and says why it is empty.
+    let empty = DayCalendarLayout.make(items: [], workStart: workStart, workEnd: workEnd, now: noon)
+    equal(empty.rangeStart, workStart, "an empty day starts at the start of work hours")
+    equal(empty.rangeEnd, workEnd, "an empty day ends at the end of work hours")
+    equal(empty.hours.count, 10, "09:00 to 18:00 has ten hour lines")
+    equal(empty.height, 9 * DayCalendarLayout.defaultPointsPerHour, "nine hours are nine hours tall")
+    equal(empty.note, "No meetings today. Breaks follow your work hours.",
+          "a day with no meetings says so")
+    equal(empty.nowY, 3 * DayCalendarLayout.defaultPointsPerHour, "the now line sits at noon")
+    check(empty.placed.isEmpty && empty.overflow.isEmpty && empty.allDay.isEmpty,
+          "an empty day places nothing")
+
+    // Breaks alone do not count as meetings.
+    let breaksOnly = DayCalendarLayout.make(items: [item("walk", .breakDone, 10, 0, 10, 10)],
+                                            workStart: workStart, workEnd: workEnd, now: noon)
+    check(breaksOnly.note != nil, "a day of breaks and no meetings keeps the note")
+    let withMeeting = DayCalendarLayout.make(items: [item("sync", .meeting, 10, 0, 10, 30)],
+                                             workStart: workStart, workEnd: workEnd, now: noon)
+    check(withMeeting.note == nil, "a day with a meeting has no note")
+    equal(withMeeting.placed.first?.y, DayCalendarLayout.defaultPointsPerHour,
+          "a 10:00 meeting sits one hour down")
+    equal(withMeeting.placed.first?.height, DayCalendarLayout.defaultPointsPerHour / 2,
+          "a half-hour meeting is half an hour tall")
+    equal(withMeeting.placed.first?.isPast, true, "a meeting that ended before now is past")
+    equal(withMeeting.placed.first?.laneCount, 1, "a meeting on its own takes the full width")
+
+    // Events outside work hours stretch the range, by whole hours.
+    let early = DayCalendarLayout.make(items: [item("breakfast", .meeting, 7, 30, 8, 15),
+                                               item("dinner", .meeting, 19, 0, 20, 20)],
+                                       workStart: workStart, workEnd: workEnd, now: noon)
+    equal(early.rangeStart, at(dayKey, 7), "an early event pulls the range back to the hour before it")
+    equal(early.rangeEnd, at(dayKey, 21), "a late event pushes the range to the next whole hour")
+    check(early.placed.allSatisfy { $0.y >= 0 && $0.y + $0.height <= early.height + 0.001 },
+          "everything stays inside the grid")
+    let insideHours = DayCalendarLayout.make(items: [item("sync", .meeting, 9, 0, 18, 0)],
+                                             workStart: workStart, workEnd: workEnd, now: noon)
+    equal(insideHours.rangeEnd, workEnd, "an event ending on the hour does not add an hour")
+
+    // A five-minute event is still tall enough to read and click.
+    let short = DayCalendarLayout.make(items: [item("ping", .meeting, 11, 0, 11, 5)],
+                                       workStart: workStart, workEnd: workEnd, now: noon)
+    equal(short.placed.first?.height, DayCalendarLayout.defaultMinimumHeight,
+          "a five-minute event gets the minimum height")
+    equal(short.placed.first?.isCompact, true, "a short event puts its title and detail on one line")
+    // A very long title changes nothing about where the block sits. The view
+    // cuts it on one line; the tooltip keeps all of it.
+    let longTitle = String(repeating: "Quarterly planning review with every team ", count: 6)
+    let wordy = DayCalendarItem(id: "wordy", kind: .meeting, start: at(dayKey, 11), end: at(dayKey, 11, 30),
+                                title: longTitle, detail: "11:00 to 11:30")
+    let plain = DayCalendarItem(id: "plain", kind: .meeting, start: at(dayKey, 11), end: at(dayKey, 11, 30),
+                                title: "Sync", detail: "11:00 to 11:30")
+    let wordyDay = DayCalendarLayout.make(items: [wordy], workStart: workStart, workEnd: workEnd, now: noon)
+    let plainDay = DayCalendarLayout.make(items: [plain], workStart: workStart, workEnd: workEnd, now: noon)
+    equal(wordyDay.placed.first?.item.title, longTitle, "a very long title is kept whole")
+    equal(wordyDay.placed.first?.height, plainDay.placed.first?.height, "and does not make its block taller")
+    equal(wordyDay.placed.first?.laneCount, 1, "or take a second lane")
+    equal(wordyDay.height, plainDay.height, "or stretch the day")
+    equal(wordy.tooltip, longTitle + "\n11:00 to 11:30", "the tooltip has the whole title and the time")
+    equal(DayCalendarItem(id: "bare", kind: .meeting, start: at(dayKey, 11), end: at(dayKey, 12),
+                          title: "Sync").tooltip, "Sync", "a block with no detail has a one-line tooltip")
+
+    let lastMinute = DayCalendarLayout.make(items: [item("wrap", .meeting, 17, 58, 18, 0)],
+                                            workStart: workStart, workEnd: workEnd, now: noon)
+    check((lastMinute.placed.first.map { $0.y + $0.height } ?? 0) <= lastMinute.height + 0.001,
+          "a short event at the end of the day stays inside the grid")
+    // Two short events a few minutes apart would print on top of each other
+    // at their real heights; drawn at the minimum they need a lane each.
+    let stacked = DayCalendarLayout.make(items: [item("a", .breakDone, 11, 0, 11, 2),
+                                                 item("b", .breakDone, 11, 6, 11, 8)],
+                                         workStart: workStart, workEnd: workEnd, now: noon)
+    equal(Set(stacked.placed.map(\.lane)).count, 2, "short events that would touch get a lane each")
+
+    // Overlaps: side by side, up to three lanes.
+    let two = DayCalendarLayout.make(items: [item("a", .meeting, 10, 0, 11, 0),
+                                             item("b", .meeting, 10, 30, 11, 30)],
+                                     workStart: workStart, workEnd: workEnd, now: noon)
+    equal(two.placed.map(\.lane).sorted(), [0, 1], "two overlapping meetings sit side by side")
+    check(two.placed.allSatisfy { $0.laneCount == 2 }, "both share the width in halves")
+    check(two.overflow.isEmpty, "two overlapping meetings need no chip")
+    // A meeting that only touches the end of another is not an overlap.
+    let backToBack = DayCalendarLayout.make(items: [item("a", .meeting, 10, 0, 11, 0),
+                                                    item("b", .meeting, 11, 0, 12, 0)],
+                                            workStart: workStart, workEnd: workEnd, now: noon)
+    check(backToBack.placed.allSatisfy { $0.laneCount == 1 && $0.lane == 0 },
+          "back-to-back meetings each take the full width")
+    // A lane is reused once it is free.
+    let reuse = DayCalendarLayout.make(items: [item("long", .meeting, 10, 0, 12, 0),
+                                               item("b", .meeting, 10, 0, 10, 30),
+                                               item("c", .meeting, 11, 0, 11, 30)],
+                                       workStart: workStart, workEnd: workEnd, now: noon)
+    equal(reuse.placed.first { $0.item.id == "c" }?.lane, 1, "a later meeting reuses the lane that freed up")
+    check(reuse.placed.allSatisfy { $0.laneCount == 2 }, "three meetings, never more than two at once, need two lanes")
+
+    let five = (0..<5).map { item("m\($0)", .meeting, 14, 0, 15, 0) }
+    let crowded = DayCalendarLayout.make(items: five, workStart: workStart, workEnd: workEnd, now: noon)
+    equal(crowded.placed.count, 3, "at most three lanes are drawn")
+    equal(Set(crowded.placed.map(\.lane)), [0, 1, 2], "the three lanes are 0, 1 and 2")
+    equal(crowded.overflow.count, 1, "the rest fold into one chip")
+    equal(crowded.overflow.first?.label, "+2 more", "the chip counts what it hides")
+    equal(crowded.overflow.first?.tooltip, "m3\nm4", "the chip's tooltip names what it hides")
+    check(crowded.placed.allSatisfy(\.sharesRowWithOverflow), "the lanes leave room for the chip")
+    equal(crowded.placed.count + (crowded.overflow.first?.items.count ?? 0), 5, "nothing is lost")
+    let fourLanes = DayCalendarLayout.make(items: five, workStart: workStart, workEnd: workEnd,
+                                           now: noon, maxLanes: 4)
+    equal(fourLanes.overflow.first?.label, "+1 more", "the lane limit is the caller's to set")
+
+    // All-day events go in the strip, not the grid, and do not stretch it.
+    let allDay = DayCalendarLayout.make(items: [item("Offsite", .meeting, 0, 0, 23, 59, allDay: true),
+                                                item("sync", .meeting, 10, 0, 10, 30)],
+                                        workStart: workStart, workEnd: workEnd, now: noon)
+    equal(allDay.allDay.map(\.title), ["Offsite"], "an all-day event sits in the strip")
+    equal(allDay.placed.map(\.item.id), ["sync"], "and is not drawn in the grid")
+    equal(allDay.rangeStart, workStart, "an all-day event does not stretch the range")
+    check(allDay.note == nil, "an all-day event counts as something on the calendar")
+
+    // An event that runs past midnight is cut at the end of the day.
+    let overnight = DayCalendarItem(id: "late", kind: .meeting, start: at(dayKey, 22),
+                                    end: at(dayKey, 22).addingTimeInterval(4 * 3600), title: "late")
+    let cut = DayCalendarLayout.make(items: [overnight], workStart: workStart, workEnd: workEnd, now: noon)
+    equal(cut.rangeEnd, cal.startOfDay(for: at(dayKey, 9)).addingTimeInterval(86_400),
+          "the range never runs past midnight")
+    equal(cut.placed.first.map { $0.y + $0.height }, cut.height, "an overnight event ends at the bottom")
+
+    // The now line is absent outside the range.
+    let before = DayCalendarLayout.make(items: [], workStart: workStart, workEnd: workEnd, now: at(dayKey, 7))
+    check(before.nowY == nil, "no now line before the calendar starts")
+    let after = DayCalendarLayout.make(items: [], workStart: workStart, workEnd: workEnd, now: at(dayKey, 19))
+    check(after.nowY == nil, "no now line after it ends")
+    equal(withMeeting.placed.first?.isPast, true, "past items are marked so the view can fade them")
+    let ahead = DayCalendarLayout.make(items: [item("sync", .meeting, 15, 0, 15, 30)],
+                                       workStart: workStart, workEnd: workEnd, now: noon)
+    equal(ahead.placed.first?.isPast, false, "an event still ahead is not past")
+
+    // Clock change: the last Sunday of March in Prague loses 02:00 to 03:00.
+    // Positions follow elapsed time, so the day is 23 hours tall and an event
+    // after the change sits where its real distance from midnight puts it.
+    var prague = Calendar(identifier: .gregorian)
+    prague.timeZone = TimeZone(identifier: "Europe/Prague")!
+    func pragueTime(_ month: Int, _ day: Int, _ hour: Int, _ minute: Int = 0) -> Date {
+        prague.date(from: DateComponents(year: 2026, month: month, day: day, hour: hour, minute: minute))!
+    }
+    let spring = DayCalendarLayout.make(
+        items: [DayCalendarItem(id: "early", kind: .meeting, start: pragueTime(3, 29, 1),
+                                end: pragueTime(3, 29, 1, 30), title: "early"),
+                DayCalendarItem(id: "brunch", kind: .meeting, start: pragueTime(3, 29, 10),
+                                end: pragueTime(3, 29, 11), title: "brunch")],
+        workStart: pragueTime(3, 29, 9), workEnd: pragueTime(3, 29, 17),
+        now: pragueTime(3, 29, 12), calendar: prague)
+    equal(spring.hours.map(\.hour).prefix(4).map { $0 }, [1, 3, 4, 5], "the missing hour has no line")
+    equal(spring.hours.count, 16, "01:00 to 17:00 with an hour missing has sixteen lines")
+    equal(spring.height, 15 * DayCalendarLayout.defaultPointsPerHour, "and is fifteen hours tall")
+    equal(spring.placed.first { $0.item.id == "brunch" }?.y, 8 * DayCalendarLayout.defaultPointsPerHour,
+          "10:00 is eight real hours after 01:00 on the short day")
+    equal(spring.nowY, 10 * DayCalendarLayout.defaultPointsPerHour, "the now line follows real time too")
+    check(zip(spring.hours, spring.hours.dropFirst()).allSatisfy {
+        abs(($1.y - $0.y) - DayCalendarLayout.defaultPointsPerHour) < 0.001
+    }, "hour lines stay evenly spaced across the change")
+    // Autumn: 02:00 happens twice, so the day has an extra line.
+    let autumn = DayCalendarLayout.make(
+        items: [DayCalendarItem(id: "early", kind: .meeting, start: pragueTime(10, 25, 1),
+                                end: pragueTime(10, 25, 1, 30), title: "early")],
+        workStart: pragueTime(10, 25, 9), workEnd: pragueTime(10, 25, 17),
+        now: pragueTime(10, 25, 12), calendar: prague)
+    equal(autumn.hours.map(\.hour).prefix(4).map { $0 }, [1, 2, 2, 3], "the repeated hour gets two lines")
+    equal(autumn.height, 17 * DayCalendarLayout.defaultPointsPerHour, "the long day is an hour taller")
+
+    // A day lived in another time zone: the same instants, labelled in the
+    // zone the caller asks for, with the now line where that zone puts it.
+    var tokyo = Calendar(identifier: .gregorian)
+    tokyo.timeZone = TimeZone(identifier: "Asia/Tokyo")!
+    func tokyoTime(_ hour: Int, _ minute: Int = 0) -> Date {
+        tokyo.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: hour, minute: minute))!
+    }
+    let travel = DayCalendarLayout.make(
+        items: [DayCalendarItem(id: "sync", kind: .meeting, start: tokyoTime(10), end: tokyoTime(11),
+                                title: "sync")],
+        workStart: tokyoTime(9), workEnd: tokyoTime(18), now: tokyoTime(13, 30), calendar: tokyo)
+    equal(travel.hours.first?.hour, 9, "hours are labelled in the travel time zone")
+    equal(travel.hours.last?.hour, 18, "to the end of work hours there")
+    equal(travel.placed.first?.y, DayCalendarLayout.defaultPointsPerHour, "a 10:00 meeting there sits one hour down")
+    equal(travel.nowY, 4.5 * DayCalendarLayout.defaultPointsPerHour, "the now line is at 13:30 there")
+    equal(travel.rangeStart, tokyoTime(9), "the range starts at work hours there, not here")
+
+    // Next Up: the next three things still ahead, soonest first.
+    let upcoming = [item("done", .breakDone, 9, 0, 9, 10), item("due", .breakDue, 11, 55, 12, 0),
+                    item("lunch", .lunch, 12, 30, 13, 0), item("sync", .meeting, 13, 0, 13, 30),
+                    item("walk", .breakPlanned, 14, 0, 14, 10), item("weekly", .meeting, 15, 0, 16, 0),
+                    item("Offsite", .meeting, 0, 0, 23, 59, allDay: true)]
+    equal(DayCalendar.nextUp(upcoming, now: noon).map(\.id), ["lunch", "sync", "walk"],
+          "Next Up is the next three, without done, due or all-day items")
+    equal(DayCalendar.nextUp(upcoming, now: at(dayKey, 14, 30)).map(\.id), ["weekly"],
+          "Next Up drops what has started")
+    check(DayCalendar.nextUp(upcoming, now: at(dayKey, 17)).isEmpty, "Next Up is empty at the end of the day")
+
+    // The day as items: a taken break, a due break and planned ones.
+    let slotA = PlanItem(id: "slot-a", kind: .breakOpportunity, start: at(dayKey, 11), end: at(dayKey, 11, 10),
+                         title: "Break", gapEnd: at(dayKey, 12), until: at(dayKey, 13))
+    let slotB = PlanItem(id: "slot-b", kind: .breakOpportunity, start: at(dayKey, 14), end: at(dayKey, 14, 10),
+                         title: "Break", gapEnd: at(dayKey, 15), until: at(dayKey, 16))
+    let meeting = PlanItem(id: "m1", kind: .meeting, start: at(dayKey, 10), end: at(dayKey, 10, 30),
+                           title: "Stand-up", eventID: "ev1")
+    let lunch = PlanItem(id: "l1", kind: .lunch, start: at(dayKey, 12, 30), end: at(dayKey, 13),
+                         title: "Lunch away")
+    let windDown = PlanItem(id: "w1", kind: .windDown, start: at(dayKey, 17, 30), end: at(dayKey, 18),
+                            title: "Wind down")
+    let plan = DayPlan(events: [], workStart: workStart, workEnd: workEnd, meetingMinutes: 30,
+                       longestMeetingMinutes: 30, longestBackToBackMinutes: 30, freeGaps: [],
+                       lunchWindow: nil, lunchGap: nil, standingSuggestions: [],
+                       timeline: [meeting, slotA, lunch, slotB, windDown])
+    let taken = BreakEvent(dayKey: dayKey, exerciseID: "walkingPad", kind: .walkingPad, plannedAt: at(dayKey, 9, 15),
+                           startedAt: at(dayKey, 9, 15), endedAt: at(dayKey, 9, 25), outcome: .done,
+                           minutes: 10)
+    let clock: (Date) -> String = { date in
+        let parts = cal.dateComponents([.hour, .minute], from: date)
+        return String(format: "%d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+    }
+    let today = DayCalendar.items(plan: plan, events: [taken],
+                                  due: (at: at(dayKey, 11, 5), title: "Wall squats", minutes: 3),
+                                  now: at(dayKey, 11, 20), time: clock)
+    let expectedKinds: [DayCalendarItem.Kind] = [.breakDone, .meeting, .breakDue, .lunch, .breakPlanned]
+    equal(today.map(\.kind), expectedKinds,
+          "the day is the taken break, the meeting, the due break, lunch and the planned break")
+    equal(today.first { $0.kind == .meeting }?.detail, "10:00–10:30", "a meeting's second line is its time range")
+    equal(today.first { $0.kind == .breakDue }?.title, "Wall squats", "the due break carries its exercise")
+    equal(today.first { $0.kind == .breakDue }?.slotID, "slot-a", "and the slot it belongs to")
+    equal(today.first { $0.kind == .breakDue }?.start, at(dayKey, 11, 19),
+          "a late break is drawn at the now line, not where it was first due")
+    equal(today.first { $0.kind == .breakPlanned }?.slotID, "slot-b", "only slots still ahead are planned")
+    check(!today.contains { $0.title == "Wind down" }, "wind-down is not a calendar block")
+    let closed = DayCalendar.items(plan: plan, events: [taken], dayEnded: true,
+                                   now: at(dayKey, 11, 20), time: clock)
+    check(!closed.contains { $0.kind == .breakPlanned || $0.kind == .breakDue },
+          "a closed day plans nothing more")
+    let lunchDone = BreakEvent(dayKey: dayKey, exerciseID: "lunch", kind: .lunch, plannedAt: at(dayKey, 12, 30),
+                               startedAt: at(dayKey, 12, 30), endedAt: at(dayKey, 13), outcome: .done,
+                               minutes: 30)
+    let fed = DayCalendar.items(plan: plan, events: [taken, lunchDone], now: at(dayKey, 13, 30), time: clock)
+    equal(fed.filter { $0.kind == .lunch }.count, 0, "a lunch that was taken replaces the planned block")
+    equal(DayCalendar.items(plan: nil, events: [taken], now: noon, time: clock).map(\.kind.rawValue), ["breakDone"],
+          "a day with no plan still shows what was done")
+}
+
+// Goals as bars, and the popover's header lines.
+do {
+    let bar = GoalBar(id: "moved", label: "Moved", done: 34, target: 60, unit: "min")
+    equal(bar.value, "34/60 min", "a goal bar writes its value beside it")
+    check(abs(bar.progress - 34.0 / 60.0) < 0.0001 && !bar.isMet, "a goal bar fills in proportion")
+    let met = GoalBar(id: "breathing", label: "Breathing", done: 3, target: 2)
+    check(met.progress == 1 && met.isMet, "a goal past its target is full and met")
+    equal(met.value, "3/2", "and still shows the real count")
+    let noTarget = GoalBar(id: "lunch", label: "Lunch", done: 0, target: 0, unit: "min")
+    check(noTarget.progress == 0 && !noTarget.isMet, "a goal with no target is never met")
+
+    equal(DayPaceLine.elapsed(minutes: 192), "3 h 12 min in", "the popover title is the time into the day")
+    equal(DayPaceLine.elapsed(minutes: 45), "45 min in", "under an hour it is minutes only")
+    equal(DayPaceLine.elapsed(minutes: 120), "2 h in", "a whole hour drops the minutes")
+    equal(DayPaceLine.text(BreakPace(done: 2, target: 6, share: 0.4)), "On pace for 5 of 6 breaks.",
+          "the pace line projects the day from the part already lived")
+    equal(DayPaceLine.text(BreakPace(done: 6, target: 6, share: 0.8)), "Break target met, 6 of 6.",
+          "a met target says so")
+    equal(DayPaceLine.text(BreakPace(done: 0, target: 6, share: 0.05)), "0 of 6 breaks so far.",
+          "too early to project, it says what is true")
+    equal(DayPaceLine.text(BreakPace(done: 1, target: 6, share: 0.6)),
+          "Behind on breaks, on pace for 2 of 6.", "a day that is behind says so")
+    check(DayPaceLine.text(BreakPace(done: 0, target: 0, share: 0.5)) == nil, "no target, no pace line")
+}
+
+// The popover's inbox row.
+check(InboxLine.title(confirmations: 0, others: []) == nil, "an empty inbox has no row")
+equal(InboxLine.title(confirmations: 2, others: []), "2 breaks to confirm", "two endings to confirm")
+equal(InboxLine.title(confirmations: 1, others: []), "1 break to confirm", "one ending is singular")
+equal(InboxLine.title(confirmations: 0, others: ["Close the day?"]), "Close the day?",
+      "a single other item speaks for itself")
+equal(InboxLine.title(confirmations: 1, others: ["Close the day?", "Lunch window is open"]),
+      "3 things to review", "a mixed inbox is counted")
+
 // MARK: - Result
 
 print("Ran \(checks) checks.")
