@@ -4136,6 +4136,23 @@ do {
     equal(short.placed.first?.height, DayCalendarLayout.defaultMinimumHeight,
           "a five-minute event gets the minimum height")
     equal(short.placed.first?.isCompact, true, "a short event puts its title and detail on one line")
+    // A very long title changes nothing about where the block sits. The view
+    // cuts it on one line; the tooltip keeps all of it.
+    let longTitle = String(repeating: "Quarterly planning review with every team ", count: 6)
+    let wordy = DayCalendarItem(id: "wordy", kind: .meeting, start: at(dayKey, 11), end: at(dayKey, 11, 30),
+                                title: longTitle, detail: "11:00 to 11:30")
+    let plain = DayCalendarItem(id: "plain", kind: .meeting, start: at(dayKey, 11), end: at(dayKey, 11, 30),
+                                title: "Sync", detail: "11:00 to 11:30")
+    let wordyDay = DayCalendarLayout.make(items: [wordy], workStart: workStart, workEnd: workEnd, now: noon)
+    let plainDay = DayCalendarLayout.make(items: [plain], workStart: workStart, workEnd: workEnd, now: noon)
+    equal(wordyDay.placed.first?.item.title, longTitle, "a very long title is kept whole")
+    equal(wordyDay.placed.first?.height, plainDay.placed.first?.height, "and does not make its block taller")
+    equal(wordyDay.placed.first?.laneCount, 1, "or take a second lane")
+    equal(wordyDay.height, plainDay.height, "or stretch the day")
+    equal(wordy.tooltip, longTitle + "\n11:00 to 11:30", "the tooltip has the whole title and the time")
+    equal(DayCalendarItem(id: "bare", kind: .meeting, start: at(dayKey, 11), end: at(dayKey, 12),
+                          title: "Sync").tooltip, "Sync", "a block with no detail has a one-line tooltip")
+
     let lastMinute = DayCalendarLayout.make(items: [item("wrap", .meeting, 17, 58, 18, 0)],
                                             workStart: workStart, workEnd: workEnd, now: noon)
     check((lastMinute.placed.first.map { $0.y + $0.height } ?? 0) <= lastMinute.height + 0.001,

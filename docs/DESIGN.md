@@ -164,6 +164,8 @@ Motion is feedback, not decoration.
 - Sections are ⌘1 to ⌘6. Hide Sidebar is ⌃⌘S.
 - A global hotkey is shown beside its menu item but not bound there, so one
   press never fires twice.
+- Help › Dayline Help (⌘?) opens the README. The menu is registered as the
+  app's Help menu, so macOS adds its search field to it.
 - Right-click offers the actions that belong to the thing clicked: a planned
   break, an activity, a journal entry, a meeting. Every right-click action is
   also reachable another way.
@@ -183,6 +185,28 @@ Motion is feedback, not decoration.
 7. Footer: Focus, Take Today Off, Settings.
 
 Journal, Summaries and the plan are each reachable once from the popover.
+
+**Main window**: a `NavigationSplitView`.
+
+- Sidebar groups, in order: **Today** (Overview, Plan), **Log** (Activities,
+  Journal), **Review** (Summaries, Meetings). Settings is not in the sidebar.
+- The sidebar collapses from its toolbar button and from View › Hide Sidebar.
+- The toolbar shows the section as the title and the date as the subtitle,
+  with Check In… and Start Break on the right.
+
+**Settings window**: the same split view, with a sidebar that does not
+collapse.
+
+- Panes, in order: General, Schedule, Breaks, Equipment, Calendar, Garmin,
+  Journal, AI. The toolbar shows the pane's name. Settings reopens on the last
+  pane used.
+- A pane is a grouped `Form` of `Section`s. Its first cell says what the pane
+  is for. A section's explanation goes in its footer, not in a tinted card.
+- Rows come from `SettingsForm.swift`: `FormSwitch`, `FormCheckbox`,
+  `FormRow` (label left, control right) and `FormNote`. Do not build a row
+  from `HStack` and a hairline.
+- Fields are the system rounded field. Labels are never given a width; a
+  column of labels that must line up goes in a `Grid`.
 
 **Overview**: the day calendar on the left; the same status card, Goals Today
 and streaks on the right.
@@ -216,18 +240,53 @@ and streaks on the right.
 - A **checkbox** picks an item in a list or one option among several.
 - A segmented choice is the system segmented control.
 
+| Switch | Checkbox |
+|---|---|
+| Launch at login, Breathing sound, Sounds | Each workday |
+| Adapt to habits, Catch up on breaks | Each exercise |
+| Pause while media plays | Each calendar |
+| Hold lunch in my calendar | Each standing-call rule |
+| Morning break plan | Ask on demand, Let the plan choose (under that switch) |
+| Weekly insight, Reflection paragraph | Journal text, Calendar titles (what is shared) |
+| Use built-in equipment | Each piece of equipment; Morning, After lunch, End of day check-ins |
+
+Equipment is the model: the switch governs the list, each item is a checkbox
+with its length beside it, and switching off dims the list with its ticks
+still showing. Add Equipment… and Remove sit under the list; Remove is
+disabled until a row is selected.
+
 ## Empty, loading and error states
 
 Every screen that can be empty says why and offers the next step, with
-`EmptyStateView`: one line of what is missing and one button that fixes it
-(Set Up Garmin…, Open Privacy Settings…, Add Key…, Retry).
+`EmptyStateView`: one line of what is missing and one button that fixes it.
+A state that needs nothing done has no button.
+
+| Situation | Says | Action |
+|---|---|---|
+| Garmin not connected | Garmin Is Not Set Up | Set Up Garmin… |
+| Garmin connected, nothing synced | No Garmin Readings, with the error if there is one | Retry |
+| Calendar access refused | Dayline Cannot See Your Calendar | Open Privacy Settings… |
+| Calendar access never asked | Connect Your Calendar | Allow Calendar Access… |
+| No AI key, or a request failed | Add an API Key, or the error | Add Key… |
+| Day off | Off Today | None |
+| Weekday with no work hours | No Work Hours Today | None |
+| Nothing ever started or logged | Welcome to Dayline | Start Day |
+
+- `CalendarAccessState`, `GarminState` and `AIKeyState` in `StateViews.swift`
+  are the three that appear on more than one screen. Use them; do not write
+  the sentence again.
+- None of them shows over the sample data.
+- Inside a card that has other content, pass `compact: true`.
 
 ## Layout
 
 - No fixed width on a text button or label. A layout has to survive labels
-  40% longer.
+  40% longer. A label that lines up with others takes `minWidth`, or sits in a
+  `Grid` column.
+- Clock times are text too: "9:30 AM" is wider than "09:30".
 - Table columns are the exception: they truncate on one line and show the full
   text in a tooltip.
+- A segmented control takes its own width (`.fixedSize()`), never a number.
 - Every icon-only control has a tooltip and an accessibility label.
 
 ## Banned

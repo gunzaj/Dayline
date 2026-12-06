@@ -29,7 +29,7 @@ struct NotificationPermissionControl: View {
                     .foregroundStyle(DL.warn)
                     .multilineTextAlignment(.trailing)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(width: 230, alignment: .trailing)
+                    .frame(maxWidth: 230, alignment: .trailing)
             }
         }
         .onAppear { notifications.refreshStatus() }

@@ -58,12 +58,14 @@ struct PatternsView: View {
                         .foregroundStyle(DL.muted)
                 }
                 if report.isEmpty {
-                    EmptyStateView(
-                        symbol: "waveform.path.ecg",
-                        title: model.settings.garmin.connected ? "Not enough sessions yet" : "Needs Garmin",
-                        message: model.settings.garmin.connected
-                            ? "An exercise appears here after \(BreakEffects.minimumSessions) confirmed sessions with a stress reading on both sides."
-                            : "Connect Garmin in Settings and Dayline compares your stress before and after each kind of break.")
+                    if model.settings.garmin.connected {
+                        EmptyStateView(
+                            symbol: "waveform.path.ecg",
+                            title: "Not Enough Sessions Yet",
+                            message: "An exercise appears here after \(BreakEffects.minimumSessions) confirmed sessions with a stress reading on both sides.")
+                    } else {
+                        GarminState(purpose: "compare your stress before and after each kind of break")
+                    }
                 } else {
                     if let headline = report.headline {
                         Text(headline)
@@ -108,7 +110,8 @@ struct PatternsView: View {
                 Text("battery \(BreakEffects.signed(battery))")
                     .font(.dlCaption.monospacedDigit())
                     .foregroundStyle(DL.muted)
-                    .frame(width: 78, alignment: .trailing)
+                    .fixedSize()
+                    .frame(minWidth: 78, alignment: .trailing)
             }
         }
         .padding(.vertical, Space.xxs)

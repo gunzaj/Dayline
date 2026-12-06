@@ -49,6 +49,9 @@ public struct DayCalendarItem: Identifiable, Hashable, Sendable {
     }
 
     public var minutes: Int { TimeRange.minutesBetween(start, end) }
+    /// Everything the block may have had to cut: the whole title, then the
+    /// detail. A block shows one line of each, however long they are.
+    public var tooltip: String { detail.isEmpty ? title : "\(title)\n\(detail)" }
     public var isBreak: Bool { kind == .breakDone || kind == .breakDue || kind == .breakPlanned }
 }
 

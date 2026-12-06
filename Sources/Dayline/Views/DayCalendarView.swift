@@ -359,7 +359,7 @@ struct DayCalendarView: View {
             .contentShape(Rectangle())
             .opacity(placed.isPast ? 0.55 : 1)
             // A long title is cut on one line; the tooltip has all of it.
-            .help("\(placed.item.title)\n\(placed.item.detail)")
+            .help(placed.item.tooltip)
             .contextMenu { PlanMenus.items(model: model, for: placed.item) }
             .offset(x: gutter + laneWidth * CGFloat(placed.lane), y: CGFloat(placed.y) + inset + 1)
             .accessibilityElement(children: .ignore)

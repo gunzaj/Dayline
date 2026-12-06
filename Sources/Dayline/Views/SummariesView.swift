@@ -108,6 +108,7 @@ struct SummariesView: View {
                 Button { shiftDay(-1) } label: { Image(systemName: "chevron.left") }
                     .buttonStyle(PressableIconStyle()).foregroundStyle(DL.muted)
                     .accessibilityLabel("Previous day")
+                    .help("Previous day")
                 VStack(alignment: .leading, spacing: 1) {
                     Text("\(Fmt.weekdayLong.string(from: date)), \(Fmt.dayMonthYear.string(from: date))")
                         .font(.dlTitle)
@@ -125,6 +126,7 @@ struct SummariesView: View {
                 Button { shiftDay(1) } label: { Image(systemName: "chevron.right") }
                     .buttonStyle(PressableIconStyle())
                     .accessibilityLabel("Next day")
+                    .help("Next day")
                     .foregroundStyle(ui.dayKey >= DayKey.make(model.now) ? DL.faint : DL.muted)
                     .disabled(ui.dayKey >= DayKey.make(model.now))
                 Spacer()
@@ -157,10 +159,15 @@ struct SummariesView: View {
                         Spacer()
                         if let mood = metrics.moodWord { Chip(text: mood, style: .accent) }
                     }
-                    DayCurveChart(samples: model.healthSamples(on: ui.dayKey),
-                                  breaks: breaks,
-                                  start: day?.start ?? date.adding(minutes: 9 * 60),
-                                  end: day?.end ?? date.adding(minutes: 17 * 60 + 30))
+                    let samples = model.healthSamples(on: ui.dayKey)
+                    if samples.isEmpty && !model.settings.showDemoData {
+                        GarminState(purpose: "see stress and Body Battery beside your breaks", compact: true)
+                    } else {
+                        DayCurveChart(samples: samples,
+                                      breaks: breaks,
+                                      start: day?.start ?? date.adding(minutes: 9 * 60),
+                                      end: day?.end ?? date.adding(minutes: 17 * 60 + 30))
+                    }
                 }
                 .padding(Space.sm)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -195,7 +202,8 @@ struct SummariesView: View {
                             Text(Fmt.time.string(from: entry.at))
                                 .font(.dlCaption.monospacedDigit())
                                 .foregroundStyle(DL.muted)
-                                .frame(width: 38, alignment: .leading)
+                                .fixedSize()
+                                .frame(minWidth: 38, alignment: .leading)
                             VStack(alignment: .leading, spacing: Space.xxs) {
                                 Text(entry.promptAnswers.isEmpty ? entry.text : (entry.promptAnswers.first?.answer ?? entry.text))
                                     .font(.dlBody)
@@ -323,7 +331,7 @@ struct SummariesView: View {
                     }
                 }
                 .labelsHidden()
-                .frame(width: 150)
+                .fixedSize()
                 Stepper("\(ui.addMinutes) min", value: $ui.addMinutes, in: 1...240)
                     .fixedSize()
             }
@@ -418,6 +426,7 @@ struct SummariesView: View {
                 Button { ui.weekOffset -= 1 } label: { Image(systemName: "chevron.left") }
                     .buttonStyle(PressableIconStyle()).foregroundStyle(DL.muted)
                     .accessibilityLabel("Previous week")
+                    .help("Previous week")
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Week of \(Fmt.dayMonth.string(from: monday))")
                         .font(.dlTitle)
@@ -427,7 +436,9 @@ struct SummariesView: View {
                 }
                 Button { ui.weekOffset += 1 } label: { Image(systemName: "chevron.right") }
                     .buttonStyle(PressableIconStyle())
-                    .accessibilityLabel("Next week").foregroundStyle(ui.weekOffset >= 0 ? DL.faint : DL.muted)
+                    .accessibilityLabel("Next week")
+                    .help("Next week")
+                    .foregroundStyle(ui.weekOffset >= 0 ? DL.faint : DL.muted)
                     .disabled(ui.weekOffset >= 0)
                 Spacer()
                 if ui.weekOffset != 0 {
@@ -470,7 +481,8 @@ struct SummariesView: View {
                         HStack(spacing: Space.xs) {
                             Text(Fmt.weekdayShort.string(from: day.date))
                                 .font(.dlCaption.weight(.semibold))
-                                .frame(width: 28, alignment: .leading)
+                                .fixedSize()
+                                .frame(minWidth: 28, alignment: .leading)
                             if let q = day.quadrant {
                                 QuadrantDot(quadrant: q)
                                 Text(day.moodWord ?? q.shortName)
@@ -539,6 +551,7 @@ struct SummariesView: View {
                             Text(row.title).font(.dlBody).lineLimit(1)
                         }
                         .frame(width: 170, alignment: .leading)
+                        .help(row.title)
                         ForEach(Array(row.perDay.enumerated()), id: \.offset) { _, count in
                             Text(count == 0 ? "·" : "\(count)")
                                 .font(.dlCaption.weight(count == 0 ? .regular : .semibold).monospacedDigit())
@@ -548,7 +561,9 @@ struct SummariesView: View {
                         Text("\(row.sessions)× · \(Fmt.compactDuration(row.minutes))")
                             .font(.dlCaption.monospacedDigit())
                             .foregroundStyle(DL.muted)
+                            .lineLimit(1)
                             .frame(width: 96, alignment: .leading)
+                            .help("\(Fmt.count(row.sessions, "session")), \(Fmt.compactDuration(row.minutes))")
                         if let target = row.target {
                             Meter(progress: row.progress, tint: row.isMet ? DL.calm : DL.accent)
                                 .frame(maxWidth: 90)
@@ -577,7 +592,8 @@ struct SummariesView: View {
             Grid(horizontalSpacing: 0, verticalSpacing: 0) {
                 GridRow {
                     Text("")
-                        .frame(width: 108, alignment: .leading)
+                        .lineLimit(1)
+                        .frame(minWidth: 108, alignment: .leading)
                     ForEach(week.days) { day in
                         VStack(spacing: 1) {
                             Text(Fmt.weekdayShort.string(from: day.date))
@@ -603,7 +619,8 @@ struct SummariesView: View {
                     Text("Goals")
                         .font(.dlCaption)
                         .foregroundStyle(DL.muted)
-                        .frame(width: 108, alignment: .leading)
+                        .lineLimit(1)
+                        .frame(minWidth: 108, alignment: .leading)
                         .padding(.vertical, Space.xxs)
                     ForEach(week.days) { day in
                         GoalDots(metrics: day)
@@ -614,7 +631,8 @@ struct SummariesView: View {
                     Text("Mood")
                         .font(.dlCaption)
                         .foregroundStyle(DL.muted)
-                        .frame(width: 108, alignment: .leading)
+                        .lineLimit(1)
+                        .frame(minWidth: 108, alignment: .leading)
                         .padding(.vertical, Space.xxs)
                     ForEach(week.days) { day in
                         HStack(spacing: Space.xxs) {
@@ -642,7 +660,8 @@ struct SummariesView: View {
             Text(label)
                 .font(.dlCaption)
                 .foregroundStyle(DL.muted)
-                .frame(width: width, alignment: .leading)
+                .lineLimit(1)
+                .frame(minWidth: width, alignment: .leading)
                 .padding(.vertical, Space.xxs)
             ForEach(days) { day in
                 Text(value(day))
@@ -971,6 +990,10 @@ struct SummariesView: View {
             }
             if let insight = existing {
                 insightCard(insight)
+            } else if AIKeyState.applies(to: model) {
+                AIKeyState(compact: true)
+                    .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.panel))
+                    .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
             } else {
                 HStack(alignment: .top, spacing: Space.xs) {
                     Image(systemName: "sparkles").font(.system(size: 16)).foregroundStyle(DL.accentText)
@@ -994,7 +1017,18 @@ struct SummariesView: View {
                 .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
             }
             if let error = model.aiError {
-                Text(error).font(.dlCaption).foregroundStyle(DL.critText)
+                // A request that failed is most often the key: say what came
+                // back and put the fix next to it.
+                HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
+                    Text(error)
+                        .font(.dlCaption)
+                        .foregroundStyle(DL.critText)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Add Key…") { model.openSettings(tab: .ai) }
+                        .buttonStyle(LinkButtonStyle())
+                        .fixedSize()
+                    Spacer(minLength: 0)
+                }
             }
             insightComposer
         }

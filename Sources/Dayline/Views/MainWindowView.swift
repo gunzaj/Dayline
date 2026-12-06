@@ -100,6 +100,15 @@ struct OverviewView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Space.md) {
                 PageHeader(title: headline, subtitle: overviewSubtitle)
+                if isFirstRun {
+                    DlCard {
+                        EmptyStateView(symbol: "hand.wave", title: "Welcome to Dayline",
+                                       message: "Start the day when you sit down. Dayline plans breaks around your meetings, tells you when one is due and keeps the count here.",
+                                       actionTitle: "Start Day",
+                                       action: { model.startDay() },
+                                       compact: true)
+                    }
+                }
                 feasibilityLine
                 // The day on the left, as every other calendar shows it; what
                 // to do about it on the right.
@@ -147,6 +156,13 @@ struct OverviewView: View {
         }
     }
 
+    /// Nothing has ever been started or logged: say what to do first.
+    private var isFirstRun: Bool {
+        !model.settings.showDemoData
+            && model.state.breaks.isEmpty
+            && !model.state.days.contains { $0.start != nil }
+    }
+
     private var calendarCard: some View {
         DlCard {
             VStack(alignment: .leading, spacing: Space.sm) {
@@ -156,11 +172,17 @@ struct OverviewView: View {
                     Button("Open Plan") { model.openPlan() }
                         .buttonStyle(LinkButtonStyle())
                 }
-                if let layout = model.dayCalendarLayout {
+                if model.today?.isOff == true {
+                    EmptyStateView(symbol: "moon.zzz", title: "Off Today",
+                                   message: "Nothing is planned and your streaks are paused. To undo, choose Day › Back On Today.")
+                } else if let layout = model.dayCalendarLayout {
+                    // The breaks still show without the calendar; the state
+                    // above them says why the meetings do not.
+                    CalendarAccessState(compact: true)
                     DayCalendarView(layout: layout)
                 } else {
                     EmptyStateView(symbol: "calendar.badge.clock", title: "No Work Hours Today",
-                                   message: "The schedule is off for this weekday, so there is nothing to plan.")
+                                   message: "The schedule is off for this weekday, so there is nothing to plan. Workdays are set in Settings › Schedule.")
                 }
             }
         }
@@ -260,7 +282,9 @@ struct OverviewView: View {
                             .frame(width: 16)
                         Text(item.title)
                             .font(.dlBody)
+                            .lineLimit(1)
                             .frame(width: 150, alignment: .leading)
+                            .help(item.title)
                         Meter(progress: item.fraction, tint: item.isMet ? DL.calm : DL.accent)
                         if item.isBehind {
                             Chip(text: "Behind", style: .warn)
@@ -268,7 +292,9 @@ struct OverviewView: View {
                         Text(item.summary)
                             .font(.dlCaption.monospacedDigit())
                             .foregroundStyle(DL.muted)
+                            .lineLimit(1)
                             .frame(width: 150, alignment: .trailing)
+                            .help(item.summary)
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel("\(item.title), \(item.summary)")

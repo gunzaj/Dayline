@@ -97,6 +97,7 @@ struct ActivitiesView: View {
             }
             .buttonStyle(SecondaryButtonStyle())
             .accessibilityLabel("Previous day")
+            .help("Previous day")
             Button("Today") { model.activitiesDayKey = model.todayKey() }
                 .buttonStyle(SecondaryButtonStyle())
                 .disabled(isToday)
@@ -108,15 +109,16 @@ struct ActivitiesView: View {
             .buttonStyle(SecondaryButtonStyle())
             .disabled(isToday)
             .accessibilityLabel("Next day")
+            .help("Next day")
         }
     }
 
     private var columnTitles: some View {
         HStack(spacing: Space.xs) {
-            Text("Start").frame(width: 74, alignment: .leading)
+            Text("Start").lineLimit(1).frame(width: 74, alignment: .leading)
             Text("Activity").frame(maxWidth: .infinity, alignment: .leading)
-            Text("Minutes").frame(width: 62, alignment: .leading)
-            Text("Outcome").frame(width: 150, alignment: .leading)
+            Text("Minutes").lineLimit(1).frame(width: 62, alignment: .leading)
+            Text("Outcome").lineLimit(1).frame(minWidth: 150, alignment: .leading)
             Color.clear.frame(width: 20, height: 1)
         }
         .font(.dlCaption.weight(.semibold))
@@ -165,6 +167,7 @@ struct ActivitiesView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .fixedSize()
+            .frame(minWidth: 150, alignment: .leading)
             Button {
                 model.confirmDeleteActivity(id: item.id)
             } label: {

@@ -15,6 +15,47 @@
 - Buttons and menu items are in Title Case, the way the rest of macOS writes
   them: Start Break, Snooze 10 Minutes, Check In…
 
+### A window that works like a Mac window
+
+- The main window has the standard Mac sidebar, grouped into Today (Overview,
+  Plan), Log (Activities, Journal) and Review (Summaries, Meetings). Hide it
+  from the toolbar or with ⌃⌘S.
+- The toolbar shows where you are and today's date, with Check In… and Start
+  Break one click away.
+- Settings moved out of the sidebar. It is where every Mac app keeps it: in
+  the Dayline menu (⌘,) and behind the gear in the popover.
+- A Help menu, with the search field macOS adds to it: type the name of any
+  command to find it. Dayline Help (⌘?) opens the README.
+
+### Settings
+
+- Settings looks and behaves like System Settings: a sidebar of eight panes
+  (General, Schedule, Breaks, Equipment, Calendar, Garmin, Journal, AI), each
+  a list of grouped rows, with the pane's name in the toolbar.
+- Settings reopens on the pane you last used.
+- A switch now always means "this whole feature, on or off", and a checkbox
+  always means "this item in a list". Workdays, calendars, exercises,
+  standing-call rules and check-ins are checkboxes.
+- Equipment: one Use built-in equipment switch over the list of what you own.
+  Switching it off dims the list and keeps your ticks for when you switch it
+  back on. Add Equipment… and Remove are under the list; click a row to select
+  it.
+- Standing-call rules choose Include or Exclude from a pop-up.
+- If calendar access was refused, Settings offers Open Privacy Settings…,
+  the only place macOS lets you change it.
+
+### When something is missing
+
+- Screens that depend on something that is not there now say so, and offer the
+  one thing that fixes it: Set Up Garmin… or Retry, Open Privacy Settings… for
+  a refused calendar, Add Key… for AI insights.
+- A day off and a weekday with no work hours say that nothing is planned,
+  instead of showing an empty plan.
+- The first time you open Dayline, the Overview says what to do first.
+- Clock times, table labels and buttons make room for longer text (a 12-hour
+  clock, a longer word) instead of cutting it off. Table columns that cannot
+  grow show the full text when you point at them.
+
 ### Easier to read
 
 - Skip, Delete and error messages are a darker red that passes the contrast

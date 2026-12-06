@@ -23,6 +23,9 @@ struct MeetingsView: View {
         return ScrollView {
             VStack(alignment: .leading, spacing: Space.md) {
                 header(analysis)
+                if CalendarAccessState.applies(to: model) {
+                    DlCard { CalendarAccessState() }
+                }
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Space.xs), count: 4),
                           spacing: Space.xs) {
                     StatCard(value: "\(current.meetingCount)",
@@ -213,7 +216,7 @@ struct MeetingsView: View {
                 HStack(alignment: .top, spacing: Space.xs) {
                     Chip(text: candidate.action.label,
                          style: candidate.action == .shorten ? .plain : .warn)
-                        .frame(width: 96, alignment: .leading)
+                        .frame(minWidth: 96, alignment: .leading)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(candidate.title.isEmpty ? "Untitled meeting" : candidate.title)
                             .font(.dlBody.weight(.semibold))

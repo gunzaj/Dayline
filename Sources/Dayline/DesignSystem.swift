@@ -842,20 +842,37 @@ struct PageHeader: View {
     }
 }
 
+/// What a screen shows instead of its content: what is missing, why, and the
+/// one action that fixes it. A state that needs nothing done has no button.
 struct EmptyStateView: View {
     var symbol: String
     var title: String
     var message: String
+    var actionTitle: String?
+    var action: (() -> Void)?
+    /// Inside a card that has other content: less air around it.
+    var compact = false
 
     var body: some View {
         VStack(spacing: Space.xs) {
-            Image(systemName: symbol).font(.system(size: 26)).foregroundStyle(Color.textSecondary.opacity(0.7))
-            Text(title).font(.dlHeadline)
+            Image(systemName: symbol)
+                .font(.system(size: compact ? 20 : 26))
+                .foregroundStyle(Color.textSecondary.opacity(0.7))
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.dlHeadline)
+                .multilineTextAlignment(.center)
             Text(message).font(.dlBody).foregroundStyle(Color.textSecondary)
                 .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 320)
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+                    .buttonStyle(PrimaryButtonStyle())
+                    .padding(.top, Space.xxs)
+            }
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, Space.xl)
+        .padding(.vertical, compact ? Space.md : Space.xl)
     }
 }

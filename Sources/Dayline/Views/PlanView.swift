@@ -17,6 +17,7 @@ struct PlanView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Space.md) {
                 header
+                CalendarAccessState(compact: true)
                 if let plan {
                     feasibilityCard
                     morningStats(plan)
@@ -25,9 +26,14 @@ struct PlanView: View {
                     plannedBreaksSection
                     protectionCards(plan)
                     standingSection(plan)
+                } else if model.today?.isOff == true {
+                    // A day off and a weekend need nothing done: the state
+                    // only says so, and where to change it.
+                    EmptyStateView(symbol: "moon.zzz", title: "Off Today",
+                                   message: "Nothing is planned and your streaks are paused. To undo, choose Day › Back On Today.")
                 } else {
-                    EmptyStateView(symbol: "calendar.badge.clock", title: "No work hours today",
-                                   message: "The schedule is off for this weekday. Turn it on in Settings → Schedule, or mark today back on from the menu bar.")
+                    EmptyStateView(symbol: "calendar.badge.clock", title: "No Work Hours Today",
+                                   message: "The schedule is off for this weekday, so there is nothing to plan. Workdays are set in Settings › Schedule.")
                 }
                 footer
             }
@@ -169,7 +175,8 @@ struct PlanView: View {
                                 .font(.dlCaption.monospacedDigit())
                                 .foregroundStyle(DL.muted.opacity(0.7))
                         }
-                        .frame(width: 42, alignment: .trailing)
+                        .fixedSize()
+                        .frame(minWidth: 42, alignment: .trailing)
 
                         VStack(spacing: 0) {
                             Circle()
@@ -383,7 +390,8 @@ struct PlanView: View {
             Text(Fmt.time.string(from: item.gapStart))
                 .font(.dlCaption.weight(.semibold).monospacedDigit())
                 .foregroundStyle(DL.muted)
-                .frame(width: 44, alignment: .leading)
+                .fixedSize()
+                .frame(minWidth: 44, alignment: .leading)
             VStack(alignment: .leading, spacing: Space.xxs) {
                 HStack(spacing: Space.xs) {
                     Text(exercise?.name ?? item.exerciseID)
@@ -508,7 +516,8 @@ struct PlanView: View {
                             Text(Fmt.time.string(from: suggestion.event.start))
                                 .font(.dlCaption.monospacedDigit())
                                 .foregroundStyle(DL.muted)
-                                .frame(width: 40, alignment: .leading)
+                                .fixedSize()
+                                .frame(minWidth: 40, alignment: .leading)
                             Text(suggestion.event.title)
                                 .font(.dlBody)
                                 .lineLimit(1)
