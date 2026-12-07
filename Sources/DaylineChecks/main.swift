@@ -80,6 +80,32 @@ equal(plan.freeGaps[0].minutes, 60, "first gap is 9:00–10:00")
 equal(plan.freeGaps[1].minutes, 120, "second gap is 11:00–13:00")
 equal(plan.lunchGap?.minutes, 90, "lunch gap inside 11:30–14:00")
 
+// Out-of-office blocks reach EventKit as timed, midnight to midnight. They
+// are whole days, not a meeting that fills the day.
+check(CalendarEvent.coversWholeDays(start: at("2026-11-27", 0), end: at("2026-11-28", 0), calendar: cal),
+      "midnight to midnight covers a whole day")
+check(CalendarEvent.coversWholeDays(start: at("2026-11-27", 0), end: at("2026-11-30", 0), calendar: cal),
+      "several days, midnight to midnight, cover whole days")
+check(CalendarEvent.coversWholeDays(start: at("2026-11-26", 14), end: at("2026-11-27", 14), calendar: cal),
+      "a timed event 24 hours long counts as whole days")
+check(!CalendarEvent.coversWholeDays(start: at("2026-11-27", 0), end: at("2026-11-27", 9), calendar: cal),
+      "midnight to 09:00 is a timed event")
+check(!CalendarEvent.coversWholeDays(start: at("2026-11-27", 9), end: at("2026-11-27", 18), calendar: cal),
+      "a working-hours block is a timed event")
+do {
+    let ooo = """
+    {"id":"ooo","title":"Traveling to Prague","start":\(at("2026-11-27", 0).timeIntervalSinceReferenceDate),
+     "end":\(at("2026-11-28", 0).timeIntervalSinceReferenceDate),"isAllDay":false,"isBusy":true,
+     "isDeclined":false,"isRecurring":false,"calendarID":"","calendarTitle":""}
+    """
+    let decoded = try! JSONDecoder().decode(CalendarEvent.self, from: Data(ooo.utf8))
+    check(decoded.isAllDay && !decoded.blocksTime, "a stored midnight-to-midnight event reads back as all-day")
+    let trip = sampleEvents().filter { $0.id != "allday" } + [decoded]
+    let tripPlan = Planner.plan(events: trip, date: day("2026-11-27"), settings: settings, calendar: cal)!
+    equal(tripPlan.meetingMinutes, 180, "an out-of-office day adds no meeting time")
+    equal(tripPlan.freeGaps.count, 3, "and leaves the free gaps open")
+}
+
 let standup = CalendarEvent(id: "s", title: "1:1 with Martin", start: at("2026-11-27", 12),
                             end: at("2026-11-27", 12, 30), attendeeCount: 2)
 let workshop = CalendarEvent(id: "w", title: "Design review workshop", start: at("2026-11-27", 12),
@@ -4487,6 +4513,288 @@ do {
           "and takes the slot's new end")
     moved.start = slot.start.adding(minutes: 10)
     check(BreakSkip.active([skip], slots: [moved]).isEmpty, "a slot that moved loses its skip")
+}
+
+// MARK: - Moving a planned break
+
+do {
+    let hm = { (date: Date) in Fmt.time24.string(from: date) }
+    let base = slotEmptyPlan                      // 09:52 10:49 12:52 13:49 14:46 15:43 16:40, lunch 11:30
+    let minInterval = rotSettings.moveIntervalMin // 45
+    let slot = slotEmpty[1]                       // 10:49
+    let unmoved = BreakMove.apply([], to: base, calendar: cal)
+    equal(unmoved.plan.timeline.map(\.id), base.timeline.map(\.id), "no moves means the planner's plan")
+    equal(unmoved.plan.timeline.map(\.start), base.timeline.map(\.start), "with the planner's times")
+    equal(unmoved.plan.timeline.map(\.until), base.timeline.map(\.until), "and the planner's windows")
+
+    // Where it may go.
+    let ranges = BreakMove.landingRanges(for: slot, in: base, minInterval: minInterval, now: at(tgtKey, 9))
+    equal(ranges.map { "\(hm($0.start))–\(hm($0.end))" }, ["10:37–11:25", "12:00–12:07"],
+          "free time between the neighbours, kept clear of lunch, with room for the break")
+    let marks = BreakMove.marks(in: ranges, step: 5, calendar: cal)
+    check(marks.allSatisfy { mark in
+        slotEmpty.filter { $0.id != slot.id }.allSatisfy {
+            abs(mark.timeIntervalSince($0.start)) >= Double(minInterval * 60)
+        }
+    }, "no landing is closer to another planned break than the shortest interval")
+    check(!marks.contains { $0 >= at(tgtKey, 11, 30) && $0 < at(tgtKey, 12) }, "nor on the lunch block")
+    equal(BreakMove.menuTimes(for: slot, ranges: ranges, calendar: cal).map(hm),
+          ["10:45", "11:00", "11:15", "12:00"], "Move To offers quarter hours, nearest first")
+    let late = BreakMove.landingRanges(for: slot, in: base, minInterval: minInterval, now: at(tgtKey, 10, 41))
+    equal(late.first.map { hm($0.start) }, "10:46", "a break goes at least five minutes from now")
+    check(BreakMove.landingRanges(for: slot, in: base, minInterval: minInterval, now: at(tgtKey, 11, 30))
+            .allSatisfy { $0.start >= at(tgtKey, 12) }, "and never into the past")
+
+    let busyPlan = Planner.plan(events: [CalendarEvent(id: "mv1", title: "Review", start: at(tgtKey, 10, 50),
+                                                       end: at(tgtKey, 11, 20))],
+                                date: day(tgtKey), settings: rotSettings, calendar: cal)!
+    let busySlot = BreakForecast.slots(in: busyPlan)[0]
+    let busyRanges = BreakMove.landingRanges(for: busySlot, in: busyPlan, minInterval: minInterval,
+                                             now: at(tgtKey, 9))
+    check(!BreakMove.marks(in: busyRanges, step: 5, calendar: cal).contains {
+        $0.adding(minutes: 5) > at(tgtKey, 10, 50) && $0 < at(tgtKey, 11, 20)
+    }, "never over a meeting")
+
+    let menu = Array(repeating: TimeRange(start: at(tgtKey, 9), end: at(tgtKey, 17)), count: 1)
+    equal(BreakMove.menuTimes(for: slot, ranges: menu, calendar: cal).count, 8, "at most eight times")
+
+    // Snapping a drag.
+    equal(BreakMove.snapped(at(tgtKey, 11, 2), ranges: ranges, calendar: cal).map(hm), "11:00",
+          "a drag snaps to five minutes")
+    equal(BreakMove.snapped(at(tgtKey, 11, 28), ranges: ranges, calendar: cal).map(hm), "11:25",
+          "at the edge it takes the mark still inside")
+    check(BreakMove.snapped(at(tgtKey, 11, 45), ranges: ranges, calendar: cal) == nil,
+          "over lunch a drop is not allowed")
+    check(BreakMove.snapped(at(tgtKey, 13, 0), ranges: ranges, calendar: cal) == nil,
+          "nor next to a neighbour")
+
+    // Applying a move changes one slot.
+    let move = BreakMove(dayKey: tgtKey, from: slot.start, to: at(tgtKey, 11, 15), fromUntil: slot.until!)
+    let applied = BreakMove.apply([move], to: base, calendar: cal)
+    let movedSlots = BreakForecast.slots(in: applied.plan)
+    equal(movedSlots.count, slotEmpty.count, "the number of breaks does not change")
+    equal(movedSlots.map { hm($0.start) }, ["09:52", "11:15", "12:52", "13:49", "14:46", "15:43", "16:40"],
+          "the moved break is at its new time and the others keep theirs")
+    equal(movedSlots[1].id, slot.id, "the slot keeps its identity")
+    equal(movedSlots[1].end, at(tgtKey, 11, 20), "with its five minutes")
+    equal(movedSlots[0].until, at(tgtKey, 11, 15), "the break before holds until the moved one")
+    equal(movedSlots[1].until, slotEmpty[2].start, "the moved one until the next")
+    equal(applied.moved[slot.id]?.fromUntil, slot.until, "the old window is the planner's")
+    check(applied.released.isEmpty && applied.lapsed.isEmpty, "nothing is dropped")
+    check(Array(applied.plan.timeline.filter { $0.kind != .breakOpportunity }.map(\.start))
+            == base.timeline.filter { $0.kind != .breakOpportunity }.map(\.start),
+          "lunch and wind-down stay where they were")
+
+    let clash = Planner.plan(events: [CalendarEvent(id: "mv2", title: "New call", start: at(tgtKey, 11, 10),
+                                                    end: at(tgtKey, 11, 25))],
+                             date: day(tgtKey), settings: rotSettings, calendar: cal)!
+    let clashed = BreakMove.apply([move], to: clash, calendar: cal)
+    equal(clashed.released, [move], "a meeting on the moved break releases the move")
+    equal(BreakForecast.slots(in: clashed.plan).first { $0.id == slot.id }?.start, slot.start,
+          "and the planner places the break again")
+    let elsewhere = BreakMove(dayKey: tgtKey, from: at(tgtKey, 10, 50), to: at(tgtKey, 11), fromUntil: at(tgtKey, 12))
+    equal(BreakMove.apply([elsewhere], to: base, calendar: cal).lapsed, [elsewhere],
+          "a move whose slot is gone lapses")
+    let yesterday = BreakMove(dayKey: "2026-11-26", from: slot.start, to: at(tgtKey, 11), fromUntil: slot.until!)
+    equal(BreakMove.apply([yesterday], to: base, calendar: cal).lapsed, [yesterday], "moves last for the day only")
+
+    // The engine.
+    let early = BreakMove(dayKey: tgtKey, from: pinSlot.start, to: at(tgtKey, 12, 15), fromUntil: pinSlot.until!)
+    func moveDecide(_ now: Date, _ moves: [BreakMove], day: WorkDay = pinDay,
+                    skips: [BreakSkip] = []) -> BreakDecision {
+        BreakEngine.decide(now: now, day: day, settings: rotSettings,
+                           plan: BreakMove.apply(moves, to: slotEmptyPlan, calendar: cal).plan,
+                           skips: skips, moves: moves, health: HealthSnapshot(), media: .clear,
+                           activeBreak: false, calendar: cal)
+    }
+    equal(moveDecide(at(tgtKey, 12, 20), []), BreakEngine.decide(now: at(tgtKey, 12, 20), day: pinDay,
+                                                                 settings: rotSettings, plan: slotEmptyPlan,
+                                                                 health: HealthSnapshot(), media: .clear,
+                                                                 activeBreak: false, calendar: cal),
+          "with no moves the engine decides as before")
+    check(!moveDecide(at(tgtKey, 12, 20), []).isDue, "unmoved, the 13:00 break is not due at 12:20")
+    let movedDue = moveDecide(at(tgtKey, 12, 16), [early])
+    check(movedDue.isDue && movedDue.dueAt == at(tgtKey, 12, 15), "moved earlier, it comes due at the new time")
+    let before = moveDecide(at(tgtKey, 12, 10), [early])
+    equal(before.dueAt, at(tgtKey, 12, 15), "and is announced for the new time")
+    let later = BreakMove(dayKey: tgtKey, from: pinSlot.start, to: at(tgtKey, 13, 0), fromUntil: pinSlot.until!)
+    var drift = pinDay
+    drift.nextBreakDue = at(tgtKey, 12, 50)
+    let movedLater = moveDecide(at(tgtKey, 12, 51), [later], day: drift)
+    check(!movedLater.isDue && movedLater.dueAt == at(tgtKey, 13), "moved later, no prompt comes due at the old time")
+
+    let taken = BreakEvent(dayKey: tgtKey, exerciseID: "squats-10", kind: .squats, plannedAt: at(tgtKey, 12, 15),
+                           startedAt: at(tgtKey, 12, 16), endedAt: at(tgtKey, 12, 19), outcome: .done, minutes: 3)
+    let spent = BreakMove.marked([early], events: [taken])
+    check(spent[0].isSpent, "a break taken at the new time spends the move")
+    check(!BreakMove.marked([early], events: []).first!.isSpent, "nothing on the record leaves it pending")
+    var after = pinDay
+    after.nextBreakDue = at(tgtKey, 13, 10)
+    after.lastBreakEnd = at(tgtKey, 12, 19)
+    equal(moveDecide(at(tgtKey, 12, 30), spent, day: after).dueAt, slotEmpty[3].start,
+          "after it, nothing comes due in the old slot: the next break keeps its time")
+    var snoozed = pinDay
+    snoozed.snoozedUntil = at(tgtKey, 12, 25)
+    equal(moveDecide(at(tgtKey, 12, 20), [early], day: snoozed).dueAt, at(tgtKey, 12, 25), "a snooze still wins")
+    var well = pinDay
+    well.nextBreakDue = at(tgtKey, 12)
+    equal(moveDecide(at(tgtKey, 11, 50), [early], day: well).dueAt, at(tgtKey, 12),
+          "a break due well before the old slot is not touched")
+    let movedSkip = BreakSkip(dayKey: tgtKey, start: early.to, until: pinSlot.until!, reason: .busy, eventID: "mvs")
+    let skipEvent = BreakEvent(dayKey: tgtKey, exerciseID: BreakSkip.exerciseID, kind: .standUpStretch,
+                               plannedAt: early.to, endedAt: at(tgtKey, 11), outcome: .skipped,
+                               skipReason: .busy, minutes: 0)
+    equal(moveDecide(at(tgtKey, 12, 20), BreakMove.marked([early], events: [skipEvent]),
+                     skips: [movedSkip]).dueAt, slotEmpty[3].start,
+          "a moved break can be skipped like any other")
+
+    // The record.
+    var state = AppState()
+    state.setBreakPin(exerciseID: "mat-hips", dayKey: tgtKey, start: pinSlot.start, until: pinSlot.until!)
+    state.moveBreak(dayKey: "2026-11-26", from: at("2026-11-26", 10), current: at("2026-11-26", 10),
+                    to: at("2026-11-26", 11), fromUntil: at("2026-11-26", 12))
+    state.moveBreak(dayKey: tgtKey, from: pinSlot.start, current: pinSlot.start, to: early.to,
+                    fromUntil: pinSlot.until!)
+    equal(state.breakMoves.map(\.to), [early.to], "only today's moves are kept")
+    equal(state.breakPins.first?.start, early.to, "the pin comes with the break")
+    check(state.breaks.isEmpty, "a move is not in the day's record: nothing is learned from it")
+    state.moveBreak(dayKey: tgtKey, from: pinSlot.start, current: early.to, to: at(tgtKey, 12, 30),
+                    fromUntil: pinSlot.until!)
+    equal(state.breakMoves.map(\.to), [at(tgtKey, 12, 30)], "a slot has one move")
+    let roundTrip = try! JSONDecoder().decode(AppState.self, from: JSONEncoder().encode(state))
+    equal(roundTrip.breakMoves, state.breakMoves, "moves survive a save")
+    var oldFile = jsonObject(state)
+    oldFile["breakMoves"] = nil
+    check(decodeStateObject(oldFile)?.breakMoves.isEmpty == true, "a file from before moves opens with none")
+    state.moveBreak(dayKey: tgtKey, from: pinSlot.start, current: at(tgtKey, 12, 30), to: pinSlot.start,
+                    fromUntil: pinSlot.until!)
+    check(state.breakMoves.isEmpty, "Move Back removes the move")
+    equal(state.breakPins.first?.start, pinSlot.start, "and the pin goes back with it")
+    state.refreshPinWindows(dayKey: tgtKey, slots: movedSlots)
+    equal(state.breakPins.first?.until, pinSlot.until, "a pin takes its slot's window")
+
+    // The calendar.
+    let items = DayCalendar.items(plan: applied.plan, events: [], moved: Set(applied.moved.keys),
+                                  now: at(tgtKey, 9), time: { Fmt.time.string(from: $0) })
+    let drawn = items.first { $0.slotID == slot.id }
+    check(drawn?.isMoved == true && drawn?.detail.hasPrefix("Moved") == true, "a moved break shows a Moved mark")
+    equal(drawn?.start, at(tgtKey, 11, 15), "at its new time")
+    check(items.filter { $0.kind == .breakPlanned && $0.slotID != slot.id }.allSatisfy { !$0.isMoved },
+          "the others are only planned")
+    let layout = DayCalendarLayout.make(items: items, workStart: base.workStart, workEnd: base.workEnd,
+                                        now: at(tgtKey, 9), calendar: cal)
+    equal(layout.y(for: at(tgtKey, 10)), 48, "an hour down the grid is an hour of points")
+    equal(layout.date(atY: layout.y(for: at(tgtKey, 11, 15))), at(tgtKey, 11, 15), "and back")
+    let bands = layout.bands(for: ranges)
+    equal(bands.count, 2, "each landing range is a band")
+    equal(bands.first.map { $0.y }, layout.y(for: at(tgtKey, 10, 37)), "where its times are")
+}
+
+// MARK: - Heads-up before a break
+
+do {
+    let headsSettings: AppSettings = {
+        var s = rotSettings
+        s.headsUpMinutes = 2
+        return s
+    }()
+    func heads(_ now: Date, day: WorkDay = pinDay, settings: AppSettings? = nil, plan: DayPlan = slotEmptyPlan,
+               media: MediaState = .clear, activeBreak: Bool = false, mirroring: Bool = false,
+               likely: String? = "Box Breathing") -> BreakHeadsUp? {
+        let s = settings ?? headsSettings
+        let decision = BreakEngine.decide(now: now, day: day, settings: s, plan: plan, health: HealthSnapshot(),
+                                          media: media, activeBreak: activeBreak, calendar: cal)
+        return BreakHeadsUp.make(decision: decision, plan: plan, settings: s, now: now, likely: likely,
+                                 mirroring: mirroring)
+    }
+    let soon = at(tgtKey, 12, 58).addingTimeInterval(30)       // 1.5 min before 13:00
+    let pill = heads(soon)
+    check(pill?.kind == .upcoming && pill?.dueAt == at(tgtKey, 13), "two minutes before a break, the pill shows")
+    equal(pill?.title(now: soon), "Break in 2 min · Box Breathing", "and names the break")
+    check(heads(soon, likely: nil)?.title(now: soon) == "Break in 2 min", "or says only when, if nothing is likely yet")
+    let pinned = BreakPin(dayKey: tgtKey, start: pinSlot.start, until: pinSlot.until!, exerciseID: "mat-hips")
+    let pinnedDecision = BreakEngine.decide(now: soon, day: pinDay, settings: headsSettings, plan: slotEmptyPlan,
+                                            pins: [pinned], health: HealthSnapshot(), media: .clear,
+                                            activeBreak: false, calendar: cal)
+    check(BreakHeadsUp.make(decision: pinnedDecision, plan: slotEmptyPlan, settings: headsSettings, now: soon,
+                            likely: "Box Breathing")?.exerciseTitle != "Box Breathing",
+          "the engine's own pick comes first")
+    equal(pill?.countdown(now: soon), "1:30", "it counts down")
+    equal(pill?.announcement(now: soon), "Break in 2 minutes, Box Breathing", "VoiceOver hears it once in words")
+    equal(BreakHeadsUp(kind: .upcoming, dueAt: at(tgtKey, 13), exerciseTitle: nil)
+            .announcement(now: at(tgtKey, 12, 59)), "Break in 1 minute", "one minute is singular")
+    check(heads(at(tgtKey, 12, 57)) == nil, "not before the heads-up")
+    check(heads(at(tgtKey, 13, 1)) == nil, "and gone once the break is due: the existing steps take over")
+    var five = headsSettings
+    five.headsUpMinutes = 5
+    check(heads(at(tgtKey, 12, 56), settings: five) != nil, "five minutes is a choice")
+    var off = headsSettings
+    off.headsUpMinutes = 0
+    check(heads(soon, settings: off) == nil, "Off is off")
+
+    let meetingPlan = Planner.plan(events: [CalendarEvent(id: "hu1", title: "Call", start: at(tgtKey, 13),
+                                                          end: at(tgtKey, 13, 30))],
+                                   date: day(tgtKey), settings: headsSettings, calendar: cal)!
+    check(heads(soon, plan: meetingPlan) == nil, "no pill for a break that will wait for a meeting")
+    check(heads(soon, media: MediaState(cameraInUse: true)) == nil, "nor while a call holds back the overlay")
+    check(heads(soon, media: MediaState(screenSharing: true)) == nil, "nor while the screen is shared")
+    check(heads(soon, mirroring: true) == nil, "nor mirrored")
+    var focus = pinDay
+    focus.focusUntil = at(tgtKey, 14)
+    check(heads(soon, day: focus) == nil, "nor in a Focus block")
+    var ended = pinDay
+    ended.end = at(tgtKey, 12)
+    check(heads(soon, day: ended) == nil, "nor on a day that has ended")
+    var offDay = pinDay
+    offDay.isOff = true
+    check(heads(soon, day: offDay) == nil, "nor on a day off")
+    check(heads(soon, activeBreak: true) == nil, "nor while a break is running")
+
+    var snoozed = pinDay
+    snoozed.snoozedUntil = at(tgtKey, 13)
+    snoozed.nextBreakDue = at(tgtKey, 13)
+    let back = heads(soon, day: snoozed)
+    check(back?.kind == .snoozeReturn && back?.title(now: soon).hasPrefix("Break back in 2 min") == true,
+          "a snoozed break gets the same pill before it comes back")
+    var shortSnooze = headsSettings
+    shortSnooze.snoozeMinutes = 1
+    check(heads(soon, day: snoozed, settings: shortSnooze) == nil, "a snooze shorter than the heads-up shows none")
+
+    // The setting.
+    var settingsObject = jsonObject(AppSettings())
+    settingsObject["headsUpMinutes"] = nil
+    let oldSettings = try! JSONDecoder().decode(AppSettings.self,
+                                                from: JSONSerialization.data(withJSONObject: settingsObject))
+    equal(oldSettings.headsUpMinutes, 2, "the heads-up defaults to two minutes")
+    var odd = AppSettings()
+    odd.headsUpMinutes = 7
+    equal(odd.clamped().headsUpMinutes, 2, "a value that is not a choice falls back")
+    odd.headsUpMinutes = 5
+    equal(odd.clamped().headsUpMinutes, 5, "a choice stays")
+
+    // Where it sits.
+    let notch = HeadsUpLayout.notch(frame: CGRect(x: 0, y: 0, width: 1512, height: 982), safeTop: 38,
+                                    leftWidth: 660, rightWidth: 660)
+    equal(notch, CGRect(x: 660, y: 944, width: 192, height: 38), "the notch comes from the safe area")
+    check(HeadsUpLayout.notch(frame: CGRect(x: 0, y: 0, width: 1440, height: 900), safeTop: 0,
+                              leftWidth: nil, rightWidth: nil) == nil, "a screen without one has none")
+    let built = HeadsUpLayout.Screen(frame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+                                     visibleFrame: CGRect(x: 0, y: 0, width: 1512, height: 944), notch: notch)
+    equal(HeadsUpLayout.frame(.compact, on: built), CGRect(x: 660, y: 922, width: 192, height: 60),
+          "at rest it is the notch's width and drops from under it")
+    let open = HeadsUpLayout.frame(.expanded, on: built)
+    check(open.midX == notch!.midX && open.maxY == 982 && open.width > notch!.width,
+          "open, it stays centred on the notch")
+    check(open.contains(HeadsUpLayout.frame(.compact, on: built)), "and covers where it rested")
+    let plain = HeadsUpLayout.Screen(frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+                                     visibleFrame: CGRect(x: 0, y: 0, width: 1440, height: 875), notch: nil)
+    let rest = HeadsUpLayout.frame(.compact, on: plain)
+    check(rest.midX == 720 && rest.minY >= 875 && rest.maxY <= 900, "without a notch it rests in the menu bar's band")
+    let opened = HeadsUpLayout.frame(.expanded, on: plain)
+    check(opened.contains(rest) && opened.minY < 875, "and opens down from there, past the menu bar")
+    let external = HeadsUpLayout.Screen(frame: CGRect(x: 1512, y: 0, width: 1920, height: 1080),
+                                        visibleFrame: CGRect(x: 1512, y: 0, width: 1920, height: 1055), notch: nil)
+    equal(HeadsUpLayout.frame(.compact, on: external).midX, 1512 + 960, "on another screen, its top centre")
 }
 
 // MARK: - Result

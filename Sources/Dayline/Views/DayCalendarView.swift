@@ -20,6 +20,7 @@ extension AppModel {
         }
         var items = DayCalendar.items(plan: todayPlan, events: state.breaks(on: todayKey()),
                                       forecast: breakForecast, skips: activeBreakSkips,
+                                      moved: Set(appliedPlan?.moved.keys.map { $0 } ?? []),
                                       due: due,
                                       dayEnded: today?.end != nil || today?.isOff == true,
                                       now: now, time: { Fmt.time.string(from: $0) })
@@ -133,9 +134,29 @@ enum PlanMenus {
                 }
             }
             .disabled(slot.map { !model.canSkipAhead($0) } ?? true)
+            moveItems(model: model, slot: slot)
         }
         Divider()
         Button("Open in Plan") { model.openPlan() }
+    }
+
+    /// Move To a free time today, and Move Back. Also the keyboard and
+    /// VoiceOver way to do what dragging does in the calendar.
+    @ViewBuilder
+    static func moveItems(model: AppModel, slot: PlanItem?) -> some View {
+        let times = slot.map { model.moveTimes(for: $0) } ?? []
+        Menu("Move To") {
+            ForEach(times, id: \.self) { time in
+                Button(Fmt.time.string(from: time)) {
+                    if let slot { model.moveBreak(slot, to: time) }
+                }
+            }
+        }
+        .disabled(times.isEmpty)
+        if let slot, model.breakMove(for: slot) != nil {
+            Button("Move Back") { model.moveBreakBack(slot) }
+                .disabled(!model.canMove(slot))
+        }
     }
 
     /// A break that was skipped ahead: it can come back until its slot ends.
@@ -293,10 +314,62 @@ struct CalendarLook {
 
 // MARK: - The calendar
 
+/// The planned break being dragged in the calendar, if any. While it moves,
+/// the times it may land on are highlighted and it snaps to five minutes.
+@MainActor
+final class CalendarDragUI: ObservableObject {
+    @Published private(set) var itemID: String?
+    @Published private(set) var slotID: String?
+    /// How far the pointer has travelled, in points.
+    @Published var translation: CGFloat = 0
+    /// Where it would land now; nil where a drop is not allowed.
+    @Published var landing: Date?
+    @Published private(set) var cancelled = false
+    private(set) var ranges: [TimeRange] = []
+    private var keyMonitor: Any?
+
+    var isActive: Bool { itemID != nil && !cancelled }
+
+    func begin(itemID: String, slotID: String, ranges: [TimeRange]) {
+        self.itemID = itemID
+        self.slotID = slotID
+        self.ranges = ranges
+        translation = 0
+        landing = nil
+        cancelled = false
+        // Esc while dragging cancels: the break stays where it was.
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard event.keyCode == 53 else { return event }
+            MainActor.assumeIsolated { self?.cancel() }
+            return nil
+        }
+    }
+
+    func cancel() {
+        cancelled = true
+        translation = 0
+        landing = nil
+        NSCursor.arrow.set()
+    }
+
+    func end() {
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
+        itemID = nil
+        slotID = nil
+        ranges = []
+        translation = 0
+        landing = nil
+        cancelled = false
+        NSCursor.arrow.set()
+    }
+}
+
 /// A vertical day calendar: hour lines, blocks for meetings, lunch and
 /// breaks, and a line for now. Every position comes from `DayCalendarLayout`.
 struct DayCalendarView: View {
     @EnvironmentObject private var model: AppModel
+    @StateObject private var drag = CalendarDragUI()
     var layout: DayCalendarLayout
 
     /// Room for the hour labels on the left.
@@ -324,8 +397,12 @@ struct DayCalendarView: View {
                     ForEach(layout.hours) { mark in
                         hourLine(mark, width: proxy.size.width)
                     }
+                    if drag.isActive {
+                        landingBands(width: width)
+                    }
                     ForEach(layout.placed) { placed in
                         block(placed, width: width)
+                            .zIndex(placed.id == drag.itemID ? 1 : 0)
                     }
                     ForEach(layout.overflow) { more in
                         moreChip(more, width: width)
@@ -381,27 +458,98 @@ struct DayCalendarView: View {
         let look = CalendarLook(placed.item.kind)
         let shape = RoundedRectangle(cornerRadius: blockRadius, style: .continuous)
         let stroke = StrokeStyle(lineWidth: look.borderWidth, dash: look.dashed ? [4, 3] : [])
+        let dragging = drag.isActive && drag.itemID == placed.id
+        let refused = dragging && drag.landing == nil && abs(drag.translation) > 0
         return blockLabel(placed, look: look)
             .padding(.horizontal, Space.xs)
             .frame(width: max(0, laneWidth - 2), height: max(0, CGFloat(placed.height) - 2),
                    alignment: placed.isCompact ? .leading : .topLeading)
             .background(shape.fill(look.fill))
-            .overlay(shape.strokeBorder(look.border, style: stroke))
+            .overlay(shape.strokeBorder(refused ? DL.crit : look.border, style: stroke))
+            .overlay(alignment: .trailing) {
+                if dragging, let landing = drag.landing {
+                    Text(Fmt.time.string(from: landing))
+                        .font(.dlCaption.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(DL.accentInk)
+                        .padding(.horizontal, Space.xxs)
+                        .background(Capsule().fill(DL.accentAction))
+                        .padding(.trailing, Space.xxs)
+                }
+            }
             .clipShape(shape)
             .contentShape(Rectangle())
-            .opacity(placed.isPast ? 0.55 : 1)
+            .opacity(placed.isPast ? 0.55 : (refused ? 0.7 : 1))
+            .shadow(color: .black.opacity(dragging ? 0.18 : 0), radius: 6, y: 2)
             // A long title is cut on one line; the tooltip has all of it.
             .help(placed.item.tooltip)
             .contextMenu { PlanMenus.items(model: model, for: placed.item) }
-            .offset(x: gutter + laneWidth * CGFloat(placed.lane), y: CGFloat(placed.y) + inset + 1)
+            .gesture(moveGesture(placed), including: isMovable(placed) ? .all : .subviews)
+            .offset(x: gutter + laneWidth * CGFloat(placed.lane),
+                    y: CGFloat(placed.y) + inset + 1 + (dragging ? dragOffset(placed) : 0))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(placed.item.title), \(placed.item.detail)")
+    }
+
+    // MARK: Dragging a planned break
+
+    /// Only a planned (dashed) break moves, and only while it may.
+    private func isMovable(_ placed: DayCalendarLayout.Placed) -> Bool {
+        guard placed.item.kind == .breakPlanned, let slot = model.planSlot(id: placed.item.slotID) else { return false }
+        return model.canMove(slot)
+    }
+
+    /// Where the dragged block is drawn: on the snapped time when there is
+    /// one, under the pointer when a drop there is not allowed.
+    private func dragOffset(_ placed: DayCalendarLayout.Placed) -> CGFloat {
+        if let landing = drag.landing {
+            return CGFloat(layout.y(for: landing) - layout.y(for: placed.item.start))
+        }
+        return drag.translation
+    }
+
+    /// Starts after 4 pt of travel, so a click or a right-click is never a
+    /// drag. Dropping does what Move To does; anywhere else puts it back.
+    private func moveGesture(_ placed: DayCalendarLayout.Placed) -> some Gesture {
+        DragGesture(minimumDistance: 4, coordinateSpace: .local)
+            .onChanged { value in
+                if drag.itemID != placed.id {
+                    guard let slotID = placed.item.slotID, let slot = model.planSlot(id: slotID),
+                          model.canMove(slot) else { return }
+                    drag.begin(itemID: placed.id, slotID: slotID, ranges: model.moveRanges(for: slot))
+                }
+                guard !drag.cancelled else { return }
+                drag.translation = value.translation.height
+                let candidate = layout.date(atY: layout.y(for: placed.item.start) + Double(value.translation.height))
+                drag.landing = BreakMove.snapped(candidate, ranges: drag.ranges)
+                (drag.landing == nil ? NSCursor.operationNotAllowed : NSCursor.closedHand).set()
+            }
+            .onEnded { _ in
+                defer { drag.end() }
+                guard !drag.cancelled, let landing = drag.landing, landing != placed.item.start,
+                      let slot = model.planSlot(id: drag.slotID) else { return }
+                model.moveBreak(slot, to: landing)
+            }
+    }
+
+    /// The times the dragged break may land on.
+    private func landingBands(width: CGFloat) -> some View {
+        ForEach(Array(layout.bands(for: drag.ranges, minimumHeight: 4).enumerated()), id: \.offset) { _, band in
+            RoundedRectangle(cornerRadius: blockRadius, style: .continuous)
+                .fill(DL.accentSoft)
+                .overlay(RoundedRectangle(cornerRadius: blockRadius, style: .continuous)
+                    .strokeBorder(DL.accentBorder, lineWidth: 1))
+                .frame(width: max(0, width - 2), height: CGFloat(band.height))
+                .offset(x: gutter, y: CGFloat(band.y) + inset + 1)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
     }
 
     @ViewBuilder
     private func blockLabel(_ placed: DayCalendarLayout.Placed, look: CalendarLook) -> some View {
         if placed.isCompact {
             HStack(spacing: Space.xs) {
+                if placed.item.isMoved { movedGlyph }
                 Text(placed.item.title)
                     .font(.dlCaption.weight(.semibold))
                     .lineLimit(1)
@@ -415,10 +563,13 @@ struct DayCalendarView: View {
             .foregroundStyle(look.text)
         } else {
             VStack(alignment: .leading, spacing: 1) {
-                Text(placed.item.title)
-                    .font(.dlCaption.weight(.semibold))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                HStack(spacing: Space.xxs) {
+                    if placed.item.isMoved { movedGlyph }
+                    Text(placed.item.title)
+                        .font(.dlCaption.weight(.semibold))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
                 Text(placed.item.detail)
                     .font(.dlCaption.monospacedDigit())
                     .lineLimit(1)
@@ -426,6 +577,13 @@ struct DayCalendarView: View {
             .foregroundStyle(look.text)
             .padding(.top, Space.xxs)
         }
+    }
+
+    /// The small mark on a break the user moved.
+    private var movedGlyph: some View {
+        Image(systemName: "arrow.up.arrow.down")
+            .font(.system(size: 8, weight: .bold))
+            .accessibilityHidden(true)
     }
 
     private func moreChip(_ more: DayCalendarLayout.Overflow, width: CGFloat) -> some View {

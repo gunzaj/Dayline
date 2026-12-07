@@ -70,6 +70,13 @@ struct DayStartQuestion: Equatable {
 }
 
 /// The floating "Today's plan is ready" card.
+/// A line for the popover when a moved break had to go back, because a
+/// meeting or lunch now covers its new time.
+struct BreakMoveNotice: Equatable {
+    var dayKey: String
+    var text: String
+}
+
 struct PlanReadyNotice: Equatable {
     var dayKey: String
     var breakCount: Int

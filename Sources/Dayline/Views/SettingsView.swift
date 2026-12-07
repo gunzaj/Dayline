@@ -364,6 +364,16 @@ struct SettingsView: View {
                     unitLabel("min late")
                 }
             }
+            FormRow("Heads-up before a break",
+                    subtitle: "A small pill at the top of the screen, so the break is expected. Click it to start, point at it to snooze.") {
+                Picker("Heads-up before a break", selection: bind(\.headsUpMinutes)) {
+                    ForEach(BreakHeadsUp.leadChoices, id: \.self) { minutes in
+                        Text(minutes == 0 ? "Off" : "\(minutes) \(minutes == 1 ? "minute" : "minutes")").tag(minutes)
+                    }
+                }
+                .labelsHidden()
+                .fixedSize()
+            }
             FormRow("Snoozes", subtitle: "After this many, the only choices are start or skip.") {
                 HStack(spacing: Space.xs) {
                     numberField(bind(\.snoozeLimit))

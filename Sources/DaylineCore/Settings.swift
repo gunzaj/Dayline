@@ -247,6 +247,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var escalationOverlayAfter: Int = 10
     public var snoozeLimit: Int = 2
     public var snoozeMinutes: Int = 10
+    /// Minutes before a break comes due that the heads-up pill drops from the
+    /// top of the screen. 0 is Off. One of `BreakHeadsUp.leadChoices`.
+    public var headsUpMinutes: Int = BreakHeadsUp.defaultLead
     public var micIgnoreBundleIDs: [String] = [
         "com.apple.VoiceInput",
         "com.gunther.dictation",
@@ -347,6 +350,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         s.escalationOverlayAfter = max(s.escalationNotificationAfter, min(240, s.escalationOverlayAfter))
         s.snoozeLimit = max(0, min(10, s.snoozeLimit))
         s.snoozeMinutes = max(1, min(180, s.snoozeMinutes))
+        if !BreakHeadsUp.leadChoices.contains(s.headsUpMinutes) { s.headsUpMinutes = BreakHeadsUp.defaultLead }
         s.standingTargetMinutes = max(0, min(720, s.standingTargetMinutes))
         s.breaksTarget = max(0, min(40, s.breaksTarget))
         s.breathingTarget = max(0, min(20, s.breathingTarget))
@@ -525,7 +529,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case dayHours, windDown, offerWrapUpYesterday, offDays, offWeekdays
         case moveIntervalMin, moveIntervalMax, standingTargetMinutes, breaksTarget, breathingTarget
         case lunchTargetMinutes, lunchWindowStart, lunchWindowEnd
-        case escalationNotificationAfter, escalationOverlayAfter, snoozeLimit, snoozeMinutes
+        case escalationNotificationAfter, escalationOverlayAfter, snoozeLimit, snoozeMinutes, headsUpMinutes
         case micIgnoreBundleIDs, openMicCapMinutes, pauseOnMedia, focusLengths
         case compactSessions, standingLeadMinutes, extendWorkMinutes, lunchReminderMinutes
         case adaptToHabits, paceBreaks
@@ -588,6 +592,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         escalationOverlayAfter = (try? c.decode(Int.self, forKey: .escalationOverlayAfter)) ?? d.escalationOverlayAfter
         snoozeLimit = (try? c.decode(Int.self, forKey: .snoozeLimit)) ?? d.snoozeLimit
         snoozeMinutes = (try? c.decode(Int.self, forKey: .snoozeMinutes)) ?? d.snoozeMinutes
+        headsUpMinutes = (try? c.decode(Int.self, forKey: .headsUpMinutes)) ?? d.headsUpMinutes
         micIgnoreBundleIDs = lossy(String.self, .micIgnoreBundleIDs, fallback: d.micIgnoreBundleIDs)
         openMicCapMinutes = (try? c.decode(Int.self, forKey: .openMicCapMinutes)) ?? d.openMicCapMinutes
         pauseOnMedia = (try? c.decode(Bool.self, forKey: .pauseOnMedia)) ?? d.pauseOnMedia

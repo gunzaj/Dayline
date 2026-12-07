@@ -35,10 +35,12 @@ public struct DayCalendarItem: Identifiable, Hashable, Sendable {
     public var eventID: String?
     /// The plan slot behind a planned or due break, so its menu can act on it.
     public var slotID: String?
+    /// A planned break the user moved to this time.
+    public var isMoved: Bool
 
     public init(id: String, kind: Kind, start: Date, end: Date, title: String,
                 detail: String = "", isAllDay: Bool = false,
-                eventID: String? = nil, slotID: String? = nil) {
+                eventID: String? = nil, slotID: String? = nil, isMoved: Bool = false) {
         self.id = id
         self.kind = kind
         self.start = start
@@ -48,6 +50,7 @@ public struct DayCalendarItem: Identifiable, Hashable, Sendable {
         self.isAllDay = isAllDay
         self.eventID = eventID
         self.slotID = slotID
+        self.isMoved = isMoved
     }
 
     public var minutes: Int { TimeRange.minutesBetween(start, end) }
@@ -69,9 +72,11 @@ public enum DayCalendar {
     ///   - forecast: the likely exercise for each open break slot.
     ///   - due: the break that is due now, if one is.
     ///   - skips: planned breaks dropped ahead of time. They stay on the day.
+    ///   - moved: the slots the user moved, by id. They carry a "Moved" mark.
     public static func items(plan: DayPlan?, events: [BreakEvent],
                              forecast: [String: SlotForecast] = [:],
                              skips: [BreakSkip] = [],
+                             moved: Set<String> = [],
                              due: (at: Date, title: String, minutes: Int)? = nil,
                              dayEnded: Bool = false, now: Date,
                              time: (Date) -> String) -> [DayCalendarItem] {
@@ -126,11 +131,13 @@ public enum DayCalendar {
                       BreakForecast.record(for: item, events: events) == nil else { continue }
                 let pick = forecast[item.id]
                 let minutes = max(1, pick?.minutes ?? item.end.minutesSince(item.start))
+                let isMoved = moved.contains(item.id)
                 items.append(DayCalendarItem(id: "planned-\(item.id)", kind: .breakPlanned,
                                              start: item.start,
                                              end: item.start.adding(minutes: minutes),
                                              title: pick?.exercise.name ?? item.title,
-                                             detail: "Planned, \(minutes) min", slotID: item.id))
+                                             detail: "\(isMoved ? "Moved" : "Planned"), \(minutes) min",
+                                             slotID: item.id, isMoved: isMoved))
             case .standingSuggestion, .windDown:
                 continue
             }
@@ -216,6 +223,8 @@ public struct DayCalendarLayout: Sendable {
 
     public var rangeStart: Date
     public var rangeEnd: Date
+    /// The scale the positions were made with.
+    public var pointsPerHour: Double = DayCalendarLayout.defaultPointsPerHour
     public var height: Double
     public var hours: [HourMark]
     public var placed: [Placed]
@@ -352,10 +361,33 @@ public struct DayCalendarLayout: Sendable {
 
         let nowY: Double? = (now >= rangeStart && now <= rangeEnd) ? y(now) : nil
         let hasMeetings = items.contains { $0.kind == .meeting }
-        return DayCalendarLayout(rangeStart: rangeStart, rangeEnd: rangeEnd, height: height,
+        return DayCalendarLayout(rangeStart: rangeStart, rangeEnd: rangeEnd, pointsPerHour: perHour,
+                                 height: height,
                                  hours: hours, placed: placed, overflow: overflow,
                                  allDay: allDay, nowY: nowY,
                                  note: hasMeetings ? nil : noMeetingsNote)
+    }
+
+    /// Where a time sits on the grid, in points from its top.
+    public func y(for date: Date) -> Double {
+        date.timeIntervalSince(rangeStart) * pointsPerHour / 3600
+    }
+
+    /// The time at a point on the grid. A drag reads its time from this.
+    public func date(atY y: Double) -> Date {
+        rangeStart.addingTimeInterval(y * 3600 / max(1, pointsPerHour))
+    }
+
+    /// Times as bands on the grid, clipped to it: where a dragged break may
+    /// land. A band is at least `minimumHeight` tall, so a single allowed
+    /// minute still shows.
+    public func bands(for ranges: [TimeRange], minimumHeight: Double = 2) -> [(y: Double, height: Double)] {
+        ranges.compactMap { range in
+            let top = max(0, y(for: range.start))
+            let bottom = min(height, y(for: range.end))
+            guard bottom >= top, top <= height else { return nil }
+            return (top, max(minimumHeight, bottom - top))
+        }
     }
 
     private static func floorToHour(_ date: Date, calendar: Calendar) -> Date {

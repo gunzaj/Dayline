@@ -2,6 +2,43 @@
 
 ## 1.2.3 — 2026-12-01
 
+### A heads-up before a break
+
+- Two minutes before a break comes due, a small pill drops from the top centre
+  of the screen: "Break in 2 min · Box Breathing". After six seconds it
+  shrinks to a countdown that stays until the break is due.
+- Click it to start the break now. Point at it for Start Now and Snooze.
+- On a MacBook with a notch it hangs from the notch, as wide as the notch at
+  rest. Elsewhere it sits in the middle of the menu bar.
+- A snoozed break gets the same pill before it comes back.
+- It stays away in a meeting, a call, a Focus block, while the screen is shared
+  or mirrored, over a full-screen app, and on a day off or after the day ends.
+  It never takes keyboard focus.
+- Settings › Breaks › Escalation › Heads-up before a break: Off, 1, 2 (the
+  default) or 5 minutes.
+- Snooze in the Break menu now works while the heads-up is showing.
+
+### Move a planned break
+
+- Right-click a planned break › Move To lists today's free times that fit, on
+  the quarter hour, nearest first. In the Overview calendar you can also drag
+  a dashed break up or down: the times it may land on light up and it snaps to
+  five minutes. Esc cancels.
+- The break moves there with its exercise and any pin, and shows "Moved".
+  Move Back undoes it. The other breaks keep their times.
+- A break may go in free time inside work hours, at least five minutes from
+  now, and no closer to the breaks either side than the shortest interval.
+- If a meeting later lands on the new time, the break goes back and the
+  popover says so. Moves are for today only; ending the day clears them.
+
+### Out-of-office days are not meetings
+
+- An event that runs midnight to midnight, or a day or longer, now counts as
+  all-day, even when the calendar sends it as a timed event. Google's
+  out-of-office blocks arrive that way.
+- It sits in the all-day strip, and it no longer pauses Dayline, fills the
+  calendar or leaves no room for breaks.
+
 ### Skip a break that is still ahead
 
 - Right-click a planned break, in the day calendar or in Today's Plan, and

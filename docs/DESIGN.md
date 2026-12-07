@@ -133,6 +133,8 @@ Motion is feedback, not decoration.
 |---|---|
 | Any button, while pressed | Scale to 0.97 over 120 ms |
 | Break overlay arriving | Backdrop fades in over 200 ms; the card rises from 0.96 scale and fades in over 320 ms. One entrance, no stagger |
+| Heads-up pill arriving | Drops from the top edge on a spring; shrinks to its countdown over 200 ms after six seconds |
+| Dragging a planned break | The block follows the pointer and snaps to five minutes; the landing times are tinted |
 | Toast | Slides in |
 | Switching section, Settings pane or Summaries tab | Instant |
 | Popover status card changing | Instant |
@@ -140,7 +142,8 @@ Motion is feedback, not decoration.
 - One curve everywhere: `Motion.curve`, a strong ease-out
   (`0.23, 1, 0.32, 1`).
 - Nothing a person does tens of times a day fades.
-- With Reduce Motion on, nothing scales or moves. The overlay keeps its fade.
+- With Reduce Motion on, nothing scales or moves. The overlay keeps its fade,
+  and the heads-up pill fades in instead of dropping.
 
 ## Words
 
@@ -178,7 +181,8 @@ Motion is feedback, not decoration.
 1. Header: time into the day as the title, the date and pace under it, and a
    28 pt button that opens the window.
 2. One status card (`StatusCardView`): one label, one title, one line of why,
-   one primary action. The due card has a 16 pt radius.
+   one primary action. The due card has a 16 pt radius. Under it, when a
+   moved break had to go back, one muted line saying so.
 3. Quick row: Start Activity, Check In…, New Entry…
 4. Next Up: the next three things on the plan as calendar rows, and Open Plan.
 5. Goals: four bars with their values (Moved, Breaks, Breathing, Lunch).
@@ -226,6 +230,8 @@ and streaks on the right.
 | Break taken | Calm tint, filled |
 | Break due | Accent tint, 1.5 pt accent border |
 | Break planned | Card colour, dashed accent border |
+| Break moved | As planned, with a small ↕ mark and "Moved" in its detail |
+| Break skipped | Card colour, dashed grey border, muted text |
 | Now | A red line with a dot |
 | Anything that has ended | 55% opacity |
 
@@ -237,6 +243,24 @@ and streaks on the right.
   clicked. A long title is cut on one line and shown in full in the tooltip.
 - Positions follow elapsed time, so a day with a clock change is 23 or 25
   hours tall and nothing overlaps.
+- A planned break can be dragged up or down after 4 pt of travel. While it is
+  dragged, the times it may land on are drawn as accent-tinted bands, the
+  block shows the time it would land on, and anywhere else gets a red border
+  and the not-allowed cursor. Move To on its right-click menu does the same
+  from the keyboard and VoiceOver.
+
+**Heads-up pill** (`HeadsUpLayout` in `DaylineCore`, drawn by
+`HeadsUpPillView`):
+
+| Screen | Looks like |
+|---|---|
+| Built-in display with a notch | Black, joined to the notch: square top, round bottom. At rest as wide as the notch, with the countdown under it |
+| Any other display | Regular material, rounded, in the middle of the menu bar at rest; opens down from there |
+| Increase Contrast | Solid card colour (black on the notch) and a border |
+
+- The panel never becomes key and is on every Space except full-screen ones.
+- Open, it always covers where it rested, so pointing at it never shrinks it
+  out from under the pointer.
 
 ## Switch or checkbox
 

@@ -697,6 +697,7 @@ public struct CalendarEvent: Codable, Identifiable, Hashable, Sendable {
         start = try c.decode(Date.self, forKey: .start)
         end = try c.decode(Date.self, forKey: .end)
         isAllDay = (try? c.decode(Bool.self, forKey: .isAllDay)) ?? false
+            || Self.coversWholeDays(start: start, end: end)
         isBusy = (try? c.decode(Bool.self, forKey: .isBusy)) ?? true
         isDeclined = (try? c.decode(Bool.self, forKey: .isDeclined)) ?? false
         attendeeCount = try? c.decode(Int.self, forKey: .attendeeCount)
@@ -706,6 +707,19 @@ public struct CalendarEvent: Codable, Identifiable, Hashable, Sendable {
         isRecurring = (try? c.decode(Bool.self, forKey: .isRecurring)) ?? false
         calendarID = (try? c.decode(String.self, forKey: .calendarID)) ?? ""
         calendarTitle = (try? c.decode(String.self, forKey: .calendarTitle)) ?? ""
+    }
+
+    /// Whether a timed event really stands for whole days. Some calendars
+    /// cannot mark an event all-day: Google's out-of-office blocks, for one,
+    /// reach EventKit as midnight to midnight. Such an event, and anything a
+    /// day or longer, is treated as all-day: shown in the strip, never a
+    /// meeting and never busy time.
+    public static func coversWholeDays(start: Date, end: Date,
+                                       calendar: Calendar = .current) -> Bool {
+        guard end > start else { return false }
+        if end.timeIntervalSince(start) >= 24 * 60 * 60 { return true }
+        // A midnight-to-midnight day can be 23 hours across a clock change.
+        return calendar.startOfDay(for: start) == start && calendar.startOfDay(for: end) == end
     }
 
     /// Events that actually block a break. A cancelled event is not busy, even
@@ -1817,6 +1831,8 @@ public struct AppState: Codable, Sendable {
     public var breakPins: [BreakPin]
     /// Planned breaks dropped ahead of time, for today.
     public var breakSkips: [BreakSkip]
+    /// Planned breaks moved to another time, for today.
+    public var breakMoves: [BreakMove]
     /// Meetings the user said were over before the calendar did, by event ID.
     /// The calendar keeps its own end; planning uses this one.
     public var endedMeetings: [String: Date]
@@ -1866,6 +1882,7 @@ public struct AppState: Codable, Sendable {
         self.standingOverrides = [:]
         self.breakPins = []
         self.breakSkips = []
+        self.breakMoves = []
         self.endedMeetings = [:]
         self.talkSessions = []
         self.activeTalkSession = nil
@@ -1894,7 +1911,7 @@ public struct AppState: Codable, Sendable {
         case lastGarminSync, lastDeviceSync, lastGarminWarnings
         case lastWeeklyInsightAt, lastWeeklyInsightWeek, lastBreakPlanAttempt
         case breakPlans, breakAdviceUsage, lastBackupAt, lastTimeZoneID
-        case endedMeetings, standingOverrides, breakPins, breakSkips
+        case endedMeetings, standingOverrides, breakPins, breakSkips, breakMoves
     }
 
     public init(from decoder: Decoder) throws {
@@ -1951,6 +1968,7 @@ public struct AppState: Codable, Sendable {
         standingOverrides = overrideMap?.compactMapValues(\.value) ?? [:]
         breakPins = lossyArray(BreakPin.self, .breakPins)
         breakSkips = lossyArray(BreakSkip.self, .breakSkips)
+        breakMoves = lossyArray(BreakMove.self, .breakMoves)
         lastBreakPlanAttempt = try? c.decode(BreakPlanAttempt.self, forKey: .lastBreakPlanAttempt)
         breakAdviceUsage = try? c.decode(BreakAdviceUsage.self, forKey: .breakAdviceUsage)
         loadDropCount = drops
@@ -2069,6 +2087,37 @@ public struct AppState: Codable, Sendable {
                                     eventID: event.id))
         breakSkips.sort { $0.start < $1.start }
         breakPins.removeAll { $0.start == start }
+    }
+
+    public func breakMoves(on dayKey: String) -> [BreakMove] {
+        breakMoves.filter { $0.dayKey == dayKey }
+    }
+
+    /// Moves one planned break. `from` is the slot's planned start, which
+    /// keeps the move tied to the slot; `current` is where the break is now.
+    /// Moving it back to `from` removes the move. A pin on the slot comes
+    /// with it. Only today's moves are kept, and nothing goes in the record:
+    /// nothing is learned from a move.
+    public mutating func moveBreak(dayKey: String, from: Date, current: Date, to: Date, fromUntil: Date) {
+        breakMoves.removeAll { $0.dayKey != dayKey || $0.from == from }
+        if to != from {
+            breakMoves.append(BreakMove(dayKey: dayKey, from: from, to: to, fromUntil: fromUntil))
+            breakMoves.sort { $0.from < $1.from }
+        }
+        for index in breakPins.indices where breakPins[index].dayKey == dayKey && breakPins[index].start == current {
+            let length = breakPins[index].until.timeIntervalSince(breakPins[index].start)
+            breakPins[index].start = to
+            breakPins[index].until = to.addingTimeInterval(max(60, length))
+        }
+    }
+
+    /// Gives each of today's pins the window of the slot that now starts
+    /// where it does. Moving a break changes where its neighbours hold until.
+    public mutating func refreshPinWindows(dayKey: String, slots: [PlanItem]) {
+        for index in breakPins.indices where breakPins[index].dayKey == dayKey {
+            guard let slot = slots.first(where: { $0.start == breakPins[index].start }) else { continue }
+            breakPins[index].until = max(slot.until ?? slot.gapEnd ?? slot.end, slot.start.adding(minutes: 1))
+        }
     }
 
     /// Puts a skipped break back: the slot and the day's record are as they
