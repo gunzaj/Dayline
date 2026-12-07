@@ -226,8 +226,9 @@ final class MenuController: NSObject, NSMenuDelegate {
             let start = item("Start Break", #selector(menuBreak), enabled: dayIsRunning)
             showHotkey(model.settings.breakHotkey, live: model.breakHotKeys.isRegistered, on: start)
             breakMenu.addItem(start)
+            // Before the break is due, the heads-up's Snooze lives here too.
             breakMenu.addItem(item("Snooze \(model.settings.snoozeMinutes) Minutes", #selector(menuSnooze),
-                                   enabled: decision.isDue && decision.snoozesLeft > 0))
+                                   enabled: (decision.isDue || model.headsUp != nil) && decision.snoozesLeft > 0))
             let skip = NSMenuItem(title: "Skip", action: nil, keyEquivalent: "")
             skip.submenu = skipMenu()
             skip.isEnabled = decision.isDue
@@ -428,7 +429,7 @@ final class MenuController: NSObject, NSMenuDelegate {
     }
 
     @objc private func menuBreak() { model.startBreakNow() }
-    @objc private func menuSnooze() { model.snoozeBreak() }
+    @objc private func menuSnooze() { model.snoozeUpcomingBreak() }
     @objc private func menuSkip(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String,
               let reason = SkipReason(rawValue: raw) else { return }

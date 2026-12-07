@@ -209,6 +209,9 @@ struct PlanView: View {
                                 } else if past && item.kind == .meeting {
                                     Chip(text: "Done", style: .plain)
                                 }
+                                if isSlot, skipped == nil, taken == nil, model.breakMove(for: item) != nil {
+                                    Chip(text: "Moved", style: .plain)
+                                }
                                 Spacer()
                                 if let eventID = item.eventID, item.kind == .meeting,
                                    canEditStanding(eventID: eventID, end: item.end) {

@@ -21,6 +21,7 @@ struct PopoverView: View {
                 VStack(alignment: .leading, spacing: Space.sm) {
                     header
                     StatusCardView()
+                    moveNotice
                     quickRow
                     nextUp
                     goals
@@ -95,6 +96,29 @@ struct PopoverView: View {
             rest = DayPaceLine.text(model.breakPace)
         }
         return [date, rest].compactMap { $0 }.joined(separator: " ")
+    }
+
+    // MARK: A moved break that went back
+
+    /// One line when a meeting or lunch took the time a break was moved to.
+    @ViewBuilder
+    private var moveNotice: some View {
+        if let notice = model.breakMoveNotice, notice.dayKey == model.todayKey() {
+            HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
+                Image(systemName: "arrow.uturn.backward")
+                    .font(.dlCaption)
+                    .foregroundStyle(DL.muted)
+                    .accessibilityHidden(true)
+                Text(notice.text)
+                    .font(.dlCaption)
+                    .foregroundStyle(DL.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button("Dismiss") { model.dismissBreakMoveNotice() }
+                    .buttonStyle(LinkButtonStyle())
+                    .font(.dlCaption)
+            }
+        }
     }
 
     // MARK: Quick row

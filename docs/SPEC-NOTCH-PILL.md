@@ -1,6 +1,6 @@
 # Heads-up pill before a break (#31)
 
-Dec 6, 2026 · Gunther · Status: draft for review
+Dec 6, 2026 · Gunther · Status: built
 
 A small pill at the top of the screen, two minutes before a break comes due,
 so the break is expected rather than an interruption.
@@ -31,6 +31,8 @@ overlay.
   Clicking the pill itself starts the break.
 - When the break comes due, the pill goes away and the existing steps take
   over, unchanged.
+- **A snoozed break gets the same pill** before it comes back: "Break back
+  in 2 min · Box Breathing". A snooze shorter than the heads-up shows no pill.
 - It never takes keyboard focus and never covers a window's controls.
 
 ## Where it sits
@@ -96,12 +98,33 @@ overlay.
 - More breaks start within a minute of coming due.
 - The setting stays on after a week.
 
-## Open questions
-
-1. Should the pill also show the snoozed break coming back? Recommendation:
-   yes, it is the same moment.
-
 ## Decided
 
 1. Clicking the pill starts the break at once. The popover is one click away
    in the menu bar. Decided Dec 6, 2026.
+2. The pill also shows a snoozed break coming back. Decided Dec 6, 2026.
+
+## Open questions
+
+None.
+
+## As built
+
+- `BreakHeadsUp.make` decides when it shows, from the decision, the plan, the
+  setting and whether a display is mirrored. `HeadsUpLayout` decides where.
+  Both are checked without a window.
+- Before a break is due the engine names only a pinned or AI-planned exercise,
+  so the pill falls back to the plan's likely exercise for that slot. With
+  neither, it says only "Break in 2 min".
+- A break that will come due inside a meeting gets no pill, because it waits
+  for the gap after it.
+- "A snooze shorter than the heads-up" compares the snooze length setting
+  with the heads-up: a snooze no longer than the heads-up shows no pill.
+- Snooze on the pill, and in the Break menu while the pill shows, moves the
+  break one snooze length past when it would have come due, and uses a
+  snooze.
+- Full screen: the panel is not allowed on full-screen Spaces, so macOS keeps
+  it off them. No window list is read.
+- Without a notch, the open pill hangs from the menu bar's band rather than
+  floating under it, so it always covers its resting place and pointing at it
+  cannot make it flicker between sizes.

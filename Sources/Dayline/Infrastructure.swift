@@ -541,7 +541,8 @@ final class CalendarService: ObservableObject {
                 title: event.title ?? "Untitled",
                 start: startDate,
                 end: endDate,
-                isAllDay: event.isAllDay,
+                isAllDay: event.isAllDay
+                    || CalendarEvent.coversWholeDays(start: startDate, end: endDate),
                 isBusy: busy,
                 isDeclined: declined,
                 attendeeCount: event.attendees?.count,

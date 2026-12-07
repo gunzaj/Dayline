@@ -64,6 +64,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private var statusAppearanceObservation: NSKeyValueObservation?
     private var noticePanel: NSPanel?
     private var noticeObservation: AnyCancellable?
+    /// The heads-up pill before a break.
+    private lazy var headsUpPill = HeadsUpPillController(model: model)
     /// The main menu bar and the status item's right-click menu.
     private lazy var menus = MenuController(model: model,
                                             show: { [weak self] route in self?.show(route) },
@@ -387,6 +389,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         model.onDecisionChanged = { [weak self] in
             self?.updateStatusItem()
         }
+        headsUpPill.start()
         model.onAppearanceChanged = { [weak self] in
             self?.applyAppearance()
         }
@@ -445,6 +448,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         case "checkin": model.checkInSource = .manual; show(.checkIn)
         case "popover": togglePopover()
         case "overlay": showOverlay()
+        case "headsup": headsUpPill.showSample()
         case "session": model.startBreakNow()
         case "daystart":
             model.dayStartQuestion = DayStartQuestion(activeSince: model.now.addingTimeInterval(-13 * 60))
@@ -470,6 +474,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                 view = self.overlayWindows.first?.contentView
             } else if value == "daystart" || value == "planready" {
                 view = self.noticePanel?.contentView
+            } else if value == "headsup" {
+                view = self.headsUpPill.contentView
             } else if let window = self.windows[value] {
                 view = window.contentView
             } else {

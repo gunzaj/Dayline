@@ -308,6 +308,7 @@ public enum BreakEngine {
                               targets: [ActivityProgress] = [],
                               pins: [BreakPin] = [],
                               skips: [BreakSkip] = [],
+                              moves: [BreakMove] = [],
                               health: HealthSnapshot,
                               media: MediaState,
                               activeBreak: Bool,
@@ -515,6 +516,13 @@ public enum BreakEngine {
             }
         }
 
+        // A planned break the user moved: one that would come due in its old
+        // slot comes due at the new time. A snooze still wins: it is the
+        // later word on the break that is due.
+        if !lunchDue, let due = dueAt {
+            dueAt = BreakMove.redirected(due, moves: moves)
+        }
+
         if let snoozedUntil = day.snoozedUntil, snoozedUntil > now, !lunchDue {
             dueAt = snoozedUntil
             reason = .seated(day.seatedMinutes)
@@ -559,8 +567,8 @@ public enum BreakEngine {
             var minutesLeft = max(0, seatedInterval - day.seatedMinutes)
             if !lunchDue {
                 let expected = now.adding(minutes: minutesLeft)
-                let moved = BreakSkip.deferred(expected, skips: skips)
-                if moved > expected { minutesLeft = TimeRange.minutesBetween(now, moved) }
+                let moved = BreakSkip.deferred(BreakMove.redirected(expected, moves: moves), skips: skips)
+                if moved != expected { minutesLeft = TimeRange.minutesBetween(now, moved) }
             }
             decision.why = "Sitting \(day.seatedMinutes) min. Next break in \(minutesLeft) min."
                 + (decision.paceNote.map { " \($0)." } ?? "")
