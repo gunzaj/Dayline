@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.2.3 — 2026-12-01
+## 1.2.4 — 2026-12-08
 
 ### Symbols that answer back
 
@@ -18,6 +18,8 @@
   the whole token limit on reasoning, and every insight failed with "the
   answer was cut off by the token limit". Dayline now asks once more with room
   for the reasoning. The journal's reflection paragraph does the same.
+
+## 1.2.3 — 2026-12-01
 
 ### A heads-up before a break
 
