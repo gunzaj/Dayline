@@ -138,12 +138,21 @@ Motion is feedback, not decoration.
 | Toast | Slides in |
 | Switching section, Settings pane or Summaries tab | Instant |
 | Popover status card changing | Instant |
+| A finish moment (break or session done, check-in saved) | The tick bounces once, 150 ms after it appears |
+| Break overlay arriving, heads-up pill shrinking to its countdown | The activity figure bounces once |
+| An AI insight being generated | The sparkles symbol pulses until the answer arrives |
+| An activity target being met | Its symbol morphs into the tick |
 
 - One curve everywhere: `Motion.curve`, a strong ease-out
   (`0.23, 1, 0.32, 1`).
 - Nothing a person does tens of times a day fades.
 - With Reduce Motion on, nothing scales or moves. The overlay keeps its fade,
-  and the heads-up pill fades in instead of dropping.
+  and the heads-up pill fades in instead of dropping. Symbols do not bounce,
+  the target morph becomes a cross-fade, and the AI pulse stays (it only
+  changes opacity).
+- Symbol effects use the helpers in `Theme.swift` (`symbolBounceOnAppear`,
+  `symbolPulse(while:)`, `symbolReplaceTransition(value:)`), and only on
+  moments that happen a few times a day. Nothing that stays on screen loops.
 
 ## Words
 

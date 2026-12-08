@@ -49,6 +49,7 @@ struct CheckInView: View {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 40))
                         .foregroundStyle(DL.calm)
+                        .symbolBounceOnAppear()
                     Text("Check-in saved")
                         .font(.dlHeadline)
                     Text("It sits next to today's calendar, breaks and Garmin data.")

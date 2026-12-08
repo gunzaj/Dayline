@@ -298,6 +298,7 @@ struct OverviewView: View {
                         Image(systemName: item.isMet ? "checkmark.circle.fill"
                               : ActivityTargets.symbol(for: item.id))
                             .font(.system(size: 12))
+                            .symbolReplaceTransition(value: item.isMet)
                             .foregroundStyle(item.isMet ? DL.calm : DL.muted)
                             .frame(width: 16)
                         Text(item.title)
