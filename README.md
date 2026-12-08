@@ -90,12 +90,12 @@ switch.
 
 ## Release
 
-Version 1.2.3 (`CFBundleVersion` 16). `make test` must pass before packaging; the
+Version 1.2.4 (`CFBundleVersion` 17). `make test` must pass before packaging; the
 DMG is built from the same release binary:
 
 ```sh
 make test
-make dmg      # dist/Dayline-1.2.3-arm64.dmg
+make dmg      # dist/Dayline-1.2.4-arm64.dmg
 ```
 
 The app is ad-hoc signed, not notarised. On another Mac, right-click the app

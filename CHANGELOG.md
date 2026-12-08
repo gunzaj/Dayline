@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.2.4 — 2026-12-08
+
+### Symbols that answer back
+
+- The tick bounces once when a break or session finishes and when a check-in
+  is saved.
+- The activity figure bounces once when the break overlay arrives and when the
+  heads-up pill shrinks to its countdown.
+- The sparkles pulse while an AI insight is being written.
+- When an activity target is met, its symbol turns into the tick.
+- With Reduce Motion on, nothing bounces and the tick fades in instead.
+
+### AI insights from models that think first
+
+- With a custom endpoint, a model that reasons before answering could spend
+  the whole token limit on reasoning, and every insight failed with "the
+  answer was cut off by the token limit". Dayline now asks once more with room
+  for the reasoning. The journal's reflection paragraph does the same.
+
 ## 1.2.3 — 2026-12-01
 
 ### A heads-up before a break
