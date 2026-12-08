@@ -326,6 +326,7 @@ struct HeadsUpPillView: View {
                 HStack(spacing: 4) {
                     Image(systemName: "figure.stand")
                         .font(.system(size: 10, weight: .semibold))
+                        .symbolBounceOnAppear()
                         .accessibilityHidden(true)
                     Text(headsUp.countdown(now: now))
                         .font(.system(size: 11, weight: .semibold).monospacedDigit())

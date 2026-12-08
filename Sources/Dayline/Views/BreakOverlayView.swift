@@ -51,6 +51,7 @@ struct BreakOverlayView: View {
                 Image(systemName: model.decision.kind?.symbol ?? "figure.walk")
                     .font(.system(size: 26, weight: .medium))
                     .foregroundStyle(DL.accentText)
+                    .symbolBounceOnAppear()
             }
             VStack(spacing: Space.xxs) {
                 Text(model.decision.exercise?.name ?? "Time to Move")

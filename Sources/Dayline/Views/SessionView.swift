@@ -40,6 +40,7 @@ struct SessionView: View {
             } else {
                 VStack(spacing: Space.sm) {
                     Image(systemName: "checkmark.circle.fill").font(.system(size: 36)).foregroundStyle(DL.calm)
+                        .symbolBounceOnAppear()
                     Text("Session finished").font(.dlHeadline)
                     Text("You can close this window.").font(.dlBody).foregroundStyle(DL.muted)
                 }
@@ -250,6 +251,7 @@ struct SessionView: View {
             Image(systemName: "checkmark.circle.fill")
                 .font(.system(size: 42))
                 .foregroundStyle(DL.calm)
+                .symbolBounceOnAppear()
             Text(pending.prompt)
                 .font(.dlTitle)
                 .tracking(-0.3)

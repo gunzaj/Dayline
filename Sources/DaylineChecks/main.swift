@@ -4071,6 +4071,30 @@ check(cutOffAlwaysResult.error.contains("cut off by the token limit"),
       "a plan cut off twice still reports why", cutOffAlwaysResult.error)
 equal(cutOffAlways.requests.count, 2, "and is not asked for a third time")
 
+// Insights went through the same endpoint with no such retry, so every insight
+// from a reasoning model failed with "cut off by the token limit".
+let insightAnswer = #"{"observations": ["Standing time drops on days with four or more meetings."], "suggestions": ["Book a standing block after long meetings."], "days": ["2026-11-24"]}"#
+let insightCutOff = CutOffTransport(answer: insightAnswer)
+nonisolated(unsafe) var insightRecovered: Insight?
+nonisolated(unsafe) var insightError = ""
+let insightDone = DispatchSemaphore(value: 0)
+Task {
+    do {
+        insightRecovered = try await AIClient(transport: insightCutOff, keyLookup: { _ in nil })
+            .insights(state: bpClientState,
+                      period: InsightPeriod(start: at("2026-11-17", 0), end: at("2026-11-24", 0), label: "Week"))
+    } catch {
+        insightError = (error as? LocalizedError)?.errorDescription ?? "\(error)"
+    }
+    insightDone.signal()
+}
+insightDone.wait()
+check(insightError.isEmpty, "a cut-off insight is recovered by the second request", insightError)
+equal(insightRecovered?.observations.count, 1, "and the recovered insight is parsed as usual")
+equal(insightCutOff.requests.count, 2, "a cut-off insight is asked for exactly once more")
+equal(maxTokens(insightCutOff.requests.last), AIClient.insightTokens + AIClient.thinkingHeadroom,
+      "the second insight request adds reasoning headroom")
+
 // MARK: - Design improvements
 
 // Shortcuts. Dayline once used ⌘P, ⌘E, ⌘J and ⌘Y for its own windows, which

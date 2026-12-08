@@ -546,6 +546,7 @@ struct SummariesView: View {
                         HStack(spacing: Space.xs) {
                             Image(systemName: row.isMet ? "checkmark.circle.fill" : row.symbol)
                                 .font(.system(size: 11.5))
+                                .symbolReplaceTransition(value: row.isMet)
                                 .foregroundStyle(row.isMet ? DL.calm : DL.muted)
                                 .frame(width: 16)
                             Text(row.title).font(.dlBody).lineLimit(1)
@@ -997,6 +998,7 @@ struct SummariesView: View {
             } else {
                 HStack(alignment: .top, spacing: Space.xs) {
                     Image(systemName: "sparkles").font(.system(size: 16)).foregroundStyle(DL.accentText)
+                        .symbolPulse(while: model.aiBusy)
                     VStack(alignment: .leading, spacing: Space.xxs) {
                         Text("No insight for this period yet")
                             .font(.dlBody.weight(.semibold))

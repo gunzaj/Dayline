@@ -708,12 +708,16 @@ public final class AIClient: Sendable {
         if key.isEmpty, settings.provider != .custom {
             throw AIError.missingKey
         }
-        let request = try Self.buildRequest(settings: settings, apiKey: key,
-                                            system: AIPrompt.system(),
-                                            user: AIPrompt.userMessage(state: state, period: period))
-        let (data, http) = try await sendWithRetry(request)
-        try Self.checkHTTP(http, data: data)
-        let text = try Self.extractText(provider: settings.provider, data: data)
+        let user = AIPrompt.userMessage(state: state, period: period)
+        let text = try await askWithHeadroomRetry(settings: settings,
+                                                  maxTokens: Self.insightTokens) { maxTokens in
+            let request = try Self.buildRequest(settings: settings, apiKey: key,
+                                                system: AIPrompt.system(), user: user,
+                                                maxTokens: maxTokens)
+            let (data, http) = try await self.sendWithRetry(request)
+            try Self.checkHTTP(http, data: data)
+            return try Self.extractText(provider: settings.provider, data: data)
+        }
         return try Self.parseInsight(text, period: period, settings: settings)
     }
 
@@ -724,13 +728,15 @@ public final class AIClient: Sendable {
         if key.isEmpty, settings.provider != .custom {
             throw AIError.missingKey
         }
-        let request = try Self.buildRequest(settings: settings, apiKey: key,
-                                            system: AIPrompt.reflectionSystem(),
-                                            user: AIPrompt.reflectionUserMessage(state: state, dayKey: dayKey),
-                                            maxTokens: 400, timeout: 60)
-        let (data, http) = try await sendWithRetry(request)
-        try Self.checkHTTP(http, data: data)
-        let text = try Self.extractText(provider: settings.provider, data: data)
+        let user = AIPrompt.reflectionUserMessage(state: state, dayKey: dayKey)
+        let text = try await askWithHeadroomRetry(settings: settings, maxTokens: 400) { maxTokens in
+            let request = try Self.buildRequest(settings: settings, apiKey: key,
+                                                system: AIPrompt.reflectionSystem(), user: user,
+                                                maxTokens: maxTokens, timeout: 60)
+            let (data, http) = try await self.sendWithRetry(request)
+            try Self.checkHTTP(http, data: data)
+            return try Self.extractText(provider: settings.provider, data: data)
+        }
         guard let paragraph = AIPrompt.cleanParagraph(text) else { throw AIError.empty }
         return paragraph
     }
@@ -755,16 +761,8 @@ public final class AIClient: Sendable {
             try Self.checkHTTP(http, data: data)
             return try Self.extractText(provider: settings.provider, data: data)
         }
-        let text: String
-        do {
-            text = try await ask(maxTokens: Self.planTokens)
-        } catch let error as AIError where settings.provider == .custom && error.isCutOff {
-            // A custom endpoint gets no reasoning headroom by default, because
-            // a small local model can reject a large limit. A model that
-            // thinks first then spends the whole budget before its answer, so
-            // a cut-off plan is asked for once more with the headroom added.
-            text = try await ask(maxTokens: Self.planTokens + Self.thinkingHeadroom)
-        }
+        let text = try await askWithHeadroomRetry(settings: settings, maxTokens: Self.planTokens,
+                                                  ask)
         return BreakPlanBuilder.validate(raw: text, plan: plan, state: state, now: now)
     }
 
@@ -795,6 +793,20 @@ public final class AIClient: Sendable {
             throw AIError.decoding("no usable exercise in the answer")
         }
         return item
+    }
+
+    /// A custom endpoint gets no reasoning headroom by default, because a
+    /// small local model can reject a large limit. A model that thinks first
+    /// then spends the whole budget before its answer, so a cut-off answer is
+    /// asked for once more with the headroom added. Built-in providers always
+    /// get the headroom and are not asked twice.
+    func askWithHeadroomRetry(settings: AISettings, maxTokens: Int,
+                              _ ask: (Int) async throws -> String) async throws -> String {
+        do {
+            return try await ask(maxTokens)
+        } catch let error as AIError where settings.provider == .custom && error.isCutOff {
+            return try await ask(maxTokens + Self.thinkingHeadroom)
+        }
     }
 
     /// A transient 429, 5xx or dropped connection is retried twice with a
@@ -972,6 +984,9 @@ public final class AIClient: Sendable {
     public static let thinkingHeadroom = 6000
     /// The visible part of a day's plan: up to three items for each free gap.
     public static let planTokens = 2400
+    /// The visible part of an insight: five observations, two suggestions and
+    /// the date keys they come from.
+    public static let insightTokens = 1400
 
     public static func checkHTTP(_ http: HTTPURLResponse, data: Data) throws {
         guard (200..<300).contains(http.statusCode) else {

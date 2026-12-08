@@ -241,6 +241,69 @@ enum Motion {
 
     static let press = curve(0.12)
     static let pressScale: CGFloat = 0.97
+    /// How long a symbol waits after its view appears before it bounces, so
+    /// the bounce lands after the view is on screen rather than during it.
+    static let symbolBounceDelay: Duration = .milliseconds(150)
+}
+
+// MARK: - Symbol effects
+
+/// One bounce of an SF Symbol when its view appears. For moments that happen
+/// a few times a day (a finished break, a saved check-in), never for anything
+/// that is on screen all the time. Reduce Motion: no bounce.
+struct SymbolBounceOnAppear: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @StateObject private var ui = SymbolBounceUI()
+
+    func body(content: Content) -> some View {
+        content
+            .symbolEffect(.bounce, options: .nonRepeating, value: ui.bounces)
+            .task {
+                guard !reduceMotion else { return }
+                try? await Task.sleep(for: Motion.symbolBounceDelay)
+                guard !Task.isCancelled else { return }
+                ui.bounces += 1
+            }
+    }
+}
+
+/// `@State` does not compile here (no SwiftUI macro plugin), so the bounce
+/// counter lives in a small object like every other piece of view state.
+@MainActor
+final class SymbolBounceUI: ObservableObject {
+    @Published var bounces = 0
+}
+
+/// A symbol that pulses while work is running, such as an AI request. The
+/// pulse is an opacity change, so it stays with Reduce Motion on.
+struct SymbolPulseWhileBusy: ViewModifier {
+    var busy: Bool
+
+    func body(content: Content) -> some View {
+        content.symbolEffect(.pulse, options: .repeating, isActive: busy)
+    }
+}
+
+/// A symbol that swaps for another in place (a target turning into a tick)
+/// morphs instead of cutting. Reduce Motion: a plain cross-fade.
+struct SymbolReplaceTransition<Value: Equatable>: ViewModifier {
+    var value: Value
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .contentTransition(reduceMotion ? .opacity : .symbolEffect(.replace))
+            .animation(Motion.curve(0.32), value: value)
+    }
+}
+
+extension View {
+    func symbolBounceOnAppear() -> some View { modifier(SymbolBounceOnAppear()) }
+    func symbolPulse(while busy: Bool) -> some View { modifier(SymbolPulseWhileBusy(busy: busy)) }
+    /// `value` is what decides the symbol; the morph runs when it changes.
+    func symbolReplaceTransition(value: some Equatable) -> some View {
+        modifier(SymbolReplaceTransition(value: value))
+    }
 }
 
 /// Press feedback shared by every button style: a 3% dip while the pointer
