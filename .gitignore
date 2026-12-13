@@ -6,3 +6,9 @@ dist/
 daylight-icon.zip
 
 __pycache__/
+
+# Desk display firmware
+firmware/.pio/
+firmware/.venv/
+firmware/sim/.build/
+firmware/sim/out/

@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import DaylineCore
 import Foundation
 import SwiftUI
@@ -106,6 +107,14 @@ final class AppModel: ObservableObject {
     let notifications = NotificationService()
     let hotKeys = HotKeyManager(identifier: 1)
     let breakHotKeys = HotKeyManager(identifier: 2)
+    /// The optional desk display. Idle, with no Bluetooth use, until it is
+    /// switched on in Settings. See `DeviceBridge.swift`.
+    let deviceBridge = DeviceBridge()
+    @Published var deviceConnection: DeviceConnectionState = .off
+    var deviceObserver: AnyCancellable?
+    var deviceSyncScheduled = false
+    var deviceLastStatus: DeviceStatus?
+    var deviceLastSentAt: Date = .distantPast
 
     private let idleMonitor = IdleMonitor()
     private let mediaMonitor = MediaMonitor()
@@ -315,6 +324,7 @@ final class AppModel: ObservableObject {
         pruneDerivedHistory()
         rebuildMeetingAnalysis()
         restoreLiveSession()
+        startDeviceLink()
         evaluate(forceTick: true)
         timer?.invalidate()
         let t = Timer(timeInterval: Tuning.tickSeconds, repeats: true) { [weak self] _ in
@@ -504,6 +514,7 @@ final class AppModel: ObservableObject {
         updateHealthSnapshot()
         refreshTodayMetricsCache()
         onDecisionChanged?()
+        syncDevice()
     }
 
     /// Weekly insights and frozen meeting weeks are derived records. Without a
@@ -3694,6 +3705,8 @@ extension AppModel {
         breakAdviceError = nil
         adviceCache.removeAll()
         closeSessionWindow()
+        // Restored or cleared settings may have the display on or off.
+        applyDeviceSettings()
         if restoreLive {
             restoreLiveSession()
         } else {

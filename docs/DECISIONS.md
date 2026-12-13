@@ -456,3 +456,34 @@ following macOS as the look changes.
 - No notification permission prompt until the first break would be due.
 - No attempt to count steps from the Mac; Garmin steps are used when present,
   otherwise movement minutes stand in.
+
+## Desk display
+
+An optional companion screen (Waveshare ESP32-S3-Touch-AMOLED-1.75C), built
+the way the rest of the app is: the logic is pure and checked, the shell is
+thin.
+
+- **Bluetooth LE, Mac as central.** USB would tie the display to a port on the
+  Mac, and Wi-Fi would need a password on the device and a server in the app.
+  Bluetooth needs neither and keeps everything in the room.
+- **The display is a mirror, not a second brain.** It holds no plan and makes
+  no decision. The Mac sends one small status whenever it changes; the display
+  only counts down between updates. Every button sends a command that goes
+  through the same function as the matching button on the Mac, so guards and
+  messages cannot drift apart.
+- **The Mac's clock rides in every status.** The board's own clock is unset
+  out of the box, and the display has no internet to set it from.
+- **Newest status wins.** A slow link never builds a queue: a status waiting
+  to be written is replaced by the next one.
+- **No pairing or encryption yet.** Bonding adds a failure mode on every
+  re-flash, and the payload is small. The trade is written down in Settings
+  and `docs/DEVICE.md`, titles have a switch, and the Mac only ever talks to
+  the one display it first found.
+- **ASCII on the wire.** The firmware's font has no accents, so the Mac folds
+  them before sending rather than shipping a larger font.
+- **A simulator instead of a test rig.** `firmware/sim` compiles the same
+  screen code for the desk and renders every screen to an image. It is how a
+  layout gets looked at in review and in CI.
+- **Arduino core with pinned libraries.** Waveshare's own example for this
+  board uses it, so display and touch setup follow a configuration known to
+  work. The platform and each library are pinned in `platformio.ini`.

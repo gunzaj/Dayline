@@ -116,6 +116,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case equipment = "Equipment"
     case calendar = "Calendar"
     case garmin = "Garmin"
+    case device = "Desk Display"
     case journal = "Journal"
     case ai = "AI"
 
@@ -128,6 +129,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .equipment: return "dumbbell"
         case .calendar: return "calendar"
         case .garmin: return "waveform.path.ecg"
+        case .device: return "dot.radiowaves.left.and.right"
         case .journal: return "book.closed"
         case .ai: return "sparkles"
         case .general: return "gearshape"

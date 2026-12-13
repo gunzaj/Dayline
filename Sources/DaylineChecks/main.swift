@@ -4821,6 +4821,133 @@ do {
     equal(HeadsUpLayout.frame(.compact, on: external).midX, 1512 + 960, "on another screen, its top centre")
 }
 
+// MARK: - Desk display
+
+do {
+    typealias Mode = DeviceStatus.Mode
+    func pick(off: Bool = false, confirm: Bool = false, session: Bool = false, notStarted: Bool = false,
+              ended: Bool = false, due: Bool = false, focus: Bool = false, media: Bool = false,
+              snoozed: Bool = false) -> Mode {
+        Mode.pick(isOff: off, hasPendingConfirmation: confirm, hasSession: session,
+                  dayNotStarted: notStarted, dayEnded: ended, isDue: due, focusActive: focus,
+                  pausedByMedia: media, snoozed: snoozed)
+    }
+    equal(pick(), .idle, "display: nothing going on is idle")
+    equal(pick(off: true, session: true, due: true), .off, "display: a day off wins over everything")
+    equal(pick(confirm: true, session: true, due: true), .confirm, "display: an ending to confirm comes before a session")
+    equal(pick(session: true, notStarted: true, due: true), .session, "display: a running session comes before the day state")
+    equal(pick(notStarted: true, due: true), .notStarted, "display: no break is due before the day starts")
+    equal(pick(ended: true, focus: true), .ended, "display: a closed day wins over focus")
+    equal(pick(due: true, focus: true, snoozed: true), .due, "display: a due break wins over focus")
+    equal(pick(focus: true, media: true), .focus, "display: focus wins over waiting")
+    equal(pick(media: true, snoozed: true), .waiting, "display: waiting wins over snoozed")
+    equal(pick(snoozed: true), .snoozed, "display: snoozed")
+
+    equal(DeviceStatus.displayText("Týdenní sync – Peněženka", limit: 40), "Tydenni sync - Penezenka",
+          "display: accents fold to plain letters")
+    equal(DeviceStatus.displayText("Launch 🚀  review\n“now”", limit: 40), "Launch review \"now\"",
+          "display: emoji drop out, spaces collapse, quotes straighten")
+    let cut = DeviceStatus.displayText(String(repeating: "Roadmap ", count: 12), limit: 40)
+    check(cut.count <= 40 && cut.hasSuffix(".."), "display: a long title is cut to the limit", cut)
+    equal(DeviceStatus.displayText("  ", limit: 40), "", "display: blank stays blank")
+
+    let now = Date(timeIntervalSince1970: 1_797_000_000)
+    func object(_ status: DeviceStatus) -> [String: Any] {
+        let data = status.encoded(now: now, utcOffsetSeconds: 3_600)
+        check(data.last == 0x0A, "display: a status line ends in a newline")
+        check(data.dropLast().allSatisfy { $0 >= 0x20 && $0 < 0x7F }, "display: a status line is printable ASCII")
+        return ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any]) ?? [:]
+    }
+    var status = DeviceStatus(mode: .idle, title: "Break in 12 min", detail: "Seated 38 min",
+                              snoozesLeft: 2, breaksDone: 3, breaksGoal: 6)
+    status.nextBreak = .init(at: now.addingTimeInterval(720), name: "Box breathing", isBreathing: true)
+    status.meeting = .init(start: now.addingTimeInterval(1_800), end: now.addingTimeInterval(3_600),
+                           title: "Čtvrtletní plánování")
+    var body = object(status)
+    equal(body["v"] as? Int, 1, "display: protocol version")
+    equal(body["t"] as? Int, 1_797_000_000, "display: the Mac's clock is sent")
+    equal(body["tz"] as? Int, 3_600, "display: with the local offset")
+    equal(body["m"] as? String, "idle", "display: mode")
+    equal((body["bk"] as? [String: Any])?["at"] as? Int, 1_797_000_720, "display: next break time")
+    equal((body["bk"] as? [String: Any])?["br"] as? Int, 1, "display: next break is breathing")
+    equal((body["mt"] as? [String: Any])?["n"] as? String, "Ctvrtletni planovani", "display: meeting title is folded")
+    equal((body["mt"] as? [String: Any])?["e"] as? Int, 1_797_003_600, "display: meeting end")
+    check(body["se"] == nil && body["fo"] == nil, "display: no session or focus when there is none")
+    equal(status.encoded(now: now, utcOffsetSeconds: 3_600), status.encoded(now: now, utcOffsetSeconds: 3_600),
+          "display: the same status encodes the same way")
+
+    status.mode = .session
+    status.session = .init(name: "Box breathing", totalSeconds: 180, endsAt: now.addingTimeInterval(120),
+                           pausedRemaining: nil, breath: [4, 4, 4, 4])
+    body = object(status)
+    var session = body["se"] as? [String: Any]
+    equal(session?["rem"] as? Int, 120, "display: a running session counts down from its end")
+    equal(session?["el"] as? Int, 60, "display: and reports the active time so far")
+    equal(session?["p"] as? Int, 0, "display: running, not paused")
+    equal(session?["br"] as? [Int], [4, 4, 4, 4], "display: the breathing pattern rides along")
+
+    status.session = .init(name: "Standing block", totalSeconds: 1_800, endsAt: nil, pausedRemaining: 700)
+    body = object(status)
+    session = body["se"] as? [String: Any]
+    equal(session?["rem"] as? Int, 700, "display: a paused session keeps its time left")
+    equal(session?["p"] as? Int, 1, "display: and says it is paused")
+    check(session?["br"] == nil, "display: no pattern for a session that is not breathing")
+
+    var worst = DeviceStatus(mode: .session, title: String(repeating: "W", count: 80),
+                             detail: String(repeating: "W", count: 120), overdue: true,
+                             snoozesLeft: 3, breaksDone: 12, breaksGoal: 12)
+    worst.nextBreak = .init(at: now, name: String(repeating: "W", count: 80), isBreathing: true)
+    worst.meeting = .init(start: now, end: now, title: String(repeating: "W", count: 80))
+    worst.session = .init(name: String(repeating: "W", count: 80), totalSeconds: 14_400, endsAt: now,
+                          pausedRemaining: nil, breath: [10, 10, 10, 10])
+    worst.focusUntil = now
+    let longest = worst.encoded(now: now, utcOffsetSeconds: -43_200)
+    check(longest.count <= DeviceLink.lineLimit / 2, "display: the longest status fits well inside a line",
+          "\(longest.count) bytes")
+
+    func device(_ line: String) -> DeviceCommand? { DeviceCommand(line: line) }
+    equal(device("{\"c\":\"start\"}"), .startBreak, "display: start")
+    equal(device("{\"c\":\"snooze\"}\n"), .snooze, "display: snooze, newline tolerated")
+    equal(device("{\"c\":\"skip\"}"), .skip, "display: skip")
+    equal(device("{\"c\":\"pause\"}"), .pause, "display: pause")
+    equal(device("{\"c\":\"resume\"}"), .resume, "display: resume")
+    equal(device("{\"c\":\"done\"}"), .done, "display: done")
+    equal(device("{\"c\":\"extend\"}"), .extend, "display: extend")
+    equal(device("{\"c\":\"confirm\"}"), .confirm, "display: confirm")
+    equal(device("{\"c\":\"discard\"}"), .discard, "display: discard")
+    equal(device("{\"c\":\"breathe\"}"), .breathe, "display: breathe")
+    equal(device("{\"c\":\"hello\"}"), .hello, "display: hello")
+    equal(device("{\"c\":\"startDay\"}"), .startDay, "display: start the day")
+    equal(device("{\"c\":\"focus\"}"), .focus(minutes: 60), "display: focus defaults to an hour")
+    equal(device("{\"c\":\"focus\",\"min\":25}"), .focus(minutes: 25), "display: focus with a length")
+    equal(device("{\"c\":\"focus\",\"min\":9000}"), .focus(minutes: 480), "display: focus is capped")
+    equal(device("{\"c\":\"focus\",\"min\":0}"), nil, "display: focus for no time is refused")
+    equal(device("{\"c\":\"focusOff\"}"), .endFocus, "display: focus off")
+    equal(device("{\"c\":\"clearData\"}"), nil, "display: an unknown command is ignored")
+    equal(device("start"), nil, "display: a bare word is not a command")
+    equal(device("[\"start\"]"), nil, "display: an array is not a command")
+    equal(device("{\"c\":\"start\",\"pad\":\"" + String(repeating: "x", count: 200) + "\"}"), nil,
+          "display: an over-long command is ignored")
+
+    let line = Data("{\"c\":\"start\"}\n".utf8)
+    equal(DeviceLink.chunks(line, size: 5).map(\.count), [5, 5, 4], "display: a line is cut to the write size")
+    equal(DeviceLink.chunks(line, size: 500).count, 1, "display: a short line is one write")
+    equal(DeviceLink.chunks(line, size: 0).count, line.count, "display: a zero size cannot loop forever")
+    equal(DeviceLink.chunks(line, size: 5).reduce(Data(), +), line, "display: the pieces add back up")
+    check(DeviceLink.chunks(Data(), size: 20).isEmpty, "display: nothing to send is no writes")
+
+    var buffer = DeviceLineBuffer()
+    equal(buffer.append(Data("{\"c\":\"st".utf8)), [], "display: half a line is held")
+    equal(buffer.append(Data("art\"}\n{\"c\":\"skip\"}\n{\"c\"".utf8)), ["{\"c\":\"start\"}", "{\"c\":\"skip\"}"],
+          "display: lines come out whole, in order")
+    equal(buffer.append(Data(":\"done\"}\n\n".utf8)), ["{\"c\":\"done\"}"], "display: an empty line is dropped")
+    equal(buffer.append(Data(repeating: 0x41, count: DeviceLink.lineLimit + 50)), [], "display: a runaway line is dropped")
+    equal(buffer.append(Data("AAAA\n{\"c\":\"snooze\"}\n".utf8)), ["{\"c\":\"snooze\"}"],
+          "display: and the next line after it still arrives")
+    buffer.reset()
+    equal(buffer.append(Data("x\n".utf8)), ["x"], "display: reset starts clean")
+}
+
 // MARK: - Result
 
 print("Ran \(checks) checks.")

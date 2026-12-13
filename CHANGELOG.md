@@ -2,6 +2,24 @@
 
 ## 1.2.4 — 2026-12-08
 
+### A desk display
+
+- Dayline can drive a small round touch screen on the desk: a Waveshare
+  ESP32-S3-Touch-AMOLED-1.75C running the firmware in `firmware/`.
+- Four pages to swipe between: the time and next break, the current or next
+  meeting, the next break with Start Now, and actions (box breathing, focus).
+- A due break, a running session, box breathing and a finished timer take over
+  the screen with their own buttons. The breathing square runs in step with
+  the one on the Mac.
+- It connects over Bluetooth and reconnects by itself. Off by default, under
+  Settings › Desk Display; Bluetooth is not used until it is switched on.
+- Meeting titles can be replaced with "Meeting". The display gets no journal,
+  mood or health data.
+- `make device` builds and flashes the firmware. `make device-screens` renders
+  every screen without the hardware.
+- Not yet tried on the hardware: the firmware compiles and its screens are
+  checked in a simulator, but the first flash is still to come.
+
 ### Symbols that answer back
 
 - The tick bounces once when a break or session finishes and when a check-in

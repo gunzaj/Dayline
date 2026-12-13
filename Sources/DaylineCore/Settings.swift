@@ -162,6 +162,36 @@ public struct GarminSettings: Codable, Equatable, Sendable {
     }
 }
 
+// MARK: - Desk display
+
+/// The optional round display on the desk, reached over Bluetooth LE.
+public struct DeviceSettings: Codable, Equatable, Sendable {
+    /// Off by default. Bluetooth is not touched, and macOS does not ask for
+    /// it, until this is switched on.
+    public var enabled: Bool = false
+    /// Meeting titles are sent unencrypted over a short-range radio. Off
+    /// sends "Meeting" in their place.
+    public var showMeetingTitles: Bool = true
+    /// The one display this Mac talks to, set the first time one is found.
+    public var peripheralID: String?
+    public var peripheralName: String?
+
+    public init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case enabled, showMeetingTitles, peripheralID, peripheralName
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = DeviceSettings()
+        enabled = (try? c.decode(Bool.self, forKey: .enabled)) ?? d.enabled
+        showMeetingTitles = (try? c.decode(Bool.self, forKey: .showMeetingTitles)) ?? d.showMeetingTitles
+        peripheralID = try? c.decode(String.self, forKey: .peripheralID)
+        peripheralName = try? c.decode(String.self, forKey: .peripheralName)
+    }
+}
+
 // MARK: - Hotkey
 
 public struct HotkeySetting: Codable, Equatable, Sendable {
@@ -326,6 +356,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
 
     // Garmin
     public var garmin: GarminSettings = GarminSettings()
+
+    // Desk display
+    public var device: DeviceSettings = DeviceSettings()
 
     // General
     public var launchAtLogin: Bool = false
@@ -540,7 +573,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case meetingWarningHours, meetingWarningLoadPercent
         case meetingCountDetectedCalls, meetingMinimumCallMinutes
         case checkInMorning, checkInAfterLunch, checkInEndOfDay, prompts, hotkey, lastExportFolder
-        case ai, garmin, launchAtLogin, sounds, showDemoData, breathingSound, appearance
+        case ai, garmin, device, launchAtLogin, sounds, showDemoData, breathingSound, appearance
         case hasCompletedOnboarding, breakHotkey
     }
 
@@ -639,6 +672,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         lastExportFolder = (try? c.decode(String.self, forKey: .lastExportFolder)) ?? d.lastExportFolder
         ai = (try? c.decode(AISettings.self, forKey: .ai)) ?? d.ai
         garmin = (try? c.decode(GarminSettings.self, forKey: .garmin)) ?? d.garmin
+        device = (try? c.decode(DeviceSettings.self, forKey: .device)) ?? d.device
         launchAtLogin = (try? c.decode(Bool.self, forKey: .launchAtLogin)) ?? d.launchAtLogin
         sounds = (try? c.decode(Bool.self, forKey: .sounds)) ?? d.sounds
         showDemoData = (try? c.decode(Bool.self, forKey: .showDemoData)) ?? d.showDemoData

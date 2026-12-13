@@ -67,13 +67,17 @@ struct SettingsView: View {
                 case .equipment: equipmentTab
                 case .calendar: calendarTab
                 case .garmin: garminTab
+                case .device: deviceTab
                 case .journal: journalTab
                 case .ai: aiTab
                 }
                 Section {
-                    Label(model.settings.lunchHoldEnabled
-                          ? "Dayline keeps everything on this Mac. Garmin is read-only. The only thing written to your calendar is the lunch hold you switched on."
-                          : "Dayline keeps everything on this Mac. Calendar events and Garmin readings are read-only; nothing is written back.",
+                    Label((model.settings.lunchHoldEnabled
+                           ? "Dayline keeps everything on this Mac. Garmin is read-only. The only thing written to your calendar is the lunch hold you switched on."
+                           : "Dayline keeps everything on this Mac. Calendar events and Garmin readings are read-only; nothing is written back.")
+                          + (model.settings.device.enabled
+                             ? " The desk display you switched on gets the next break and meeting over Bluetooth."
+                             : ""),
                           systemImage: "lock")
                         .font(.dlCaption)
                         .foregroundStyle(DL.muted)
@@ -153,6 +157,7 @@ struct SettingsView: View {
         case .equipment: return "What you have"
         case .calendar: return "Read-only calendar"
         case .garmin: return "Read-only Garmin"
+        case .device: return "Desk display"
         case .journal: return "Journal and check-ins"
         case .ai: return "AI insights"
         case .general: return "General"
@@ -166,6 +171,7 @@ struct SettingsView: View {
         case .equipment: return "Only exercises you can do get suggested."
         case .calendar: return "Dayline reads busy blocks to find gaps. It never edits an event."
         case .garmin: return "Stress, Body Battery and sleep set the intensity of the day."
+        case .device: return "A small round screen that shows what is next and starts, snoozes or ends a break."
         case .journal: return "Private notes, the 4×4 mood grid and the guided prompts."
         case .ai: return "Only the aggregates you allow leave this Mac. Keys live in the Keychain."
         case .general: return "Startup, sounds, backups and data."

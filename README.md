@@ -63,6 +63,10 @@ the lunch hold. Everything except optional AI requests stays on the Mac.
   Keys live in the Keychain.
 - **Automation.** `dayline://` links start a break, set focus, save a journal
   entry or open a screen, from Shortcuts, Raycast, a Stream Deck or `open`.
+- **Desk display, optional.** A small round touch screen (Waveshare
+  ESP32-S3-Touch-AMOLED-1.75C) shows the next break and meeting, runs the box
+  breathing square, and starts, snoozes or ends a break. Bluetooth, off by
+  default. See `docs/DEVICE.md`.
 - **Light and dark.** Follows macOS, or pick one.
 - **Travel.** Work hours follow the Mac's time zone. Logged days keep the date
   you lived them.
@@ -114,6 +118,15 @@ This finds Python 3.12+ (Homebrew `python@3.13` works), creates a venv in
 goes straight to Garmin through the helper. Only the session token is kept, in
 the macOS Keychain. MFA is supported.
 
+## Desk display (optional)
+
+```sh
+make device   # build the firmware and flash the display over USB
+```
+
+Then switch it on in **Settings → Desk Display**. Setup, what it shows and
+what is sent to it are in `docs/DEVICE.md`.
+
 ## Privacy
 
 - State: `~/Library/Application Support/Dayline/state.json`, atomic writes off
@@ -127,6 +140,9 @@ the macOS Keychain. MFA is supported.
   pick.
 - AI: off until you add a key. Calendar titles and journal text are separate
   toggles and default to off for titles.
+- Desk display: off until you switch it on. It gets the time, the next break,
+  the current or next meeting and the running session over unencrypted
+  short-range Bluetooth; meeting titles have their own switch.
 - Patterns, break effects and the adaptive engine run on the Mac. Nothing is
   sent.
 
