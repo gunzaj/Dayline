@@ -144,6 +144,17 @@ struct PlanView: View {
         VStack(alignment: .leading, spacing: Space.xs) {
             HStack {
                 SectionHeader(text: "The Day")
+                if model.canAddBreak {
+                    Menu("Add Break") { PlanMenus.addBreakItems(model: model) }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .help("Put a break into today's plan at a time you choose.")
+                }
+                if model.hasPlanChanges, day?.end == nil {
+                    Button("Reset Changes") { model.resetPlanChanges() }
+                        .buttonStyle(LinkButtonStyle())
+                        .help("Undo today's picks, skips, moves and meeting choices. Your \"Always\" choices stay.")
+                }
                 Spacer()
                 HStack(spacing: Space.xs) {
                     legend(DL.muted, "meeting")
@@ -225,7 +236,7 @@ struct PlanView: View {
                                     Chip(text: taken.outcome == .done ? "Taken" : "Skipped",
                                          style: taken.outcome == .done ? .calm : .plain)
                                 } else if isSlot, !past, day?.end == nil {
-                                    slotMenu(item, pick: pick)
+                                    slotMenu(item, pick: pick, isDue: item.start <= model.now)
                                 } else if !item.chip.isEmpty {
                                     Chip(text: isSlot && past ? "Passed" : item.chip,
                                          style: chipStyle(item.chipStyle))
@@ -295,25 +306,15 @@ struct PlanView: View {
         return item.chip == "After long block" ? "\(item.detail) · \(pick.note)" : pick.note
     }
 
-    /// The chip as a menu: which exercise this break should be. Only what
-    /// fits the time the slot has is offered.
-    private func slotMenu(_ item: PlanItem, pick: SlotForecast?) -> some View {
+    /// The chip as a menu: which activity this break is, how long, when, or
+    /// not at all. The same items as the right-click menu.
+    private func slotMenu(_ item: PlanItem, pick: SlotForecast?, isDue: Bool) -> some View {
         let pinned = model.state.breakPins(on: dayKey).first { $0.start == item.start }
-        let options = BreakForecast.options(for: item, settings: model.settings, now: model.now)
         let time = Fmt.time.string(from: item.start)
         return Menu {
-            ForEach(options) { exercise in
-                Toggle("\(exercise.name) · \(exercise.minutes(for: BreakForecast.room(in: item, now: model.now))) min",
-                       isOn: Binding(
-                        get: { pinned?.exerciseID == exercise.id },
-                        set: { _ in model.setBreakPin(exerciseID: exercise.id, slot: item) }))
-            }
-            if pinned != nil {
-                Divider()
-                Button("Let Dayline Choose") { model.setBreakPin(exerciseID: nil, slot: item) }
-            }
+            PlanMenus.breakItems(model: model, slot: item, isDue: isDue)
         } label: {
-            Chip(text: pinned != nil ? "Your pick" : (pick == nil ? item.chip : "Change"),
+            Chip(text: pinned != nil ? "Your pick" : (pick == nil ? item.chip : "Edit"),
                  style: pinned != nil ? .accent : .plain,
                  symbol: pinned != nil ? "pin.fill" : nil,
                  trailingSymbol: "chevron.down")
@@ -322,9 +323,8 @@ struct PlanView: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        .disabled(options.isEmpty)
-        .help("Pick the exercise for this break. Lunch and high stress still come first.")
-        .accessibilityLabel("Exercise for the \(time) break")
+        .help("Change the activity or its length, start it now, move it or skip it.")
+        .accessibilityLabel("Edit the \(time) break")
     }
 
     /// The model's morning plan, separate from the timetable so a planned
@@ -509,13 +509,15 @@ struct PlanView: View {
     private func standingSection(_ plan: DayPlan) -> some View {
         VStack(alignment: .leading, spacing: Space.xs) {
             HStack {
-                SectionHeader(text: "Standing Calls")
+                SectionHeader(text: "Calls on Your Feet")
                 Spacer()
                 Button("Edit Rules") { model.openSettings(tab: .calendar) }
                     .buttonStyle(LinkButtonStyle())
             }
             if plan.standingSuggestions.isEmpty {
-                Text("No calls match your standing rules today.")
+                Text(model.settings.moveDuringCalls
+                     ? "No calls to stand or walk for today."
+                     : "No calls match your standing rules today. Turn on \"Suggest moving in every call\" in Settings › Calendar to get one for each call.")
                     .font(.dlCaption)
                     .foregroundStyle(DL.muted)
             } else {
@@ -532,9 +534,10 @@ struct PlanView: View {
                                 .font(.dlBody)
                                 .lineLimit(1)
                             Spacer()
-                            Text(suggestion.isManual ? "Your choice" : (suggestion.rule?.summary ?? ""))
+                            Text(suggestion.note)
                                 .font(.dlCaption)
                                 .foregroundStyle(DL.muted)
+                                .lineLimit(1)
                             if let status {
                                 Chip(text: status.0, style: status.1)
                             } else if suggestion.isActive(at: model.now) {
@@ -569,41 +572,11 @@ struct PlanView: View {
         return !model.state.breaks(on: dayKey).contains { $0.sourceEventID == eventID }
     }
 
-    /// The chip as a menu: where this one meeting is taken. Equipment that is
-    /// switched off is not offered.
+    /// The chip as a menu: where this one meeting is taken, today or always.
     private func standingMenu<Label: View>(eventID: String, title: String,
                                            @ViewBuilder label: () -> Label) -> some View {
-        let override = model.state.standingOverrides[eventID]?.choice
-        let ruled = model.standingRuleTarget(eventID: eventID)
-        // What the row shows now. A rule that says "either" has no single
-        // answer, so nothing is ticked until you pick.
-        let current: StandingChoice? = override ?? {
-            switch ruled {
-            case .some(.desk): return .desk
-            case .some(.pad): return .pad
-            case .some(.either): return nil
-            case .none: return .sitting
-            }
-        }()
-        let options = StandingChoice.allCases.filter { choice in
-            switch choice {
-            case .desk: return model.settings.isEquipmentEnabled(.standingDesk) || current == .desk
-            case .pad: return model.settings.isEquipmentEnabled(.walkingPad) || current == .pad
-            case .sitting: return true
-            }
-        }
-        return Menu {
-            ForEach(options) { choice in
-                Toggle(choice.title, isOn: Binding(
-                    get: { current == choice },
-                    set: { _ in model.setStandingChoice(choice, eventID: eventID) }))
-            }
-            if override != nil {
-                Divider()
-                Button("Use My Rules (\(ruled?.title ?? "Sitting"))") {
-                    model.setStandingChoice(nil, eventID: eventID)
-                }
-            }
+        Menu {
+            PlanMenus.standingChoices(model: model, eventID: eventID)
         } label: {
             label()
         }
@@ -611,7 +584,7 @@ struct PlanView: View {
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("Change where you take this meeting. Your rules stay as they are.")
+        .help("Walk, stand or sit for this meeting, today or every time.")
         .accessibilityLabel("Where to take \(title)")
     }
 

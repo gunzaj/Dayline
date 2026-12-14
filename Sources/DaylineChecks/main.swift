@@ -3503,8 +3503,20 @@ func forecast(_ settings: AppSettings = rotSettings, events: [BreakEvent] = [], 
 let fcPlain = forecast()
 equal(fcPlain.count, 7, "every slot ahead gets a likely exercise")
 equal(fcPlain.first?.exercise.id, "squats-10", "the first is what the engine would pick now")
-equal(Set(fcPlain.map(\.exercise.id)).count, 7, "each pick counts as done for the next, so the plan is a mix")
-check(fcPlain.allSatisfy { $0.source == .rotation }, "without targets or pins every pick is the rotation's")
+let fcRotation = fcPlain.filter { $0.source == .rotation }
+equal(Set(fcRotation.map(\.exercise.id)).count, fcRotation.count,
+      "each pick counts as done for the next, so the plan is a mix")
+check(fcPlain.allSatisfy { $0.source == .rotation || $0.source == .behind },
+      "without targets or pins every pick is the rotation's, or a catch-up block")
+// A day with no calls to stand for and nothing moved yet catches up in the
+// afternoon, one block at a time, never two in a row and never a full gap.
+let fcBlocks = fcPlain.filter { $0.source == .behind }
+check(!fcBlocks.isEmpty && fcBlocks.allSatisfy { $0.exercise.kind == .walkingPad },
+      "standing far behind with no calls ahead brings walking blocks into the plan")
+check(fcBlocks.allSatisfy { $0.minutes <= MovedOutlook.longestCatchUp },
+      "a catch-up block asks for half an hour at most")
+check(!zip(fcPlain, fcPlain.dropFirst()).contains { $0.source == .behind && $1.source == .behind },
+      "never two catch-up blocks in a row")
 check(fcPlain.first!.note.hasPrefix("Likely pick"), "and is described as likely, not certain")
 
 var fcTargetSettings = rotSettings
@@ -4714,6 +4726,116 @@ do {
     equal(bands.first.map { $0.y }, layout.y(for: at(tgtKey, 10, 37)), "where its times are")
 }
 
+// MARK: - Adding a break
+
+do {
+    let hm = { (date: Date) in Fmt.time24.string(from: date) }
+    let base = slotEmptyPlan                      // 09:52 10:49 12:52 13:49 14:46 15:43 16:40, lunch 11:30
+    let none = BreakAddition.apply([], to: base, calendar: cal)
+    equal(none.plan.timeline.map(\.id), base.timeline.map(\.id), "no additions means the planner's plan")
+    equal(none.plan.timeline.map(\.until), base.timeline.map(\.until), "with the planner's windows")
+
+    let added = BreakAddition(dayKey: tgtKey, start: at(tgtKey, 12, 15))
+    let applied = BreakAddition.apply([added], to: base, calendar: cal)
+    let slots = BreakForecast.slots(in: applied.plan)
+    equal(slots.map { hm($0.start) }, ["09:52", "10:49", "12:15", "12:52", "13:49", "14:46", "15:43", "16:40"],
+          "an added break sits between the planner's, which keep their times")
+    let row = slots[2]
+    check(BreakAddition.isAdded(row) && row.chip == "Added", "and is marked as added")
+    check(!slots.filter { $0.id != row.id }.contains(where: BreakAddition.isAdded), "the planner's are not")
+    equal(row.end, at(tgtKey, 12, 20), "with five minutes")
+    equal(row.until, slotEmpty[2].start, "it holds until the next break")
+    check((slots[1].until ?? .distantFuture) <= row.start, "the break before holds until it at most")
+    equal(applied.added[row.id], added, "the plan knows which addition it is")
+    check(applied.released.isEmpty, "nothing is dropped")
+
+    let onLunch = BreakAddition(dayKey: tgtKey, start: at(tgtKey, 11, 40))
+    equal(BreakAddition.apply([onLunch], to: base, calendar: cal).released, [onLunch],
+          "an added break on lunch is dropped")
+    let onSlot = BreakAddition(dayKey: tgtKey, start: slotEmpty[2].start)
+    equal(BreakAddition.apply([onSlot], to: base, calendar: cal).released, [onSlot],
+          "and one on a planned break")
+    let past = BreakAddition(dayKey: tgtKey, start: at(tgtKey, 11, 40))
+    check(BreakAddition.apply([past], to: base, now: at(tgtKey, 12), calendar: cal).released.isEmpty,
+          "one already past is history and stays")
+    let otherDay = BreakAddition(dayKey: "2026-11-26", start: at("2026-11-26", 12, 15))
+    equal(BreakForecast.slots(in: BreakAddition.apply([otherDay], to: base, calendar: cal).plan).count,
+          slotEmpty.count, "additions last for the day only")
+
+    // Where one may go.
+    let times = BreakAddition.menuTimes(in: base, now: at(tgtKey, 9), calendar: cal)
+    equal(times.first.map(hm), "09:15", "Add Break starts at the next quarter hour")
+    equal(times.count, BreakAddition.menuLimit, "and offers at most twelve times")
+    check(times.allSatisfy { time in
+        slotEmpty.allSatisfy { abs(time.timeIntervalSince($0.start)) >= 600 }
+    }, "none within ten minutes of a planned break")
+    check(!times.contains { $0.adding(minutes: 5) > at(tgtKey, 11, 30) && $0 < at(tgtKey, 12) },
+          "none on lunch")
+    let lateTimes = BreakAddition.menuTimes(in: base, now: at(tgtKey, 12, 2), calendar: cal)
+    check(lateTimes.allSatisfy { $0 >= at(tgtKey, 12, 7) }, "none in the next five minutes")
+    check(!BreakAddition.menuTimes(in: applied.plan, now: at(tgtKey, 9), calendar: cal).contains(at(tgtKey, 12, 15)),
+          "nor where a break was already added")
+
+    // The engine.
+    func addDecide(_ now: Date, _ additions: [BreakAddition], day: WorkDay = pinDay,
+                   pins: [BreakPin] = []) -> BreakDecision {
+        BreakEngine.decide(now: now, day: day, settings: rotSettings,
+                           plan: BreakAddition.apply(additions, to: slotEmptyPlan, calendar: cal).plan,
+                           pins: pins, additions: additions, health: HealthSnapshot(), media: .clear,
+                           activeBreak: false, calendar: cal)
+    }
+    equal(addDecide(at(tgtKey, 12, 10), []).dueAt, at(tgtKey, 13), "without it the next break is at 13:00")
+    equal(addDecide(at(tgtKey, 12, 10), [added]).dueAt, at(tgtKey, 12, 15), "an added break is announced")
+    check(addDecide(at(tgtKey, 12, 16), [added]).isDue, "and comes due at its time")
+    let pinned = BreakPin(dayKey: tgtKey, start: added.start, until: row.until!, exerciseID: "mat-hips", minutes: 4)
+    let withPin = addDecide(at(tgtKey, 12, 16), [added], pins: [pinned])
+    check(withPin.isDue && withPin.exercise?.id == "mat-hips" && withPin.minutes == 4,
+          "with the activity and length picked for it")
+    let taken = BreakEvent(dayKey: tgtKey, exerciseID: "squats-10", kind: .squats, plannedAt: at(tgtKey, 12, 15),
+                           startedAt: at(tgtKey, 12, 16), endedAt: at(tgtKey, 12, 19), outcome: .done, minutes: 3)
+    let spent = BreakAddition.marked([added], events: [taken])
+    check(spent[0].isSpent, "a break taken at its time spends it")
+    check(!BreakAddition.marked([added], events: []).first!.isSpent, "nothing on the record leaves it pending")
+    equal(addDecide(at(tgtKey, 12, 25), spent).dueAt, at(tgtKey, 13), "after it, the planned break keeps its time")
+    let laterAdd = BreakAddition(dayKey: tgtKey, start: at(tgtKey, 13, 30))
+    equal(addDecide(at(tgtKey, 12, 10), [laterAdd]).dueAt, at(tgtKey, 13),
+          "an added break after the next one does not hold it back")
+    var snoozed = pinDay
+    snoozed.snoozedUntil = at(tgtKey, 12, 25)
+    equal(addDecide(at(tgtKey, 12, 20), [added], day: snoozed).dueAt, at(tgtKey, 12, 25), "a snooze still wins")
+    let stale = BreakAddition(dayKey: tgtKey, start: at(tgtKey, 9, 30))
+    equal(addDecide(at(tgtKey, 10, 40), [stale]).dueAt, at(tgtKey, 13),
+          "one left unanswered for an hour stops calling")
+    var fresh = makeDay(tgtKey)
+    fresh.start = at(tgtKey, 9)
+    let early = BreakAddition(dayKey: tgtKey, start: at(tgtKey, 9, 15))
+    equal(addDecide(at(tgtKey, 9, 5), [early], day: fresh).dueAt, at(tgtKey, 9, 15),
+          "before the seated timer has a deadline, an earlier added break still comes first")
+
+    // The record.
+    var state = AppState()
+    state.addBreak(dayKey: "2026-11-26", start: at("2026-11-26", 10), until: at("2026-11-26", 11),
+                   exerciseID: nil)
+    state.addBreak(dayKey: tgtKey, start: added.start, until: row.until!, exerciseID: "mat-hips")
+    equal(state.breakAdditions.map(\.start), [added.start], "only today's additions are kept")
+    equal(state.breakPins.map(\.exerciseID), ["mat-hips"], "an activity picked with it is pinned")
+    check(state.breaks.isEmpty, "adding a break is not in the day's record")
+    state.addBreak(dayKey: tgtKey, start: at(tgtKey, 14, 15), until: at(tgtKey, 14, 40), exerciseID: nil)
+    equal(state.breakAdditions.count, 2, "several can be added")
+    equal(state.breakPins.count, 1, "one left to Dayline has no pin")
+    state.moveAddedBreak(dayKey: tgtKey, from: added.start, to: at(tgtKey, 12, 30))
+    equal(state.breakAdditions.map(\.start), [at(tgtKey, 12, 30), at(tgtKey, 14, 15)], "an added break moves")
+    equal(state.breakPins.first?.start, at(tgtKey, 12, 30), "with its pin")
+    let roundTrip = try! JSONDecoder().decode(AppState.self, from: JSONEncoder().encode(state))
+    equal(roundTrip.breakAdditions, state.breakAdditions, "additions survive a save")
+    var oldFile = jsonObject(state)
+    oldFile["breakAdditions"] = nil
+    check(decodeStateObject(oldFile)?.breakAdditions.isEmpty == true, "a file from before additions opens with none")
+    state.removeAddedBreak(dayKey: tgtKey, start: at(tgtKey, 12, 30))
+    equal(state.breakAdditions.map(\.start), [at(tgtKey, 14, 15)], "Remove takes it out")
+    check(state.breakPins.isEmpty, "with its pin")
+}
+
 // MARK: - Heads-up before a break
 
 do {
@@ -4819,6 +4941,221 @@ do {
     let external = HeadsUpLayout.Screen(frame: CGRect(x: 1512, y: 0, width: 1920, height: 1080),
                                         visibleFrame: CGRect(x: 1512, y: 0, width: 1920, height: 1055), notch: nil)
     equal(HeadsUpLayout.frame(.compact, on: external).midX, 1512 + 960, "on another screen, its top centre")
+}
+
+// MARK: - Moving in every call
+
+do {
+    let key = "2026-11-27"
+    let rules = baseSettings().standingRules
+    func meeting(_ id: String, _ title: String, _ hour: Int, _ minute: Int = 0, minutes: Int = 30,
+                 people: Int = 2, on dayKey: String = key) -> CalendarEvent {
+        CalendarEvent(id: id, title: title, start: at(dayKey, hour, minute),
+                      end: at(dayKey, hour, minute + minutes), attendeeCount: people)
+    }
+    let oneOnOne = meeting("d", "Gunther ☎️ Denis", 12, minutes: 45)
+    let group = meeting("g", "Roadmap review", 15, people: 9)
+    let review = meeting("r", "Design review", 16, people: 3)
+    let quick = meeting("q", "Quick check", 11, minutes: 5)
+    let context = MeetingContext()
+
+    equal(MeetingHabits.titleKey("Gunther ☎️ Denis"), "gunther denis",
+          "a meeting's title key ignores case, emoji and punctuation")
+    check(Planner.meetingActivity(for: oneOnOne, rules: rules, context: nil) == nil,
+          "without a context only the rules count, and none matches this 1:1")
+    let walk = Planner.meetingActivity(for: oneOnOne, rules: rules, context: context)
+    equal(walk?.target, .pad, "every 1:1 is a walking call by default")
+    equal(walk?.source, .byDefault(.oneOnOne), "and says it is the default")
+    equal(Planner.meetingActivity(for: group, rules: rules, context: context)?.target, .desk,
+          "a large meeting is a standing one")
+    check(Planner.meetingActivity(for: review, rules: rules, context: context) == nil,
+          "an exclude rule still wins over the default")
+    check(Planner.meetingActivity(for: quick, rules: rules, context: context) == nil,
+          "a five-minute call is left alone")
+    check(Planner.meetingActivity(for: oneOnOne, rules: rules,
+                                  context: MeetingContext(moveByDefault: false)) == nil,
+          "with moving in every call switched off, only rules suggest")
+    equal(Planner.meetingActivity(for: oneOnOne, rules: rules,
+                                  context: MeetingContext(padEnabled: false))?.target, .desk,
+          "without a walking pad the 1:1 is a standing call")
+
+    // What you did in the same meeting last week decides this week.
+    let lastWeek = "2026-11-20"
+    let pastOneOnOne = meeting("d-old", "Gunther / Denis", 12, minutes: 45, on: lastWeek)
+    let pastGroup = meeting("g-old", "Roadmap review", 15, people: 9, on: lastWeek)
+    let stood = BreakEvent(dayKey: lastWeek, exerciseID: "standing-block", kind: .standingBlock,
+                           plannedAt: at(lastWeek, 12), startedAt: at(lastWeek, 12),
+                           endedAt: at(lastWeek, 12, 40), outcome: .done, minutes: 40)
+    let habits = MeetingHabits.learn(breaks: [stood],
+                                     snapshots: [lastWeek: [pastOneOnOne, pastGroup]],
+                                     dismissed: ["g-old"], now: at(key, 9), calendar: cal)
+    let learned = MeetingContext(habits: habits)
+    equal(Planner.meetingActivity(for: oneOnOne, rules: rules, context: learned)?.target, .desk,
+          "a session run alongside last week's occurrence says where it is taken")
+    equal(Planner.meetingActivity(for: oneOnOne, rules: rules, context: learned)?.source, .learned(1),
+          "and the row says so")
+    check(Planner.meetingActivity(for: group, rules: rules, context: learned) == nil,
+          "\"Not this one\" last time means sitting this time")
+    let standup = meeting("s", "Team standup", 10, people: 5)
+    let pastStandup = meeting("s-old", "Team standup", 10, people: 5, on: lastWeek)
+    let walked = BreakEvent(dayKey: lastWeek, exerciseID: "standing-block", kind: .standingBlock,
+                            plannedAt: at(lastWeek, 10), startedAt: at(lastWeek, 10),
+                            endedAt: at(lastWeek, 10, 30), outcome: .done, minutes: 30,
+                            sourceEventID: "s-old")
+    let standupHabits = MeetingHabits.learn(breaks: [walked], snapshots: [lastWeek: [pastStandup]],
+                                            now: at(key, 9), calendar: cal)
+    equal(Planner.meetingActivity(for: standup, rules: rules,
+                                  context: MeetingContext(habits: standupHabits))?.target, .desk,
+          "what you did outranks a rule that said the walking pad")
+    let chosen = MeetingHabits.learn(breaks: [stood], snapshots: [lastWeek: [pastOneOnOne]],
+                                     overrides: ["d-old": StandingOverride(choice: .pad, setAt: at(lastWeek, 9))],
+                                     now: at(key, 9), calendar: cal)
+    equal(chosen.learned(for: oneOnOne)?.choice, .pad, "a choice made in the plan outweighs a session")
+
+    // Your own word comes first.
+    var always = MeetingContext(habits: habits)
+    always.habits.remembered[MeetingHabits.titleKey(review.title)] = .pad
+    equal(Planner.meetingActivity(for: review, rules: rules, context: always)?.source, .remembered,
+          "\"Always walk\" beats an exclude rule")
+    always.habits.remembered[MeetingHabits.titleKey(oneOnOne.title)] = .sitting
+    check(Planner.meetingActivity(for: oneOnOne, rules: rules, context: always) == nil,
+          "\"Always sit\" removes the suggestion")
+    equal(Planner.meetingActivity(for: oneOnOne, rules: rules, choices: ["d": .pad],
+                                  context: always)?.source, .choice,
+          "a choice for today beats \"Always\"")
+
+    // The shape of a meeting speaks once it has three of them.
+    let shapes = (0..<3).map { meeting("o\($0)", "1:1 number \($0)", 10 + $0, on: lastWeek) }
+    let shapeWalks = shapes.map { e in
+        BreakEvent(dayKey: lastWeek, exerciseID: "standing-block", kind: .standingBlock,
+                   plannedAt: e.start, startedAt: e.start, endedAt: e.end, outcome: .done,
+                   minutes: 30, sourceEventID: e.id)
+    }
+    let shapeHabits = MeetingHabits.learn(breaks: shapeWalks, snapshots: [lastWeek: shapes],
+                                          now: at(key, 9), calendar: cal)
+    equal(Planner.meetingActivity(for: meeting("n", "Intro with Alex", 13), rules: rules,
+                                  context: MeetingContext(habits: shapeHabits))?.source,
+          .usual(.oneOnOne, 3), "a new 1:1 follows what you do in other 1:1s")
+
+    // The plan shows it.
+    let plan = Planner.plan(events: [oneOnOne, group], date: day(key), settings: baseSettings(),
+                            meetings: context, calendar: cal)!
+    equal(plan.standingSuggestions.map(\.event.id), ["d", "g"], "both calls are on your feet")
+    equal(plan.timeline.first { $0.eventID == "d" }?.chip, "Walking pad", "the 1:1 row says walking pad")
+    check(plan.timeline.first { $0.eventID == "d" }?.detail.contains("chance to walk") == true,
+          "and why", plan.timeline.first { $0.eventID == "d" }?.detail ?? "")
+
+    // A walk right after a walking call is one walk too many.
+    var walkDay = makeDay(key)
+    walkDay.standingMinutes = 85
+    walkDay.nextBreakDue = at(key, 12, 50)
+    let morning = Planner.plan(events: [oneOnOne, meeting("x", "Planning", 14, minutes: 30)],
+                               date: day(key), settings: baseSettings(), meetings: context,
+                               calendar: cal)!
+    let outlook = MovedOutlook(done: 85, target: 120,
+                               callsAhead: MovedOutlook.callsAhead(in: morning, now: at(key, 11)),
+                               pace: 0.3)
+    equal(outlook.callsAhead, 75, "calls ahead count the walking and standing ones")
+    check(outlook.coveredByCalls, "and they close the moved goal")
+    check(BreakEngine.heldBack(day: walkDay, settings: baseSettings(), health: HealthSnapshot(),
+                               history: .none, outlook: outlook).contains("walking-pad"),
+          "so the walking pad is held back as a break")
+    let afterWalk = BreakEngine.decide(now: at(key, 12, 50), day: walkDay, settings: baseSettings(),
+                                       plan: morning, health: HealthSnapshot(), media: .clear,
+                                       activeBreak: false, calendar: cal)
+    check(afterWalk.exercise.map { $0.kind != .walkingPad && $0.kind != .standingBlock } ?? false,
+          "the break after the walking 1:1 is not another walk",
+          "\(afterWalk.exercise?.id ?? "nil")")
+
+    // The forecast made in the morning counts the walking calls before each
+    // slot, so it does not plan a walk after them either.
+    var morningDay = makeDay(key)
+    morningDay.standingMinutes = 60
+    let lateCall = meeting("late", "Quentin / Gunther", 15, minutes: 45)
+    let forecastPlan = Planner.plan(events: [oneOnOne, lateCall], date: day(key),
+                                    settings: baseSettings(), meetings: context, calendar: cal)!
+    let morningPicks = BreakForecast.picks(plan: forecastPlan, day: morningDay, settings: baseSettings(),
+                                           events: [], health: HealthSnapshot(),
+                                           now: at(key, 9), calendar: cal)
+    let afterCalls = BreakForecast.slots(in: forecastPlan).filter { $0.start >= at(key, 15, 45) }
+    check(!afterCalls.isEmpty && afterCalls.allSatisfy { morningPicks[$0.id]?.exercise.kind != .walkingPad },
+          "no walk is forecast once the walking calls close the goal")
+}
+
+// MARK: - Break lengths
+
+do {
+    let key = "2026-11-27"
+    var wide = baseSettings()
+    var widened = ExerciseCustomization()
+    widened.minutesLow = 3
+    widened.minutesHigh = 30
+    wide.exerciseCustomizations["mat-mobility"] = widened
+    let mat = ExerciseLibrary.available(settings: wide).first { $0.id == "mat-mobility" }!
+    equal(mat.minutes(for: 120), 30, "the old length filled the gap up to the range's end")
+    equal(mat.suggestedMinutes(room: 120), 5, "a widened range suggests the library's own length")
+    equal(mat.suggestedMinutes(room: 120, typical: 8), 8, "or what you usually do")
+    equal(mat.suggestedMinutes(room: 4, typical: 8), 4, "and never more than the gap")
+    equal(mat.suggestedMinutes(room: 120, typical: 2), 3, "and never less than the range")
+    equal(mat.lengthOptions(room: 12), [3, 5, 10, 12], "length options run from the low end to the room")
+
+    func done(_ id: String, _ kind: BreakKind, _ minutes: Int, _ hour: Int,
+              source: String? = nil) -> BreakEvent {
+        BreakEvent(dayKey: key, exerciseID: id, kind: kind, plannedAt: at(key, hour),
+                   startedAt: at(key, hour), endedAt: at(key, hour, minutes), outcome: .done,
+                   minutes: minutes, sourceEventID: source)
+    }
+    let durations = ExerciseDurations.learn(
+        breaks: [done("mat-mobility", .matMobility, 6, 9), done("mat-mobility", .matMobility, 8, 11),
+                 done("mat-mobility", .matMobility, 7, 13), done("walking-pad", .walkingPad, 59, 10, source: "call"),
+                 done("breathing-box", .boxBreathing, 2, 12)],
+        now: at(key, 18), calendar: cal)
+    equal(durations.typical["mat-mobility"], 7, "the usual length is the median of recent sessions")
+    check(durations.typical["walking-pad"] == nil, "a session run through a call says nothing about breaks")
+    check(durations.typical["breathing-box"] == nil, "one session is not a habit")
+    let alongside = ExerciseDurations.learn(
+        breaks: [done("walking-pad", .walkingPad, 59, 10), done("walking-pad", .walkingPad, 55, 14),
+                 done("walking-pad", .walkingPad, 15, 16)],
+        snapshots: [key: [CalendarEvent(id: "ama", title: "AMA", start: at(key, 10), end: at(key, 11)),
+                          CalendarEvent(id: "sync", title: "Sync", start: at(key, 14), end: at(key, 15))]],
+        now: at(key, 18), calendar: cal)
+    check(alongside.typical["walking-pad"] == nil,
+          "a walk that ran alongside a calendar block is not a break length either")
+
+    // A pin can carry its own length.
+    let pinned = BreakEngine.chooseExercise(
+        now: at(key, 14), day: makeDay(key), settings: wide, health: HealthSnapshot(),
+        gapMinutes: 60, lunchDue: false,
+        pinned: BreakPin(dayKey: key, start: at(key, 14), until: at(key, 15),
+                         exerciseID: "mat-mobility", minutes: 12))
+    equal(pinned.minutes, 12, "a pinned length is the break's length")
+    let plain = BreakEngine.chooseExercise(now: at(key, 14), day: makeDay(key), settings: wide,
+                                           health: HealthSnapshot(), gapMinutes: 60, lunchDue: false)
+    check(plain.minutes.map { $0 <= 5 } ?? false, "an ordinary pick is a short one",
+          "\(plain.exercise?.id ?? "") \(plain.minutes ?? -1)")
+    let oldPin = try! JSONDecoder().decode(BreakPin.self, from: Data(
+        #"{"id":"pin-1","dayKey":"2026-11-27","start":0,"until":600,"exerciseID":"squats-10"}"#.utf8))
+    check(oldPin.minutes == nil, "a pin saved before lengths still reads")
+
+    // What you do often wins a tie in the rotation.
+    var favored = BreakHabits()
+    favored.exercises["grips-sets"] = .init(taken: 9)
+    equal(favored.favor("grips-sets"), 2, "nine sessions in four weeks is a favourite")
+    var mixed = BreakHabits()
+    mixed.exercises["grips-sets"] = .init(taken: 9, declined: 9)
+    equal(mixed.favor("grips-sets"), 0, "not when it is turned down as often")
+
+    // "Always" choices survive a save.
+    var saved = AppState()
+    saved.meetingChoices["gunther denis"] = .pad
+    let reread = try! JSONDecoder().decode(AppState.self, from: JSONEncoder().encode(saved))
+    equal(reread.meetingChoices["gunther denis"], .pad, "\"Always\" choices are kept")
+    var moveOff = AppSettings()
+    moveOff.moveDuringCalls = false
+    let rereadSettings = try! JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(moveOff))
+    check(!rereadSettings.moveDuringCalls, "the setting is kept")
+    check(try! JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8)).moveDuringCalls,
+          "and is on for settings saved before it existed")
 }
 
 // MARK: - Result

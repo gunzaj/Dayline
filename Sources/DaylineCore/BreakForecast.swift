@@ -9,6 +9,8 @@ public struct SlotForecast: Hashable, Sendable {
         case plan(String)
         /// An activity that is behind its target, with the sentence for it.
         case target(String)
+        /// A standing or walking block, because those minutes are behind.
+        case behind
         /// A gentle pick for a low-energy day.
         case gentle
         /// The ordinary rotation.
@@ -26,6 +28,7 @@ public struct SlotForecast: Hashable, Sendable {
         case .pinned: return "Your pick"
         case .plan(let why): return why.isEmpty ? "From today's AI plan" : why
         case .target(let sentence): return sentence
+        case .behind: return "Standing and walking are behind, and the calls ahead will not close it"
         case .gentle: return "Likely pick · gentle, because energy is low"
         case .rotation: return "Likely pick · changes with stress, energy and what you skip"
         }
@@ -55,6 +58,7 @@ public enum BreakForecast {
                              habits: BreakHabits = .none, breakPlan: BreakPlan? = nil,
                              pins: [BreakPin] = [], skips: [BreakSkip] = [],
                              offDays: Set<String> = [],
+                             durations: ExerciseDurations = .none,
                              now: Date, calendar: Calendar = .current) -> [String: SlotForecast] {
         let key = DayKey.make(plan.workStart, calendar: calendar)
         if let day, day.end != nil || day.isOff { return [:] }
@@ -83,22 +87,36 @@ public enum BreakForecast {
                                                    events: simEvents.filter { week.contains($0.dayKey) },
                                                    now: at, settings: settings, offDays: offDays,
                                                    calendar: calendar)
-            let held = BreakEngine.heldBack(day: simDay, settings: settings, health: slotHealth,
-                                            history: history, targets: targets)
+            // The calls on your feet between now and this slot are counted
+            // as taken, so the slot after a walking call does not ask for
+            // the walk again.
+            var slotDay = simDay
+            slotDay.standingMinutes += plan.standingSuggestions
+                .filter { $0.event.end > now && $0.event.start < at }
+                .reduce(0) { $0 + TimeRange.minutesBetween(max($1.event.start, now), min($1.event.end, at)) }
+            let outlook = MovedOutlook(done: slotDay.standingMinutes,
+                                       target: slotDay.targets.standingMinutes,
+                                       callsAhead: MovedOutlook.callsAhead(in: plan, now: at),
+                                       pace: ActivityTargets.dayPace(now: at, settings: settings,
+                                                                     calendar: calendar))
+            let held = BreakEngine.heldBack(day: slotDay, settings: settings, health: slotHealth,
+                                            history: history, targets: targets, outlook: outlook)
             let preference = BreakPlanBuilder.item(for: at, plan: simPlan, gaps: plan.freeGaps,
                                                    settings: settings, now: now, excluding: held)
             let pin = freePins.first { $0.start == slot.start } ?? BreakPin.current(freePins, at: at)
-            let choice = BreakEngine.chooseExercise(now: at, day: simDay, settings: settings,
+            let choice = BreakEngine.chooseExercise(now: at, day: slotDay, settings: settings,
                                                     health: slotHealth, gapMinutes: room,
                                                     lunchDue: false, planPreference: preference,
                                                     habits: habits, history: history,
-                                                    targets: targets, pinned: pin)
+                                                    targets: targets, pinned: pin,
+                                                    outlook: outlook, durations: durations)
             guard let exercise = choice.exercise else { continue }
-            let minutes = exercise.minutes(for: room)
+            let minutes = choice.minutes ?? durations.minutes(for: exercise, room: room)
             let source: SlotForecast.Source
             switch choice.reason {
             case .pinned: source = .pinned
             case .activityTarget(let sentence): source = .target(sentence)
+            case .standingBehind: source = choice.planItem.map { .plan($0.why) } ?? .behind
             case .lowEnergy, .lowSleep: source = choice.planItem.map { .plan($0.why) } ?? .gentle
             default: source = choice.planItem.map { .plan($0.why) } ?? .rotation
             }

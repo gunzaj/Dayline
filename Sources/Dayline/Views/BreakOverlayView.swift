@@ -157,7 +157,7 @@ struct BreakOverlayView: View {
 
     private var breakLength: String {
         guard let exercise = model.decision.exercise else { return "2 min" }
-        return "\(exercise.minutes(for: model.decision.gapMinutes ?? 60)) min"
+        return "\(model.suggestedMinutes(for: exercise)) min"
     }
 }
 

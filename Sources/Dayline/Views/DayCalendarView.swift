@@ -16,7 +16,7 @@ extension AppModel {
         var due: (at: Date, title: String, minutes: Int)?
         if decision.isDue, session == nil, let exercise = decision.exercise {
             due = (at: decision.dueAt ?? now, title: exercise.name,
-                   minutes: exercise.minutes(for: decision.gapMinutes ?? 60))
+                   minutes: suggestedMinutes(for: exercise))
         }
         var items = DayCalendar.items(plan: todayPlan, events: state.breaks(on: todayKey()),
                                       forecast: breakForecast, skips: activeBreakSkips,
@@ -50,7 +50,7 @@ extension AppModel {
         let decision = self.decision
         var parts: [String] = []
         if let exercise = decision.exercise {
-            let minutes = exercise.minutes(for: decision.gapMinutes ?? 60)
+            let minutes = suggestedMinutes(for: exercise)
             let kind = (decision.kind?.title ?? "Movement").lowercased()
             parts.append("\(minutes) min, \(kind).")
         }
@@ -86,58 +86,102 @@ extension AppModel {
 @MainActor
 enum PlanMenus {
 
-    /// A planned break, or the one that is due.
+    /// A planned break, or the one that is due: what it is, how long, when,
+    /// or not at all.
     @ViewBuilder
     static func breakItems(model: AppModel, slot: PlanItem?, isDue: Bool) -> some View {
         let pinned = slot.flatMap { slot in
             model.state.breakPins(on: model.todayKey()).first { $0.start == slot.start }
         }
-        let pick = slot.flatMap { model.breakForecast[$0.id] }
+        let pick = slot.flatMap { model.slotPick($0) }
         let options = slot.map {
             BreakForecast.options(for: $0, settings: model.settings, now: model.now)
         } ?? []
-        Menu("Change Exercise") {
+        Menu("Activity") {
             if let slot {
                 ForEach(options) { exercise in
-                    Toggle("\(exercise.name) · \(exercise.minutes(for: BreakForecast.room(in: slot, now: model.now))) min",
+                    Toggle("\(exercise.name) · \(model.exerciseDurations.minutes(for: exercise, room: BreakForecast.room(in: slot, now: model.now))) min",
                            isOn: Binding(
                             get: { pinned?.exerciseID == exercise.id },
                             set: { _ in model.setBreakPin(exerciseID: exercise.id, slot: slot) }))
                 }
-                if pinned != nil {
-                    Divider()
-                    Button("Let Dayline Choose") { model.setBreakPin(exerciseID: nil, slot: slot) }
-                }
             }
         }
         .disabled(slot == nil || options.isEmpty)
+        Menu("Length") {
+            if let slot, let pick {
+                ForEach(model.lengthOptions(for: pick.exercise, slot: slot), id: \.self) { minutes in
+                    Toggle("\(minutes) min", isOn: Binding(
+                        get: { pick.minutes == minutes },
+                        set: { _ in model.setBreakPin(exerciseID: pick.exercise.id, slot: slot,
+                                                      minutes: minutes) }))
+                }
+            }
+        }
+        .disabled(slot == nil || pick == nil)
         if let slot, pinned != nil {
-            Button("Unpin This Break") { model.setBreakPin(exerciseID: nil, slot: slot) }
+            Button("Let Dayline Choose") { model.setBreakPin(exerciseID: nil, slot: slot) }
         } else {
-            Button("Pin This Break") {
-                if let slot, let pick { model.setBreakPin(exerciseID: pick.exercise.id, slot: slot) }
+            Button("Keep This Pick") {
+                if let slot, let pick {
+                    model.setBreakPin(exerciseID: pick.exercise.id, slot: slot, minutes: pick.minutes)
+                }
             }
             .disabled(slot == nil || pick == nil)
         }
+        Divider()
         // The due break is skipped as before, and the next prompt moves on
         // from now. A break still ahead is dropped where it stands, and the
         // reason is asked in the same gesture.
         if isDue {
+            Button("Start Now") { model.startBreakNow() }
+                .disabled(!model.decision.isDue || model.session != nil)
             Button("Skip This Break") { model.skipBreak(reason: .busy) }
                 .disabled(!model.decision.isDue)
         } else {
-            Menu("Skip This Break") {
-                ForEach(SkipReason.offered) { reason in
-                    Button(reason.label) {
-                        if let slot { model.skipPlannedBreak(slot, reason: reason) }
+            Button("Start Now") {
+                if let slot { model.startSlotNow(slot) }
+            }
+            .disabled(slot == nil || pick == nil || model.session != nil
+                      || model.today?.start == nil || model.today?.end != nil)
+            moveItems(model: model, slot: slot)
+            if let slot, BreakAddition.isAdded(slot) {
+                Button("Remove This Break") { model.removeAddedBreak(slot) }
+                    .disabled(slot.start <= model.now)
+            } else {
+                Menu("Skip This Break") {
+                    ForEach(SkipReason.offered) { reason in
+                        Button(reason.label) {
+                            if let slot { model.skipPlannedBreak(slot, reason: reason) }
+                        }
                     }
                 }
+                .disabled(slot.map { !model.canSkipAhead($0) } ?? true)
             }
-            .disabled(slot.map { !model.canSkipAhead($0) } ?? true)
-            moveItems(model: model, slot: slot)
         }
         Divider()
         Button("Open in Plan") { model.openPlan() }
+    }
+
+    /// Add Break: a quarter hour in today's free time, then what to do, or
+    /// leave it to Dayline.
+    @ViewBuilder
+    static func addBreakItems(model: AppModel) -> some View {
+        let times = model.addBreakTimes
+        ForEach(times, id: \.self) { time in
+            Menu(Fmt.time.string(from: time)) {
+                Button("Let Dayline Choose") { model.addBreak(at: time) }
+                Divider()
+                ForEach(model.addBreakOptions(at: time), id: \.exercise.id) { option in
+                    Button("\(option.exercise.name) · \(option.minutes) min") {
+                        model.addBreak(at: time, exerciseID: option.exercise.id)
+                    }
+                }
+            }
+        }
+        if times.isEmpty {
+            Text("No free time left today")
+        }
     }
 
     /// Move To a free time today, and Move Back. Also the keyboard and
@@ -213,10 +257,30 @@ enum PlanMenus {
         }
         if override != nil {
             Divider()
-            Button("Use My Rules (\(ruled?.title ?? "Sitting"))") {
+            Button("Let Dayline Choose (\(ruled?.title ?? "Sitting"))") {
                 model.setStandingChoice(nil, eventID: eventID)
             }
             .disabled(!editable)
+        }
+        Divider()
+        alwaysChoices(model: model, eventID: eventID)
+    }
+
+    /// The standing answer for every meeting with this title. Dayline learns
+    /// it from what you do anyway; this makes it firm.
+    @ViewBuilder
+    static func alwaysChoices(model: AppModel, eventID: String) -> some View {
+        let remembered = model.rememberedMeetingChoice(eventID: eventID)
+        Menu("Always for This Meeting") {
+            ForEach(StandingChoice.allCases) { choice in
+                Toggle(choice.alwaysTitle, isOn: Binding(
+                    get: { remembered == choice },
+                    set: { _ in model.rememberMeetingChoice(choice, eventID: eventID) }))
+            }
+            if remembered != nil {
+                Divider()
+                Button("Learn From What I Do") { model.rememberMeetingChoice(nil, eventID: eventID) }
+            }
         }
     }
 
@@ -251,6 +315,14 @@ enum PlanMenus {
 }
 
 extension StandingChoice {
+    var alwaysTitle: String {
+        switch self {
+        case .desk: return "Always Stand"
+        case .pad: return "Always Walk"
+        case .sitting: return "Always Sit"
+        }
+    }
+
     /// The choice as a menu item, in Title Case.
     var menuTitle: String {
         switch self {

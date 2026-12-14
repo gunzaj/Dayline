@@ -131,18 +131,22 @@ public struct BreakMove: Codable, Identifiable, Hashable, Sendable {
 
         if !moved.isEmpty {
             timeline.sort { $0.start < $1.start }
-            // Each slot holds until the next one starts, or its free time ends,
-            // as the planner sets it.
-            let slotIndexes = timeline.indices.filter { timeline[$0].kind == .breakOpportunity }
-            for (position, index) in slotIndexes.enumerated() {
-                let gapEnd = timeline[index].gapEnd ?? timeline[index].end
-                let next = position + 1 < slotIndexes.count ? timeline[slotIndexes[position + 1]].start : gapEnd
-                timeline[index].until = min(next, gapEnd)
-            }
+            settleUntil(&timeline)
         }
         var result = plan
         result.timeline = timeline
         return Applied(plan: result, moved: moved, released: released, lapsed: lapsed)
+    }
+
+    /// Each slot holds until the next one starts, or its free time ends, as
+    /// the planner sets it. The timeline must be in order.
+    static func settleUntil(_ timeline: inout [PlanItem]) {
+        let slotIndexes = timeline.indices.filter { timeline[$0].kind == .breakOpportunity }
+        for (position, index) in slotIndexes.enumerated() {
+            let gapEnd = timeline[index].gapEnd ?? timeline[index].end
+            let next = position + 1 < slotIndexes.count ? timeline[slotIndexes[position + 1]].start : gapEnd
+            timeline[index].until = min(next, gapEnd)
+        }
     }
 
     // MARK: Where a break may go

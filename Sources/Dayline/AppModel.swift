@@ -167,6 +167,8 @@ final class AppModel: ObservableObject {
     private var cachedAppliedGeneration = -1
     private var cachedAppliedMoves: [BreakMove] = []
     private var cachedAppliedAfterNow = false
+    private var cachedAppliedAdditions: [BreakAddition] = []
+    private var cachedAdded: BreakAddition.Applied?
     private var cachedForecast: [String: SlotForecast]?
     private var cachedForecastKey: String?
     private var cachedStreaks: [Streak]?
@@ -178,6 +180,11 @@ final class AppModel: ObservableObject {
     private var journalDayKeysCache: [String] = []
     private var cachedHabits: BreakHabits?
     private var cachedHabitsKey: String?
+    private var cachedMeetingContext: MeetingContext?
+    private var cachedMeetingContextKey: String?
+    private var cachedDurations: ExerciseDurations?
+    private var cachedDurationsKey: String?
+    private var cachedPlanMeetings: MeetingContext?
     private var cachedEffects: BreakEffectReport?
     private var cachedFindings: [Finding]?
     private var learningCacheKey: String?
@@ -192,7 +199,8 @@ final class AppModel: ObservableObject {
         self.state = loaded
         let today = loaded.day(DayKey.make(Date()))
         let plan = AppModel.plan(for: Date(), events: loaded.events(on: DayKey.make(Date())),
-                                 settings: loaded.settings, choices: loaded.standingChoices)
+                                 settings: loaded.settings, choices: loaded.standingChoices,
+                                 meetings: AppModel.meetingContext(state: loaded, now: Date()))
         self.decision = BreakEngine.decide(now: Date(), day: today, settings: loaded.settings,
                                           plan: plan, health: HealthSnapshot(), media: .clear,
                                           activeBreak: false)
@@ -329,8 +337,20 @@ final class AppModel: ObservableObject {
     }
 
     private static func plan(for date: Date, events: [CalendarEvent], settings: AppSettings,
-                             choices: [String: StandingChoice]) -> DayPlan? {
-        Planner.plan(events: events, date: date, settings: settings, standingChoices: choices)
+                             choices: [String: StandingChoice],
+                             meetings: MeetingContext?) -> DayPlan? {
+        Planner.plan(events: events, date: date, settings: settings, standingChoices: choices,
+                     meetings: meetings)
+    }
+
+    /// What earlier meetings say about where each one is taken, with the
+    /// settings that decide what is suggested by default.
+    static func meetingContext(state: AppState, now: Date) -> MeetingContext {
+        let habits = MeetingHabits.learn(breaks: state.breaks, snapshots: state.calendarSnapshots,
+                                         overrides: state.standingOverrides,
+                                         dismissed: Set(state.dismissedStandingEventIDs),
+                                         remembered: state.meetingChoices, now: now)
+        return MeetingContext(settings: state.settings, habits: habits)
     }
 
     func todayKey() -> String { DayKey.make(now) }
@@ -364,24 +384,38 @@ final class AppModel: ObservableObject {
     /// times breaks reads this one; with no moves it is the planner's.
     var todayPlan: DayPlan? { appliedPlan?.plan }
 
-    /// The planner's plan with each moved break at its new time, and the
-    /// moves that a changed calendar released or let lapse.
+    /// The planner's plan with each moved break at its new time and each
+    /// added break in place, and the moves that a changed calendar released
+    /// or let lapse.
     var appliedPlan: BreakMove.Applied? {
         guard let base = basePlan else { return nil }
-        let moves = state.breakMoves(on: todayKey())
-        // A move whose time has passed is kept whatever lands on it later; the
-        // answer changes only when one of them passes.
-        let anyPassed = moves.contains { $0.to <= now }
+        let key = todayKey()
+        let moves = state.breakMoves(on: key)
+        let additions = state.breakAdditions(on: key)
+        // A move or an addition whose time has passed is kept whatever lands
+        // on it later; the answer changes only when one of them passes.
+        let anyPassed = moves.contains { $0.to <= now } || additions.contains { $0.start <= now }
         if let cachedApplied, cachedAppliedGeneration == planGeneration, cachedAppliedMoves == moves,
-           cachedAppliedAfterNow == anyPassed {
+           cachedAppliedAdditions == additions, cachedAppliedAfterNow == anyPassed {
             return cachedApplied
         }
-        let applied = BreakMove.apply(moves, to: base, now: now)
+        var applied = BreakMove.apply(moves, to: base, now: now)
+        let added = BreakAddition.apply(additions, to: applied.plan, now: now)
+        applied.plan = added.plan
         cachedApplied = applied
+        cachedAdded = added
         cachedAppliedGeneration = planGeneration
         cachedAppliedMoves = moves
+        cachedAppliedAdditions = additions
         cachedAppliedAfterNow = anyPassed
         return applied
+    }
+
+    /// The added breaks in today's plan, by slot id, and the ones that a
+    /// changed calendar released.
+    var addedBreaks: BreakAddition.Applied? {
+        _ = appliedPlan
+        return cachedAdded
     }
 
     /// The planner's plan for today, before any move.
@@ -389,24 +423,63 @@ final class AppModel: ObservableObject {
         let key = todayKey()
         let events = state.events(on: key)
         let choices = state.standingChoices
+        let meetings = meetingContext
         // `body` reads this many times per render and the tick fires every
         // 10 seconds; only replan when a real input changed.
         if let cachedPlan,
            cachedPlanKey == key,
            cachedPlanEvents == events,
            cachedPlanSettings == state.settings,
-           cachedPlanChoices == choices {
+           cachedPlanChoices == choices,
+           cachedPlanMeetings == meetings {
             return cachedPlan
         }
         let plan = Planner.plan(events: events, date: now, settings: state.settings,
-                                standingChoices: choices)
+                                standingChoices: choices, meetings: meetings)
         planGeneration += 1
         cachedPlan = plan
         cachedPlanKey = key
         cachedPlanEvents = events
         cachedPlanSettings = state.settings
         cachedPlanChoices = choices
+        cachedPlanMeetings = meetings
         return plan
+    }
+
+    /// Meeting habits are learned from the record; rebuild them only when a
+    /// session, a choice or a dismissal was added, or the day changed.
+    var meetingContext: MeetingContext {
+        let key = [todayKey(), "\(state.breaks.count)", "\(state.standingOverrides.hashValue)",
+                   "\(state.dismissedStandingEventIDs.count)", "\(state.meetingChoices.hashValue)",
+                   "\(state.calendarSnapshots.count)", "\(state.settings.moveDuringCalls)",
+                   "\(state.settings.isEquipmentEnabled(.standingDesk))",
+                   "\(state.settings.isEquipmentEnabled(.walkingPad))",
+                   "\(Int(now.timeIntervalSince1970) / 900)"].joined(separator: "|")
+        if let cachedMeetingContext, cachedMeetingContextKey == key { return cachedMeetingContext }
+        let context = AppModel.meetingContext(state: state, now: now)
+        cachedMeetingContext = context
+        cachedMeetingContextKey = key
+        return context
+    }
+
+    /// How long each exercise usually runs as a break.
+    var exerciseDurations: ExerciseDurations {
+        let key = "\(todayKey())|\(state.breaks.count)|\(state.calendarSnapshots.count)"
+        if let cachedDurations, cachedDurationsKey == key { return cachedDurations }
+        let learned = ExerciseDurations.learn(breaks: state.breaks, snapshots: state.calendarSnapshots,
+                                              now: now)
+        cachedDurations = learned
+        cachedDurationsKey = key
+        return learned
+    }
+
+    /// The length to suggest for this exercise right now: the due break's
+    /// own length when it is the same exercise, otherwise what you usually do.
+    func suggestedMinutes(for exercise: ExerciseDef, room: Int? = nil) -> Int {
+        if room == nil, decision.exercise?.id == exercise.id, let minutes = decision.minutes {
+            return minutes
+        }
+        return exerciseDurations.minutes(for: exercise, room: room ?? decision.gapMinutes ?? 60)
     }
 
     var todayMetrics: DayMetrics {
@@ -821,6 +894,7 @@ final class AppModel: ObservableObject {
         // `todayPlan` caches by day, events and settings. Planning again here
         // repeated the same work on every 10-second tick.
         dropReleasedBreakMoves()
+        dropReleasedBreakAdditions()
         let plan = todayPlan
         dropLapsedBreakSkips()
         var next = BreakEngine.decide(now: now, day: day, settings: state.settings, plan: plan,
@@ -831,6 +905,8 @@ final class AppModel: ObservableObject {
                                       pins: state.breakPins(on: key),
                                       skips: activeBreakSkips,
                                       moves: activeBreakMoves,
+                                      additions: activeBreakAdditions,
+                                      durations: exerciseDurations,
                                       health: health, media: media,
                                       activeBreak: session != nil || pendingConfirmation != nil,
                                       activeKind: session?.kind)
@@ -880,6 +956,8 @@ final class AppModel: ObservableObject {
         }
         decision.exercise = advice.exercise
         decision.kind = advice.exercise.kind
+        decision.minutes = exerciseDurations.minutes(for: advice.exercise,
+                                                     room: TimeRange.minutesBetween(now, gap.end))
         decision.isPinned = false
         decision.isPlanned = advice.isFromModel
         decision.planWhy = advice.why
@@ -1195,7 +1273,7 @@ extension AppModel {
         // The banner that offered this break has done its job.
         notifications.clearNotifications(prefix: "break-")
         notifications.clearNotifications(prefix: "lunch-")
-        let requested = max(1, minutes ?? exercise.minutes(for: decision.gapMinutes ?? 60))
+        let requested = max(1, minutes ?? suggestedMinutes(for: exercise))
         let endsAt = SessionTiming.end(start: now, requestedMinutes: requested, hardEnd: endAt)
         guard endsAt.timeIntervalSince(now) >= 60 else {
             toast = "Not enough time left for this block."
@@ -1301,10 +1379,48 @@ extension AppModel {
         recomputeDecision()
     }
 
-    /// What the standing rules alone say about one of today's meetings.
+    /// What Dayline suggests for one of today's meetings without a choice
+    /// for this occurrence: an "Always", what you usually do, the rules, the
+    /// default for its size.
     func standingRuleTarget(eventID: String) -> StandingTarget? {
+        automaticMeetingActivity(eventID: eventID)?.target
+    }
+
+    func automaticMeetingActivity(eventID: String) -> MeetingActivity? {
         guard let event = state.events(on: todayKey()).first(where: { $0.id == eventID }) else { return nil }
-        return Planner.standingSuggestion(for: event, rules: state.settings.standingRules)?.target
+        return Planner.meetingActivity(for: event, rules: state.settings.standingRules,
+                                       context: meetingContext)
+    }
+
+    /// The "Always" choice for meetings with this one's title, if any.
+    func rememberedMeetingChoice(eventID: String) -> StandingChoice? {
+        guard let event = state.events(on: todayKey()).first(where: { $0.id == eventID }) else { return nil }
+        return state.meetingChoices[MeetingHabits.titleKey(event.title)]
+    }
+
+    /// Makes a choice the standing answer for every meeting with this title,
+    /// today's included. `nil` forgets it and lets Dayline learn again.
+    func rememberMeetingChoice(_ choice: StandingChoice?, eventID: String) {
+        guard let event = state.events(on: todayKey()).first(where: { $0.id == eventID }) else { return }
+        let key = MeetingHabits.titleKey(event.title)
+        guard !key.isEmpty else { return }
+        state.meetingChoices[key] = choice
+        // Today's occurrence follows the new standing answer.
+        state.setStandingChoice(nil, for: eventID, at: now)
+        if choice == .sitting {
+            notifications.clearStandingNotification(eventID: eventID)
+        } else if choice != nil {
+            state.dismissedStandingEventIDs.removeAll { $0 == eventID }
+        }
+        cachedMeetingContext = nil
+        save()
+        switch choice {
+        case .some(.sitting): toast = "Always sitting for \(event.title)."
+        case .some(.desk): toast = "Always standing for \(event.title)."
+        case .some(.pad): toast = "Always walking for \(event.title)."
+        case .none: toast = "Dayline learns where you take \(event.title) again."
+        }
+        recomputeDecision()
     }
 
     /// Edits where one of today's meetings is taken. `nil` hands it back to
@@ -1342,7 +1458,9 @@ extension AppModel {
         let stressed = (health.stress ?? 0) >= state.settings.garmin.stressHigh
         let signature = [key, "\(Int(now.timeIntervalSince1970) / 60)", "\(state.breaks.count)",
                          "\(pins.hashValue)", "\(skips.hashValue)", "\(plan.timeline.count)",
-                         "\(state.breakMoves.hashValue)",
+                         "\(state.breakMoves.hashValue)", "\(state.breakAdditions.hashValue)",
+                         "\(plan.standingSuggestions.count)",
+                         "\(state.standingOverrides.hashValue)",
                          "\(health.bodyBattery ?? -1)", "\(health.sleepScore ?? -1)",
                          "\(stressed)", "\(session == nil)"].joined(separator: "|")
         if let cachedForecast, cachedForecastKey == signature { return cachedForecast }
@@ -1351,7 +1469,8 @@ extension AppModel {
                                         events: state.breaks.filter { $0.dayKey >= cutoff },
                                         health: health, habits: habits,
                                         breakPlan: state.breakPlans[key], pins: pins,
-                                        skips: skips, offDays: Set(state.offDays), now: now)
+                                        skips: skips, offDays: Set(state.offDays),
+                                        durations: exerciseDurations, now: now)
         cachedForecast = picks
         cachedForecastKey = signature
         return picks
@@ -1399,7 +1518,7 @@ extension AppModel {
     /// A slot can be skipped ahead while it has not started. Once it has, the
     /// break is due or about to be, and the ordinary skip applies.
     func canSkipAhead(_ slot: PlanItem) -> Bool {
-        guard slot.kind == .breakOpportunity, slot.start > now,
+        guard slot.kind == .breakOpportunity, slot.start > now, !BreakAddition.isAdded(slot),
               let day = today, day.start != nil, day.end == nil, !day.isOff else { return false }
         return breakSkip(for: slot) == nil
     }
@@ -1489,6 +1608,18 @@ extension AppModel {
             toast = "A break cannot go there."
             return
         }
+        if BreakAddition.isAdded(slot) {
+            let key = todayKey()
+            state.moveAddedBreak(dayKey: key, from: slot.start, to: date)
+            if let plan = todayPlan {
+                state.refreshPinWindows(dayKey: key, slots: BreakForecast.slots(in: plan))
+            }
+            cachedForecast = nil
+            save()
+            recomputeDecision()
+            toast = "The break is now at \(Fmt.time.string(from: date))."
+            return
+        }
         let current = breakMove(for: slot)
         applyMove(slot, from: current?.from ?? slot.start,
                   fromUntil: current?.fromUntil ?? slot.until ?? slot.gapEnd ?? slot.end, to: date)
@@ -1538,9 +1669,92 @@ extension AppModel {
 
     func dismissBreakMoveNotice() { breakMoveNotice = nil }
 
+    // MARK: Adding a break
+
+    /// Today's added breaks in the plan, marked when their break has already
+    /// come due.
+    var activeBreakAdditions: [BreakAddition] {
+        guard let added = addedBreaks else { return [] }
+        return BreakAddition.marked(added.added.values.sorted { $0.start < $1.start },
+                                    events: state.breaks(on: todayKey()))
+    }
+
+    /// Whether a break can be added: only while the day is running.
+    var canAddBreak: Bool {
+        guard let day = today, day.start != nil, day.end == nil, !day.isOff else { return false }
+        return todayPlan != nil
+    }
+
+    /// The times Add Break offers: quarter hours in free time, soonest first.
+    var addBreakTimes: [Date] {
+        guard canAddBreak, let plan = todayPlan else { return [] }
+        return BreakAddition.menuTimes(in: plan, now: now)
+    }
+
+    /// The activities Add Break offers at `date`, with their usual length.
+    func addBreakOptions(at date: Date) -> [(exercise: ExerciseDef, minutes: Int)] {
+        guard let plan = todayPlan else { return [] }
+        let gapEnd = plan.freeGaps.first { $0.contains(date) }?.end ?? date.adding(minutes: 30)
+        let probe = PlanItem(kind: .breakOpportunity, start: date, end: date.adding(minutes: 5),
+                             title: "", gapEnd: gapEnd, until: gapEnd)
+        let room = BreakForecast.room(in: probe, now: now)
+        return BreakForecast.options(for: probe, settings: state.settings, now: now).map {
+            ($0, exerciseDurations.minutes(for: $0, room: room))
+        }
+    }
+
+    /// Adds a break at `date`. With an exercise it is pinned; without one,
+    /// Dayline picks when it comes due.
+    func addBreak(at date: Date, exerciseID: String? = nil) {
+        guard canAddBreak, addBreakTimes.contains(date) else {
+            toast = "A break cannot go there."
+            return
+        }
+        let exercise = exerciseID.flatMap { id in
+            ExerciseLibrary.available(settings: state.settings).first { $0.id == id }
+        }
+        let key = todayKey()
+        state.addBreak(dayKey: key, start: date, until: date.adding(minutes: BreakMove.lengthMinutes),
+                       exerciseID: exercise?.id)
+        if let plan = todayPlan {
+            state.refreshPinWindows(dayKey: key, slots: BreakForecast.slots(in: plan))
+        }
+        cachedForecast = nil
+        save()
+        recomputeDecision()
+        let time = Fmt.time.string(from: date)
+        toast = exercise.map { "\($0.displayTitle) added at \(time)." } ?? "Break added at \(time)."
+    }
+
+    /// Takes an added break out of today's plan.
+    func removeAddedBreak(_ slot: PlanItem) {
+        guard BreakAddition.isAdded(slot) else { return }
+        state.removeAddedBreak(dayKey: todayKey(), start: slot.start)
+        cachedForecast = nil
+        save()
+        recomputeDecision()
+        toast = "The \(Fmt.time.string(from: slot.start)) break is removed."
+    }
+
+    /// An added break whose time a meeting or lunch now takes is dropped.
+    private func dropReleasedBreakAdditions() {
+        guard let added = addedBreaks, !added.released.isEmpty else { return }
+        let key = todayKey()
+        for addition in added.released {
+            state.removeAddedBreak(dayKey: key, start: addition.start)
+        }
+        if let addition = added.released.max(by: { $0.start < $1.start }) {
+            breakMoveNotice = BreakMoveNotice(
+                dayKey: key,
+                text: "Your \(Fmt.time.string(from: addition.start)) break is gone: that time is now taken.")
+        }
+        cachedForecast = nil
+        save()
+    }
+
     /// Pins an exercise to one break slot in today's plan. `nil` hands the
     /// slot back to the engine.
-    func setBreakPin(exerciseID: String?, slot: PlanItem) {
+    func setBreakPin(exerciseID: String?, slot: PlanItem, minutes: Int? = nil) {
         guard slot.kind == .breakOpportunity else { return }
         let exercise = exerciseID.flatMap { id in
             ExerciseLibrary.available(settings: state.settings).first { $0.id == id }
@@ -1550,12 +1764,71 @@ extension AppModel {
             return
         }
         state.setBreakPin(exerciseID: exercise?.id, dayKey: todayKey(), start: slot.start,
-                          until: slot.until ?? slot.gapEnd ?? slot.end)
+                          until: slot.until ?? slot.gapEnd ?? slot.end, minutes: minutes)
         cachedForecast = nil
         save()
         let time = Fmt.time.string(from: slot.start)
-        toast = exercise.map { "\($0.displayTitle) for the \(time) break." }
+        toast = exercise.map { "\($0.displayTitle)\(minutes.map { ", \($0) min," } ?? "") for the \(time) break." }
             ?? "Dayline chooses the \(time) break."
+        recomputeDecision()
+    }
+
+    /// The pick for a slot: the pin when there is one, else the forecast.
+    func slotPick(_ slot: PlanItem) -> (exercise: ExerciseDef, minutes: Int, pinned: Bool)? {
+        let room = BreakForecast.room(in: slot, now: now)
+        if let pin = state.breakPins(on: todayKey()).first(where: { $0.start == slot.start }),
+           let exercise = ExerciseLibrary.available(settings: state.settings)
+            .first(where: { $0.id == pin.exerciseID }) {
+            return (exercise, pin.minutes ?? exerciseDurations.minutes(for: exercise, room: room), true)
+        }
+        guard let pick = breakForecast[slot.id] else { return nil }
+        return (pick.exercise, pick.minutes, false)
+    }
+
+    /// Lengths worth offering for an exercise in a slot.
+    func lengthOptions(for exercise: ExerciseDef, slot: PlanItem) -> [Int] {
+        exercise.lengthOptions(room: BreakForecast.room(in: slot, now: now),
+                               typical: exerciseDurations.typical[exercise.id])
+    }
+
+    /// Starts a planned break now instead of waiting for its time.
+    func startSlotNow(_ slot: PlanItem) {
+        guard let pick = slotPick(slot) else { return }
+        state.setBreakPin(exerciseID: nil, dayKey: todayKey(), start: slot.start,
+                          until: slot.until ?? slot.gapEnd ?? slot.end)
+        startActivity(id: pick.exercise.id, minutes: pick.minutes)
+    }
+
+    /// True when today's plan carries any hand edit: a pin, a skipped, moved
+    /// or added break, or a meeting moved between desk, pad and chair.
+    var hasPlanChanges: Bool {
+        let key = todayKey()
+        let events = Set(state.events(on: key).map(\.id))
+        return !state.breakPins(on: key).isEmpty
+            || !activeBreakSkips.filter({ $0.until > now }).isEmpty
+            || !state.breakMoves(on: key).isEmpty
+            || state.breakAdditions(on: key).contains { $0.start > now }
+            || state.standingOverrides.keys.contains { events.contains($0) }
+    }
+
+    /// Hands today back to Dayline: pins, skips still ahead, moves, added
+    /// breaks still ahead and today's meeting choices go. "Always" choices stay; they are settings.
+    func resetPlanChanges() {
+        let key = todayKey()
+        state.breakPins.removeAll { $0.dayKey == key }
+        for skip in activeBreakSkips where skip.until > now {
+            state.restorePlannedBreak(start: skip.start)
+        }
+        state.breakMoves.removeAll { $0.dayKey == key }
+        state.breakAdditions.removeAll { $0.dayKey == key && $0.start > now }
+        breakMoveNotice = nil
+        let events = Set(state.events(on: key).map(\.id))
+        for id in state.standingOverrides.keys where events.contains(id) {
+            state.setStandingChoice(nil, for: id, at: now)
+        }
+        cachedForecast = nil
+        save()
+        toast = "Today's plan is back to Dayline's suggestions."
         recomputeDecision()
     }
 
@@ -3953,7 +4226,11 @@ extension AppModel {
     private var heldBackExercises: Set<String> {
         guard let day = today else { return [] }
         return BreakEngine.heldBack(day: day, settings: state.settings, health: health,
-                                    history: exerciseHistory, targets: activityProgress)
+                                    history: exerciseHistory, targets: activityProgress,
+                                    outlook: MovedOutlook(done: day.standingMinutes,
+                                                          target: day.targets.standingMinutes,
+                                                          callsAhead: MovedOutlook.callsAhead(in: todayPlan, now: now),
+                                                          pace: ActivityTargets.dayPace(now: now, settings: state.settings)))
     }
 
     private func refreshLearningKey() {

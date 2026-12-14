@@ -147,6 +147,9 @@ public struct BreakDecision: Equatable, Sendable {
     public var isPinned: Bool = false
     /// Set when the break count moved the timing of the next break.
     public var paceNote: String?
+    /// How long the break is suggested to run: a pin's length, what you
+    /// usually do, or more when standing minutes are missing.
+    public var minutes: Int?
 
 }
 
@@ -309,6 +312,8 @@ public enum BreakEngine {
                               pins: [BreakPin] = [],
                               skips: [BreakSkip] = [],
                               moves: [BreakMove] = [],
+                              additions: [BreakAddition] = [],
+                              durations: ExerciseDurations = .none,
                               health: HealthSnapshot,
                               media: MediaState,
                               activeBreak: Bool,
@@ -535,12 +540,29 @@ public enum BreakEngine {
             dueAt = BreakSkip.deferred(due, skips: skips)
         }
 
+        // A break the user added comes due at its time when that is sooner
+        // than the next break would. A snooze is still the later word.
+        let snoozing = day.snoozedUntil.map { $0 > now } ?? false
+        if !lunchDue, !snoozing, let added = BreakAddition.next(additions, now: now) {
+            let expected = dueAt ?? now.adding(minutes: max(0, seatedInterval - day.seatedMinutes))
+            if added.start < expected {
+                dueAt = added.start
+                reason = .seated(day.seatedMinutes)
+            }
+        }
+
         // Preview the planned exercise so the card can name it and "Start
         // early" starts it. At due time the health rules get another look.
         // The plan steps past anything held back, so a walk planned in the
         // morning does not block the gap once the moved goal is met.
+        // The calls still ahead that are suggested standing or walking. When
+        // they close the moved-minutes goal, a break need not be a walk.
+        let outlook = MovedOutlook(done: day.standingMinutes, target: day.targets.standingMinutes,
+                                   callsAhead: MovedOutlook.callsAhead(in: plan, now: now),
+                                   pace: ActivityTargets.dayPace(now: now, settings: settings,
+                                                                 calendar: calendar))
         let held = heldBack(day: day, settings: settings, health: health, history: history,
-                            targets: targets)
+                            targets: targets, outlook: outlook)
         func preview(for date: Date) {
             if let pin = BreakPin.current(pins, at: date),
                let exercise = ExerciseLibrary.available(settings: settings)
@@ -548,6 +570,8 @@ public enum BreakEngine {
                 decision.exercise = exercise
                 decision.kind = exercise.kind
                 decision.isPinned = true
+                decision.minutes = pin.minutes
+                    ?? durations.minutes(for: exercise, room: gapMinutes)
                 return
             }
             guard let item = BreakPlanBuilder.item(for: date, plan: planInUse,
@@ -561,6 +585,7 @@ public enum BreakEngine {
             decision.isPlanned = true
             decision.planWhy = item.why
             decision.planItemID = item.id
+            decision.minutes = durations.minutes(for: exercise, room: gapMinutes)
         }
 
         guard let due = dueAt else {
@@ -631,8 +656,10 @@ public enum BreakEngine {
                                     gapMinutes: gapMinutes, lunchDue: lunchDue,
                                     planPreference: planPreference, habits: habits,
                                     history: history, targets: targets,
-                                    pinned: BreakPin.current(pins, at: now))
+                                    pinned: BreakPin.current(pins, at: now),
+                                    outlook: outlook, durations: durations)
         decision.exercise = choice.exercise
+        decision.minutes = choice.minutes
         decision.kind = choice.exercise?.kind
         decision.isPlanned = choice.planItem != nil
         decision.planWhy = choice.planItem?.why
@@ -669,6 +696,8 @@ public enum BreakEngine {
         public var microBreak: Bool
         /// Set only when the exercise came from the break plan.
         public var planItem: BreakPlanItem? = nil
+        /// The suggested length, inside the exercise's range and the gap.
+        public var minutes: Int? = nil
     }
 
     /// Exercises that are in the catalog but should not be offered right now:
@@ -679,7 +708,8 @@ public enum BreakEngine {
     /// offer after the moved goal is met, until that target is met too.
     public static func heldBack(day: WorkDay, settings: AppSettings, health: HealthSnapshot,
                                 history: ExerciseHistory,
-                                targets: [ActivityProgress] = []) -> Set<String> {
+                                targets: [ActivityProgress] = [],
+                                outlook: MovedOutlook? = nil) -> Set<String> {
         let candidates = ExerciseLibrary.available(settings: settings)
         let movedBlocks = candidates.filter { isMovedBlock($0, settings: settings) }
         let goalMet = day.standingMinutes >= day.targets.standingMinutes
@@ -692,7 +722,9 @@ public enum BreakEngine {
         }
         if saidMoved {
             held.formUnion(movedBlocks.map(\.id))
-        } else if goalMet {
+        } else if goalMet || outlook?.coveredByCalls == true {
+            // The calls still ahead will close the goal: a walk in the gap
+            // right after a walking call is one walk too many.
             let wanted = Set(targets.filter { !$0.isMet }.map(\.id))
             held.formUnion(movedBlocks.filter { !wanted.contains(ActivityTargets.key(for: $0)) }
                 .map(\.id))
@@ -747,7 +779,39 @@ public enum BreakEngine {
                                       habits: BreakHabits = .none,
                                       history: ExerciseHistory = .none,
                                       targets: [ActivityProgress] = [],
-                                      pinned: BreakPin? = nil) -> Choice {
+                                      pinned: BreakPin? = nil,
+                                      outlook: MovedOutlook? = nil,
+                                      durations: ExerciseDurations = .none) -> Choice {
+        var choice = pick(now: now, day: day, settings: settings, health: health,
+                          gapMinutes: gapMinutes, lunchDue: lunchDue,
+                          planPreference: planPreference, habits: habits, history: history,
+                          targets: targets, pinned: pinned, outlook: outlook)
+        if let exercise = choice.exercise {
+            let room = max(0, gapMinutes)
+            if choice.reason == .pinned, let minutes = pinned?.minutes {
+                choice.minutes = min(minutes, max(exercise.minutesLow, room))
+            } else if exercise.kind == .lunch {
+                choice.minutes = exercise.minutes(for: room)
+            } else {
+                // A walk or standing block chosen because minutes are missing
+                // asks for what is missing, inside its range.
+                let wanted = choice.reason == .standingBehind
+                    ? outlook.map { min($0.shortfall, MovedOutlook.longestCatchUp) } : nil
+                choice.minutes = durations.minutes(for: exercise, room: room, wanted: wanted)
+            }
+        }
+        return choice
+    }
+
+    static func pick(now: Date, day: WorkDay, settings: AppSettings,
+                     health: HealthSnapshot, gapMinutes: Int,
+                     lunchDue: Bool,
+                     planPreference: BreakPlanItem?,
+                     habits: BreakHabits,
+                     history: ExerciseHistory,
+                     targets: [ActivityProgress],
+                     pinned: BreakPin?,
+                     outlook: MovedOutlook?) -> Choice {
         // Habits only reorder the choices that are a matter of taste. Lunch,
         // stress and the standing target are decided by what was measured.
         let habits = settings.adaptToHabits ? habits : .none
@@ -784,7 +848,7 @@ public enum BreakEngine {
         let lowReason = lowEnergyReason(settings: settings, health: health)
         let seated = BreakReason.seated(day.seatedMinutes)
         let held = heldBack(day: day, settings: settings, health: health, history: history,
-                            targets: targets)
+                            targets: targets, outlook: outlook)
 
         // The plan's pick stands unless it is held back: a hard set on a
         // low-energy day, something turned down today, or a walk after the
@@ -796,12 +860,34 @@ public enum BreakEngine {
                           microBreak: gap < 5, planItem: planPreference)
         }
 
-        let behind = day.standingMinutes < day.targets.standingMinutes / 2 && day.seatedMinutes > 90
-        if lowReason == nil, behind, gap >= 30, settings.isEquipmentEnabled(.standingDesk),
-           let ex = candidates.first(where: {
-               $0.kind == .standingBlock && $0.minutesLow <= gap && !held.contains($0.id)
-           }) {
-            return Choice(exercise: ex, reason: .standingBehind, microBreak: false)
+        // Behind on standing and walking, with more to find than the calls
+        // ahead will give: a gap that holds a block gets one. The one you do
+        // more often goes first.
+        // An activity target that is behind and fits goes first: you asked
+        // for it. So does variety: never two blocks in a row.
+        let owedFits = targets.contains { progress in
+            progress.isBehind && candidates.contains {
+                ActivityTargets.key(for: $0) == progress.id && !ActivityTargets.hasOwnGoal($0.kind)
+                    && $0.kind != .lunch && $0.minutesLow <= gap && !held.contains($0.id)
+            }
+        }
+        let lastWasBlock = day.lastBreakKind.map {
+            $0 == .walkingPad || $0 == .standingBlock || $0 == .outdoorWalk
+        } ?? false
+        let behind = outlook?.isBehind
+            ?? (day.standingMinutes < day.targets.standingMinutes / 2 && day.seatedMinutes > 90)
+        if lowReason == nil, behind, !owedFits, !lastWasBlock, gap >= 15 {
+            let blocks = candidates.filter {
+                isMovedBlock($0, settings: settings) && $0.kind != .outdoorWalk
+                    && $0.minutesLow <= gap && !held.contains($0.id)
+                    && !habits.isAvoided($0.kind)
+            }
+            if let ex = blocks.max(by: {
+                (habits.favor($0.id), $0.kind == .walkingPad ? 1 : 0, $1.id)
+                    < (habits.favor($1.id), $1.kind == .walkingPad ? 1 : 0, $0.id)
+            }) {
+                return Choice(exercise: ex, reason: .standingBehind, microBreak: false)
+            }
         }
 
         // Everything that fits takes turns. The record decides first: what was
@@ -824,7 +910,9 @@ public enum BreakEngine {
                     pull,
                     habits.isAvoided(ex.kind) ? 1 : 0,
                     repeated,
-                    history.doneToday[ex.id] ?? 0,
+                    // What you do often wins a tie, never a second turn
+                    // before everything else has had one today.
+                    (history.doneToday[ex.id] ?? 0) * 3 - habits.favor(ex.id),
                     history.lastDone[ex.id].map { Int($0.timeIntervalSince1970) } ?? 0,
                     order.firstIndex(of: ex.kind) ?? order.count,
                     ex.minutesLow]

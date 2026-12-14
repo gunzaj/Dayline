@@ -202,7 +202,7 @@ struct StatusCardView: View {
 
     private var idleCard: some View {
         let decision = model.decision
-        let title = decision.exercise.map { "\($0.name), \($0.minutes(for: decision.gapMinutes ?? 60)) min" }
+        let title = decision.exercise.map { "\($0.name), \(model.suggestedMinutes(for: $0)) min" }
             ?? (decision.dueAt.map { "Break at \(Fmt.time.string(from: $0))" } ?? "No Break Planned")
         var detail = decision.why
         if let reason = decision.planWhy, !reason.isEmpty {

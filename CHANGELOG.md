@@ -2,6 +2,48 @@
 
 ## 1.2.4 — 2026-12-08
 
+### Every call is a chance to move
+
+- Each call now gets the walking pad or the standing desk, not only the ones a
+  rule matches. A 1:1 or a small call defaults to walking, a large meeting to
+  standing. Exclude rules still win.
+- Dayline learns from what you do. A walk or standing block that ran during a
+  meeting, a choice you made in the plan, or "Not this one" decides that
+  meeting next time. After three meetings of the same size, new ones of that
+  size follow too.
+- A meeting's menu has Always for This Meeting: Always Walk, Always Stand or
+  Always Sit. It holds until you change it.
+- Each call in the plan says why it got its suggestion, such as "What you
+  usually do here, 4 times".
+- Settings › Calendar › Suggest moving in every call turns this off.
+
+### Breaks that fit the rest of the day
+
+- A break is as long as you usually make it, or the exercise's own default.
+  Widening a range to 3–30 minutes no longer turns a mobility break into a
+  30-minute session just because the gap was long.
+- A walk during a meeting does not count as your usual break length.
+- When the walking and standing calls still ahead close the standing goal, a
+  break is not a walk. No more walking-pad session straight after a walking
+  1:1.
+- When you are half an hour or more behind on standing and the calls ahead
+  will not close it, the next break that has room is a walking or standing
+  block, never two in a row and never longer than 30 minutes.
+- Exercises you do often win a tie in the rotation. They still never come up
+  twice before everything else has had its turn.
+- The AI plan is told which calls you will take on your feet.
+
+### More control over today's plan
+
+- Each break's menu in the plan, and the right-click menu, now has Activity,
+  Length, Start Now, Move To and Skip This Break. Keep This Pick pins what
+  Dayline suggested.
+- Add Break, next to The Day, puts a break into today's plan at a quarter
+  hour you choose, with an activity or left to Dayline. It comes due at that
+  time, can be moved like any other, and Remove This Break takes it out.
+- Reset Changes undoes today's picks, skips, moves, added breaks and meeting
+  choices. Always choices stay.
+
 ### Symbols that answer back
 
 - The tick bounces once when a break or session finishes and when a check-in

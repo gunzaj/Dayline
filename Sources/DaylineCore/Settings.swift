@@ -272,6 +272,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// Let the break count move the interval: sooner when behind for the time
     /// of day, later when ahead. Always inside the range set above.
     public var paceBreaks: Bool = true
+    /// Suggest the standing desk or the walking pad for every call that no
+    /// rule excludes. What you did in earlier meetings decides which one.
+    public var moveDuringCalls: Bool = true
 
     // Equipment and exercises
     public var equipment: [Equipment] = Equipment.defaults
@@ -532,7 +535,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case escalationNotificationAfter, escalationOverlayAfter, snoozeLimit, snoozeMinutes, headsUpMinutes
         case micIgnoreBundleIDs, openMicCapMinutes, pauseOnMedia, focusLengths
         case compactSessions, standingLeadMinutes, extendWorkMinutes, lunchReminderMinutes
-        case adaptToHabits, paceBreaks
+        case adaptToHabits, paceBreaks, moveDuringCalls
         case equipment, customEquipment, disabledExerciseIDs, exerciseCustomizations
         case activityTargets
         case selectedCalendarIDs, calendarAccessRequested, lunchHoldEnabled, lunchHoldCalendarID
@@ -603,6 +606,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         lunchReminderMinutes = (try? c.decode(Int.self, forKey: .lunchReminderMinutes)) ?? d.lunchReminderMinutes
         adaptToHabits = (try? c.decode(Bool.self, forKey: .adaptToHabits)) ?? d.adaptToHabits
         paceBreaks = (try? c.decode(Bool.self, forKey: .paceBreaks)) ?? d.paceBreaks
+        moveDuringCalls = (try? c.decode(Bool.self, forKey: .moveDuringCalls)) ?? d.moveDuringCalls
         equipment = lossy(Equipment.self, .equipment, fallback: d.equipment)
         customEquipment = lossy(CustomEquipment.self, .customEquipment, fallback: d.customEquipment)
         disabledExerciseIDs = lossy(String.self, .disabledExerciseIDs, fallback: d.disabledExerciseIDs)
