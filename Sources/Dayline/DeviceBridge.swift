@@ -240,10 +240,11 @@ final class DeviceBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelega
                     error: Error?) {
         guard peripheral === self.peripheral, characteristic.uuid == commandID,
               let data = characteristic.value else { return }
+        let commands = incoming.append(data).compactMap { DeviceCommand(line: $0) }
+        guard !commands.isEmpty else { return }
         let handler = onCommand
-        for line in incoming.append(data) {
-            guard let command = DeviceCommand(line: line) else { continue }
-            MainActor.assumeIsolated { handler?(command) }
+        MainActor.assumeIsolated {
+            for command in commands { handler?(command) }
         }
     }
 
