@@ -141,6 +141,30 @@ public enum BreakForecast {
         return picks
     }
 
+    /// The slot the engine's next break belongs to, so the plan can show that
+    /// break at the engine's time instead of where the slot was first drawn.
+    /// Slots are laid out once, from the start of the day; real breaks drift
+    /// from them with every late break and every change of interval.
+    ///
+    /// It is the earliest slot still open (not skipped, nothing recorded, not
+    /// run out by `at`) whose window holds `at`: the window a pin uses, from
+    /// a little before the slot until the next one. A break that comes sooner
+    /// than that takes the next open slot, unless the slot is `fixed` to its
+    /// time by a pin, a move or being added by hand.
+    public static func liveSlot(in plan: DayPlan, at: Date, events: [BreakEvent],
+                                skips: [BreakSkip] = [], fixed: Set<String> = [],
+                                now: Date) -> PlanItem? {
+        let open = slots(in: plan).filter { slot in
+            let until = slot.until ?? slot.gapEnd ?? slot.end
+            guard until > max(now, at) else { return false }
+            if skips.contains(where: { $0.start == slot.start }) { return false }
+            return slot.start > now || record(for: slot, events: events) == nil
+        }
+        guard let first = open.first else { return nil }
+        if at >= first.start.adding(minutes: -BreakPin.leadMinutes) { return first }
+        return fixed.contains(first.id) ? nil : first
+    }
+
     /// What can be pinned to a slot: everything available that fits the time
     /// the slot still has. Lunch has its own card.
     public static func options(for slot: PlanItem, settings: AppSettings, now: Date) -> [ExerciseDef] {

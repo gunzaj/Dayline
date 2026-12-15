@@ -164,16 +164,25 @@ struct PlanView: View {
                 }
             }
             VStack(spacing: 0) {
-                let focusID = focusItemID(plan)
+                // The next break is shown where the engine will call it, the
+                // same time the menu bar gives, not where its slot was drawn.
+                let live = model.liveBreak
+                let rows = timelineRows(plan, live: live)
+                let focusID = focusItemID(rows, live: live)
                 let forecast = model.breakForecast
                 let todays = model.state.breaks(on: dayKey)
-                ForEach(Array(plan.timeline.enumerated()), id: \.element.id) { index, item in
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                    let item = row.item
                     let isSlot = item.kind == .breakOpportunity
+                    let isLive = live?.slotID == item.id
                     // A break slot stays open until the next one takes over,
                     // so a break that is a few minutes late is not "past".
                     let slotEnd = isSlot ? (item.until ?? item.end) : item.end
-                    let current = item.start <= model.now && item.end > model.now
-                    let past = slotEnd <= model.now
+                    // A break is "now" when the engine has it due, not when
+                    // the clock reaches the slot.
+                    let current = isSlot ? (isLive && live?.isDue == true)
+                        : (item.start <= model.now && item.end > model.now)
+                    let past = slotEnd <= model.now && !isLive
                     let focused = item.id == focusID
                     let pick = isSlot ? forecast[item.id] : nil
                     let skipped = isSlot ? model.breakSkip(for: item) : nil
@@ -181,9 +190,9 @@ struct PlanView: View {
                         ? BreakForecast.record(for: item, events: todays) : nil
                     HStack(alignment: .top, spacing: Space.xs) {
                         VStack(alignment: .trailing, spacing: 1) {
-                            Text(Fmt.time.string(from: item.start))
+                            Text(Fmt.time.string(from: row.start))
                                 .font(.dlCaption.weight(.semibold).monospacedDigit())
-                            Text(Fmt.time.string(from: item.end))
+                            Text(Fmt.time.string(from: row.end))
                                 .font(.dlCaption.monospacedDigit())
                                 .foregroundStyle(DL.muted.opacity(0.7))
                         }
@@ -200,7 +209,7 @@ struct PlanView: View {
                                         PulseRing(color: color(item.kind))
                                     }
                                 }
-                            if index < plan.timeline.count - 1 {
+                            if index < rows.count - 1 {
                                 Rectangle().fill(DL.line).frame(width: 1.5)
                                     .frame(minHeight: 22)
                             }
@@ -437,11 +446,38 @@ struct PlanView: View {
     /// The row that holds the eye: whatever runs right now, or the next thing
     /// when the clock sits in a gap. Dimming the past only reads as a timeline
     /// when there is always something lit up ahead.
-    private func focusItemID(_ plan: DayPlan) -> PlanItem.ID? {
-        if let current = plan.timeline.first(where: { $0.start <= model.now && $0.end > model.now }) {
+    private func focusItemID(_ rows: [TimelineRow], live: AppModel.LiveBreak?) -> PlanItem.ID? {
+        if let live, live.isDue { return live.slotID }
+        if let current = rows.first(where: {
+            $0.item.kind != .breakOpportunity && $0.start <= model.now && $0.end > model.now
+        }) {
             return current.id
         }
-        return plan.timeline.first(where: { $0.start > model.now })?.id
+        return rows.first(where: { $0.start > model.now })?.id
+    }
+
+    /// A row of the timeline, with the time it is shown at.
+    private struct TimelineRow: Identifiable {
+        var item: PlanItem
+        var start: Date
+        var end: Date
+        var id: PlanItem.ID { item.id }
+    }
+
+    /// The timeline in the order it is shown. Every row keeps the plan's
+    /// time except the next break, which takes the engine's.
+    private func timelineRows(_ plan: DayPlan, live: AppModel.LiveBreak?) -> [TimelineRow] {
+        let rows = plan.timeline.map { item -> TimelineRow in
+            guard let live, live.slotID == item.id, !live.isDue else {
+                return TimelineRow(item: item, start: item.start, end: item.end)
+            }
+            return TimelineRow(item: item, start: live.at,
+                               end: live.at.addingTimeInterval(item.end.timeIntervalSince(item.start)))
+        }
+        // Stable: rows at the same time keep the plan's order.
+        return rows.enumerated().sorted {
+            $0.element.start != $1.element.start ? $0.element.start < $1.element.start : $0.offset < $1.offset
+        }.map(\.element)
     }
 
     private func protectionCards(_ plan: DayPlan) -> some View {

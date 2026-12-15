@@ -150,6 +150,12 @@ public struct BreakDecision: Equatable, Sendable {
     /// How long the break is suggested to run: a pin's length, what you
     /// usually do, or more when standing minutes are missing.
     public var minutes: Int?
+    /// While no break is due: when the next one is expected to be called. The
+    /// deadline, or where the seated timer will put it, or one interval after
+    /// lunch when lunch comes first. Today's plan shows its next break here.
+    public var expectedAt: Date?
+    /// Lunch will be offered at this time, before the next break comes due.
+    public var lunchFirstAt: Date?
 
 }
 
@@ -588,6 +594,20 @@ public enum BreakEngine {
             decision.minutes = durations.minutes(for: exercise, room: gapMinutes)
         }
 
+        // Lunch is offered the moment its gap opens and outranks the seated
+        // deadline, so a break expected after that point is not what comes
+        // next. The card says lunch, and the break follows it by an interval.
+        func lunchComesFirst(before expected: Date) -> Bool {
+            guard !lunchDue, !lunchDone, !day.lunchSkipped,
+                  let opens = plan?.lunchGap?.start, opens > now, opens <= expected else { return false }
+            let minutes = max(1, Int(ceil(opens.timeIntervalSince(now) / 60.0)))
+            decision.lunchFirstAt = opens
+            decision.expectedAt = opens.adding(minutes: settings.lunchTargetMinutes + seatedInterval)
+            decision.menuLabel = "\(minutes)m"
+            decision.why = "Lunch comes first, at \(Fmt.time.string(from: opens)). The next break follows it."
+            return true
+        }
+
         guard let due = dueAt else {
             var minutesLeft = max(0, seatedInterval - day.seatedMinutes)
             if !lunchDue {
@@ -599,6 +619,8 @@ public enum BreakEngine {
                 + (decision.paceNote.map { " \($0)." } ?? "")
             decision.menuLabel = "\(minutesLeft)m"
             decision.reason = .seated(day.seatedMinutes)
+            decision.expectedAt = now.adding(minutes: minutesLeft)
+            _ = lunchComesFirst(before: now.adding(minutes: minutesLeft))
             // No deadline yet, but the seated timer says when one will come.
             preview(for: now.adding(minutes: minutesLeft))
             return decision
@@ -643,6 +665,8 @@ public enum BreakEngine {
             decision.menuLabel = "\(max(1, Int(ceil(Double(seconds) / 60.0))))m"
             decision.why = "Next break \(Fmt.time.string(from: due))."
                 + (decision.paceNote.map { " \($0)." } ?? "")
+            decision.expectedAt = due
+            _ = lunchComesFirst(before: due)
             preview(for: due)
             return decision
         }

@@ -22,6 +22,7 @@ extension AppModel {
                                       forecast: breakForecast, skips: activeBreakSkips,
                                       moved: Set(appliedPlan?.moved.keys.map { $0 } ?? []),
                                       due: due,
+                                      live: liveBreak.map { (slotID: $0.slotID, at: $0.at) },
                                       dayEnded: today?.end != nil || today?.isOff == true,
                                       now: now, time: { Fmt.time.string(from: $0) })
         if let session {

@@ -364,8 +364,10 @@ final class AppModel: ObservableObject {
         return false
     }
 
+    /// Seconds until the next thing is called: lunch when it comes first,
+    /// otherwise the break.
     var secondsUntilDue: Int? {
-        guard let dueAt = decision.dueAt, dueAt > now else { return nil }
+        guard let dueAt = decision.lunchFirstAt ?? decision.dueAt, dueAt > now else { return nil }
         return Int(dueAt.timeIntervalSince(now))
     }
 
@@ -375,7 +377,7 @@ final class AppModel: ObservableObject {
         }
         if let seconds = secondsUntilDue {
             let minutes = max(1, Int(ceil(Double(seconds) / 60.0)))
-            return "Break in \(minutes) min"
+            return "\(decision.lunchFirstAt == nil ? "Break" : "Lunch") in \(minutes) min"
         }
         return "No break planned"
     }
@@ -1474,6 +1476,32 @@ extension AppModel {
         cachedForecast = picks
         cachedForecastKey = signature
         return picks
+    }
+
+    /// The engine's next break, as a row of today's plan: which slot it
+    /// belongs to and when it will be called. The plan and the menu bar both
+    /// read the engine, so they name the same break at the same time.
+    struct LiveBreak: Equatable {
+        var slotID: String
+        var at: Date
+        var isDue: Bool
+    }
+
+    var liveBreak: LiveBreak? {
+        guard let plan = todayPlan, let day = today, day.start != nil, day.end == nil, !day.isOff,
+              session == nil, pendingConfirmation == nil, decision.phase == .active else { return nil }
+        let isDue = decision.isDue && decision.kind != .lunch
+        guard let at = isDue ? now : (decision.isDue ? nil : decision.expectedAt) else { return nil }
+        let key = todayKey()
+        // A slot the user tied to a time keeps it.
+        var fixed = Set(appliedPlan?.moved.keys.map { $0 } ?? [])
+        fixed.formUnion(addedBreaks?.added.keys.map { $0 } ?? [])
+        let pinned = Set(state.breakPins(on: key).map(\.start))
+        fixed.formUnion(BreakForecast.slots(in: plan).filter { pinned.contains($0.start) }.map(\.id))
+        guard let slot = BreakForecast.liveSlot(in: plan, at: at, events: state.breaks(on: key),
+                                                skips: activeBreakSkips, fixed: fixed, now: now)
+        else { return nil }
+        return LiveBreak(slotID: slot.id, at: at, isDue: isDue)
     }
 
     /// Whether the rest of today can still reach the targets. `nil` when the

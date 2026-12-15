@@ -202,7 +202,8 @@ struct StatusCardView: View {
 
     private var idleCard: some View {
         let decision = model.decision
-        let title = decision.exercise.map { "\($0.name), \(model.suggestedMinutes(for: $0)) min" }
+        let title = decision.lunchFirstAt.map { "Lunch at \(Fmt.time.string(from: $0))" }
+            ?? decision.exercise.map { "\($0.name), \(model.suggestedMinutes(for: $0)) min" }
             ?? (decision.dueAt.map { "Break at \(Fmt.time.string(from: $0))" } ?? "No Break Planned")
         var detail = decision.why
         if let reason = decision.planWhy, !reason.isEmpty {

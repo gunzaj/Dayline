@@ -5158,6 +5158,79 @@ do {
           "and is on for settings saved before it existed")
 }
 
+// MARK: - The plan's next break follows the engine
+
+do {
+    let key = "2026-11-27"
+    let s = baseSettings()
+    let plan = Planner.plan(events: [], date: at(key, 10), settings: s, calendar: cal)!
+    let lunchOpens = plan.lunchGap!.start
+    var d = WorkDay(dayKey: key, date: day(key), targets: s.targets)
+    d.start = plan.workStart
+    func decideAt(_ now: Date) -> BreakDecision {
+        BreakEngine.decide(now: now, day: d, settings: s, plan: plan, health: HealthSnapshot(),
+                           media: .clear, activeBreak: false, calendar: cal)
+    }
+    let before = lunchOpens.adding(minutes: -13)
+
+    d.nextBreakDue = lunchOpens.adding(minutes: 8)
+    let lunchFirst = decideAt(before)
+    equal(lunchFirst.lunchFirstAt, lunchOpens, "a break due after lunch opens waits behind lunch")
+    equal(lunchFirst.menuLabel, "13m", "and the label counts down to lunch")
+    check(lunchFirst.why.hasPrefix("Lunch comes first"), "and the card says lunch comes first")
+    check((lunchFirst.expectedAt ?? .distantPast) >= lunchOpens.adding(minutes: s.lunchTargetMinutes),
+          "and the break is expected after lunch")
+    check(BreakHeadsUp.make(decision: lunchFirst, plan: plan, settings: s,
+                            now: lunchOpens.adding(minutes: 7)) == nil,
+          "and there is no heads-up for a break lunch will replace")
+
+    d.nextBreakDue = lunchOpens.adding(minutes: -5)
+    let breakFirst = decideAt(before)
+    check(breakFirst.lunchFirstAt == nil, "a break due before lunch opens is still the next thing")
+    equal(breakFirst.expectedAt, lunchOpens.adding(minutes: -5), "and is expected at its deadline")
+
+    d.nextBreakDue = lunchOpens.adding(minutes: 8)
+    d.lunchSkipped = true
+    check(decideAt(before).lunchFirstAt == nil, "a skipped lunch does not come first")
+
+    // Which slot the engine's next break is shown in.
+    func slot(_ id: String, _ h: Int, _ m: Int, until: (Int, Int)) -> PlanItem {
+        PlanItem(id: id, kind: .breakOpportunity, start: at(key, h, m), end: at(key, h, m + 5),
+                 title: "Break", gapEnd: at(key, 17), until: at(key, until.0, until.1))
+    }
+    let a = slot("a", 11, 16, until: (12, 52))
+    let b = slot("b", 12, 52, until: (13, 49))
+    let c = slot("c", 13, 49, until: (14, 46))
+    let slots = DayPlan(events: [], workStart: at(key, 8), workEnd: at(key, 17), meetingMinutes: 0,
+                        longestMeetingMinutes: 0, longestBackToBackMinutes: 0, freeGaps: [],
+                        lunchWindow: nil, lunchGap: nil, standingSuggestions: [], timeline: [a, b, c])
+    let now = at(key, 11, 17)
+    equal(BreakForecast.liveSlot(in: slots, at: at(key, 11, 38), events: [], now: now)?.id, "a",
+          "a break the engine calls late still belongs to the slot that is open")
+    equal(BreakForecast.liveSlot(in: slots, at: at(key, 13), events: [], now: now)?.id, "b",
+          "a break past the slot's end belongs to the next one")
+    let skipA = BreakSkip(dayKey: key, start: a.start, until: b.start, reason: .busy, eventID: "e")
+    equal(BreakForecast.liveSlot(in: slots, at: at(key, 11, 38), events: [], skips: [skipA], now: now)?.id,
+          "b", "a skipped slot is not the next break")
+    let took = BreakEvent(dayKey: key, exerciseID: "squats", kind: .squats, plannedAt: at(key, 11, 20),
+                          startedAt: at(key, 11, 20), endedAt: at(key, 11, 22), outcome: .done, minutes: 2)
+    let later = at(key, 11, 30)
+    equal(BreakForecast.liveSlot(in: slots, at: at(key, 12, 20), events: [took], now: later)?.id, "b",
+          "a break that comes sooner than planned takes the next open slot")
+    check(BreakForecast.liveSlot(in: slots, at: at(key, 12, 20), events: [took], fixed: ["b"],
+                                 now: later) == nil,
+          "unless that slot was tied to its time by hand")
+
+    let clock: (Date) -> String = { _ in "" }
+    let stale = DayCalendar.items(plan: slots, events: [], now: now, time: clock)
+    check(!stale.contains { $0.slotID == "a" }, "a slot whose time passed is not drawn on its own")
+    let synced = DayCalendar.items(plan: slots, events: [], live: (slotID: "a", at: at(key, 11, 38)),
+                                   now: now, time: clock)
+    equal(synced.first { $0.slotID == "a" }?.start, at(key, 11, 38),
+          "the next break is drawn at the engine's time")
+    equal(DayCalendar.nextUp(synced, now: now).first?.slotID, "a", "and leads Next Up")
+}
+
 // MARK: - Result
 
 print("Ran \(checks) checks.")

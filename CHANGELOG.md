@@ -44,6 +44,16 @@
 - Reset Changes undoes today's picks, skips, moves, added breaks and meeting
   choices. Always choices stay.
 
+### The plan and the menu bar agree
+
+- The next break in today's plan shows the time the menu bar gives. The plan
+  used to keep the time it drew in the morning, so after a late break it could
+  mark one as "Now" while the menu bar counted down to a later one.
+- A break is marked "Now" only when it is due.
+- Next Up keeps the next break in its list when its planned time has passed.
+- When lunch opens before the next break, the menu bar says "Lunch at 11:30"
+  and counts down to lunch. The break follows it in the plan.
+
 ### Symbols that answer back
 
 - The tick bounces once when a break or session finishes and when a check-in
