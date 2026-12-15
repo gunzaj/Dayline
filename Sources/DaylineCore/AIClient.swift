@@ -436,7 +436,8 @@ public enum AIPrompt {
         the same exercise more than twice in a day.
         - Never choose an exercise listed under "Do not suggest today".
         - standing-block and walking-pad exist to reach the standing target. Once "standing deficit" \
-        is 0, do not choose them.
+        is 0, do not choose them. Calls listed under "Calls on your feet" already count toward it: \
+        when they cover the deficit, do not choose them either, and never put one right after such a call.
         - Never moralise, diagnose or give medical, injury or safety advice.
         - Use the gap start exactly as given, as HH:mm.
         - Plain language in "why": one short sentence, at most 140 characters. No emojis, no markdown.
@@ -549,6 +550,14 @@ public enum AIPrompt {
             live.append("standing deficit \(behind) min")
         }
         if !live.isEmpty { lines.append("Current: " + live.joined(separator: ", ") + ".") }
+        let onFeet = plan.standingSuggestions.filter { $0.event.end > now }
+        if !onFeet.isEmpty {
+            let rendered = onFeet.map { call -> String in
+                let minutes = TimeRange.minutesBetween(max(call.event.start, now), call.event.end)
+                return "\(Fmt.time24.string(from: call.event.start)) \(call.target == .pad ? "walking" : "standing") \(minutes) min"
+            }
+            lines.append("Calls on your feet still ahead: " + rendered.joined(separator: ", ") + ".")
+        }
 
         // What today already holds, so the answer is not the walk that was
         // just done or the exercise that was just turned down.
@@ -579,7 +588,11 @@ public enum AIPrompt {
         }
         let held = state.day(key).map {
             BreakEngine.heldBack(day: $0, settings: settings, health: health, history: history,
-                                 targets: wanted)
+                                 targets: wanted,
+                                 outlook: MovedOutlook(done: $0.standingMinutes,
+                                                       target: $0.targets.standingMinutes,
+                                                       callsAhead: MovedOutlook.callsAhead(in: plan, now: now),
+                                                       pace: ActivityTargets.dayPace(now: now, settings: settings)))
         } ?? []
         if !held.isEmpty {
             lines.append("Do not suggest today (turned down, target reached or too hard for today's energy): "

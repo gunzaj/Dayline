@@ -1470,7 +1470,7 @@ public enum StandingChoice: String, Codable, CaseIterable, Identifiable, Sendabl
     }
 }
 
-public struct StandingOverride: Codable, Equatable, Sendable {
+public struct StandingOverride: Codable, Hashable, Sendable {
     public var choice: StandingChoice
     public var setAt: Date
 
@@ -1491,16 +1491,19 @@ public struct BreakPin: Codable, Identifiable, Hashable, Sendable {
     public var start: Date
     public var until: Date
     public var exerciseID: String
+    /// The length picked with it, when one was. `nil` lets Dayline suggest.
+    public var minutes: Int?
 
     /// How long before the slot a break may come due and still take the pin.
     public static let leadMinutes = 20
 
-    public init(dayKey: String, start: Date, until: Date, exerciseID: String) {
+    public init(dayKey: String, start: Date, until: Date, exerciseID: String, minutes: Int? = nil) {
         self.id = "pin-\(Int(start.timeIntervalSince1970))"
         self.dayKey = dayKey
         self.start = start
         self.until = max(until, start.adding(minutes: 1))
         self.exerciseID = exerciseID
+        self.minutes = minutes.map { max(1, $0) }
     }
 
     public func covers(_ date: Date) -> Bool {
@@ -1677,15 +1680,25 @@ public struct StandingSuggestion: Identifiable, Hashable, Sendable {
     public var isManual: Bool
     /// How early the call is surfaced before it starts.
     public var leadMinutes: Int
+    /// Why the call carries this suggestion. `nil` for one built by hand.
+    public var source: MeetingActivitySource?
 
     public init(id: String = IDGen.make("suggest"), event: CalendarEvent, target: StandingTarget,
-                rule: StandingRule?, isManual: Bool = false, leadMinutes: Int = 10) {
+                rule: StandingRule?, isManual: Bool = false, leadMinutes: Int = 10,
+                source: MeetingActivitySource? = nil) {
         self.id = id
         self.event = event
         self.target = target
         self.rule = rule
         self.isManual = isManual
         self.leadMinutes = leadMinutes
+        self.source = source
+    }
+
+    /// One line on why this call is suggested.
+    public var note: String {
+        if let source { return source.note }
+        return isManual ? "Your choice for today" : (rule?.summary ?? "")
     }
 
     public var minutesBefore: Int { max(0, leadMinutes) }
@@ -1827,12 +1840,17 @@ public struct AppState: Codable, Sendable {
     /// Where the user chose to take one meeting, by event ID. Wins over the
     /// standing rules for that occurrence.
     public var standingOverrides: [String: StandingOverride]
+    /// "Always" choices for meetings, by title key. Unlike a choice for one
+    /// occurrence, these are kept until changed.
+    public var meetingChoices: [String: StandingChoice]
     /// Exercises picked by hand for break slots in today's plan.
     public var breakPins: [BreakPin]
     /// Planned breaks dropped ahead of time, for today.
     public var breakSkips: [BreakSkip]
     /// Planned breaks moved to another time, for today.
     public var breakMoves: [BreakMove]
+    /// Breaks the user added to today's plan. Only today's are kept.
+    public var breakAdditions: [BreakAddition]
     /// Meetings the user said were over before the calendar did, by event ID.
     /// The calendar keeps its own end; planning uses this one.
     public var endedMeetings: [String: Date]
@@ -1880,9 +1898,11 @@ public struct AppState: Codable, Sendable {
         self.offDays = []
         self.dismissedStandingEventIDs = []
         self.standingOverrides = [:]
+        self.meetingChoices = [:]
         self.breakPins = []
         self.breakSkips = []
         self.breakMoves = []
+        self.breakAdditions = []
         self.endedMeetings = [:]
         self.talkSessions = []
         self.activeTalkSession = nil
@@ -1911,7 +1931,8 @@ public struct AppState: Codable, Sendable {
         case lastGarminSync, lastDeviceSync, lastGarminWarnings
         case lastWeeklyInsightAt, lastWeeklyInsightWeek, lastBreakPlanAttempt
         case breakPlans, breakAdviceUsage, lastBackupAt, lastTimeZoneID
-        case endedMeetings, standingOverrides, breakPins, breakSkips, breakMoves
+        case endedMeetings, standingOverrides, breakPins, breakSkips, breakMoves, breakAdditions
+        case meetingChoices
     }
 
     public init(from decoder: Decoder) throws {
@@ -1966,9 +1987,13 @@ public struct AppState: Codable, Sendable {
         let overrideMap = try? c.decode([String: LossyDecoded<StandingOverride>].self,
                                         forKey: .standingOverrides)
         standingOverrides = overrideMap?.compactMapValues(\.value) ?? [:]
+        let choiceMap = try? c.decode([String: LossyDecoded<StandingChoice>].self,
+                                      forKey: .meetingChoices)
+        meetingChoices = choiceMap?.compactMapValues(\.value) ?? [:]
         breakPins = lossyArray(BreakPin.self, .breakPins)
         breakSkips = lossyArray(BreakSkip.self, .breakSkips)
         breakMoves = lossyArray(BreakMove.self, .breakMoves)
+        breakAdditions = lossyArray(BreakAddition.self, .breakAdditions)
         lastBreakPlanAttempt = try? c.decode(BreakPlanAttempt.self, forKey: .lastBreakPlanAttempt)
         breakAdviceUsage = try? c.decode(BreakAdviceUsage.self, forKey: .breakAdviceUsage)
         loadDropCount = drops
@@ -2054,11 +2079,12 @@ public struct AppState: Codable, Sendable {
 
     /// Pins one exercise to a slot, or with `nil` hands the slot back to the
     /// engine. One pin per slot, and only today's are kept.
-    public mutating func setBreakPin(exerciseID: String?, dayKey: String, start: Date, until: Date) {
+    public mutating func setBreakPin(exerciseID: String?, dayKey: String, start: Date, until: Date,
+                                     minutes: Int? = nil) {
         breakPins.removeAll { $0.dayKey != dayKey || $0.start == start }
         if let exerciseID {
             breakPins.append(BreakPin(dayKey: dayKey, start: start, until: until,
-                                      exerciseID: exerciseID))
+                                      exerciseID: exerciseID, minutes: minutes))
             breakPins.sort { $0.start < $1.start }
         }
     }
@@ -2108,6 +2134,42 @@ public struct AppState: Codable, Sendable {
             let length = breakPins[index].until.timeIntervalSince(breakPins[index].start)
             breakPins[index].start = to
             breakPins[index].until = to.addingTimeInterval(max(60, length))
+        }
+    }
+
+    public func breakAdditions(on dayKey: String) -> [BreakAddition] {
+        breakAdditions.filter { $0.dayKey == dayKey }
+    }
+
+    /// Adds a break to today's plan at `start`, with an exercise when one
+    /// was picked. Only today's additions are kept; one per start.
+    public mutating func addBreak(dayKey: String, start: Date, until: Date, exerciseID: String?,
+                                  minutes: Int? = nil) {
+        breakAdditions.removeAll { $0.dayKey != dayKey || $0.start == start }
+        breakAdditions.append(BreakAddition(dayKey: dayKey, start: start))
+        breakAdditions.sort { $0.start < $1.start }
+        setBreakPin(exerciseID: exerciseID, dayKey: dayKey, start: start, until: until, minutes: minutes)
+    }
+
+    /// Takes an added break out of the plan, with its pin. Nothing goes in
+    /// the record: the planner never suggested it.
+    public mutating func removeAddedBreak(dayKey: String, start: Date) {
+        breakAdditions.removeAll { $0.dayKey == dayKey && $0.start == start }
+        breakPins.removeAll { $0.dayKey == dayKey && $0.start == start }
+    }
+
+    /// Moves an added break to another time. Its pin comes with it.
+    public mutating func moveAddedBreak(dayKey: String, from: Date, to: Date) {
+        guard from != to, breakAdditions.contains(where: { $0.dayKey == dayKey && $0.start == from })
+        else { return }
+        breakAdditions.removeAll { $0.dayKey == dayKey && ($0.start == from || $0.start == to) }
+        breakAdditions.append(BreakAddition(dayKey: dayKey, start: to))
+        breakAdditions.sort { $0.start < $1.start }
+        for pin in breakPins.indices where breakPins[pin].dayKey == dayKey && breakPins[pin].start == from {
+            let length = breakPins[pin].until.timeIntervalSince(breakPins[pin].start)
+            breakPins[pin].start = to
+            breakPins[pin].until = to.addingTimeInterval(max(60, length))
+            breakPins[pin].id = "pin-\(Int(to.timeIntervalSince1970))"
         }
     }
 

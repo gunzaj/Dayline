@@ -101,6 +101,7 @@ public enum Planner {
                             date: Date,
                             settings: AppSettings,
                             standingChoices: [String: StandingChoice] = [:],
+                            meetings: MeetingContext? = nil,
                             calendar: Calendar = .current) -> DayPlan? {
         guard let hours = settings.schedule(for: date, calendar: calendar) else { return nil }
         let window = hours.start.window(to: hours.end, on: date, calendar: calendar)
@@ -127,36 +128,42 @@ public enum Planner {
         } ?? []
         let lunchGap = lunchGaps.max { $0.minutes < $1.minutes }
 
+        func activity(_ event: CalendarEvent) -> MeetingActivity? {
+            meetingActivity(for: event, rules: settings.standingRules, choices: standingChoices,
+                            context: meetings)
+        }
         let suggestions: [StandingSuggestion] = relevant.compactMap { event in
-            guard let match = standingSuggestion(for: event, rules: settings.standingRules,
-                                                 choices: standingChoices),
-                  event.start >= workStart else { return nil }
+            guard let match = activity(event), event.start >= workStart else { return nil }
             return StandingSuggestion(id: "suggest-" + event.id, event: event,
                                       target: match.target, rule: match.rule,
-                                      isManual: match.isManual,
-                                      leadMinutes: settings.standingLeadMinutes)
+                                      isManual: match.source == .choice,
+                                      leadMinutes: settings.standingLeadMinutes,
+                                      source: meetings == nil ? nil : match.source)
         }
 
         var timeline: [PlanItem] = []
 
         // Meetings
         for e in relevant.sorted(by: { $0.start < $1.start }) {
-            let match = standingSuggestion(for: e, rules: settings.standingRules,
-                                           choices: standingChoices)
+            let match = activity(e)
             let chip: String
             let style: String
             if let match {
                 chip = match.target.title
                 style = "accent"
-            } else if standingChoices[e.id] == .sitting {
-                // Only stored when a rule would have had you standing.
+            } else if standingChoices[e.id] == .sitting
+                        || (meetings != nil && Meetings.isMeetingCandidate(e)) {
+                // A call taken sitting can still be moved to the desk or pad.
                 chip = StandingChoice.sitting.title
                 style = "plain"
             } else {
                 chip = "Busy"
                 style = "plain"
             }
-            let detail = e.attendeeCount.map { "\($0) people" } ?? ""
+            var detail = e.attendeeCount.map { "\($0) people" } ?? ""
+            if meetings != nil, let match, e.start >= workStart {
+                detail += (detail.isEmpty ? "" : " · ") + match.source.note
+            }
             timeline.append(PlanItem(id: "meet-" + e.id, kind: .meeting, start: e.start, end: e.end,
                                      title: e.title, detail: detail, chip: chip, chipStyle: style,
                                      eventID: e.id))

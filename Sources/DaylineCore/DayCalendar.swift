@@ -73,11 +73,14 @@ public enum DayCalendar {
     ///   - due: the break that is due now, if one is.
     ///   - skips: planned breaks dropped ahead of time. They stay on the day.
     ///   - moved: the slots the user moved, by id. They carry a "Moved" mark.
+    ///   - live: the slot the engine's next break belongs to, and when the
+    ///     engine will call it. That slot is drawn at the engine's time.
     public static func items(plan: DayPlan?, events: [BreakEvent],
                              forecast: [String: SlotForecast] = [:],
                              skips: [BreakSkip] = [],
                              moved: Set<String> = [],
                              due: (at: Date, title: String, minutes: Int)? = nil,
+                             live: (slotID: String, at: Date)? = nil,
                              dayEnded: Bool = false, now: Date,
                              time: (Date) -> String) -> [DayCalendarItem] {
         var items: [DayCalendarItem] = []
@@ -103,7 +106,8 @@ public enum DayCalendar {
 
         // The slot the due break belongs to is drawn once, as the due break.
         let dueSlot = due.flatMap { due in
-            BreakForecast.slots(in: plan).last { $0.start <= due.at.addingTimeInterval(60) }
+            BreakForecast.slots(in: plan).first { $0.id == live?.slotID }
+                ?? BreakForecast.slots(in: plan).last { $0.start <= due.at.addingTimeInterval(60) }
         }
 
         for item in plan.timeline {
@@ -127,14 +131,21 @@ public enum DayCalendar {
                                                  slotID: item.id))
                     continue
                 }
-                guard !dayEnded, item.start > now, item.id != dueSlot?.id,
-                      BreakForecast.record(for: item, events: events) == nil else { continue }
+                guard !dayEnded, item.id != dueSlot?.id else { continue }
+                // The next break sits where the engine will call it, even
+                // when the slot was drawn earlier and its time has passed.
+                let liveAt = due == nil && live?.slotID == item.id ? live?.at : nil
+                if liveAt == nil {
+                    guard item.start > now,
+                          BreakForecast.record(for: item, events: events) == nil else { continue }
+                }
+                let start = liveAt ?? item.start
                 let pick = forecast[item.id]
                 let minutes = max(1, pick?.minutes ?? item.end.minutesSince(item.start))
                 let isMoved = moved.contains(item.id)
                 items.append(DayCalendarItem(id: "planned-\(item.id)", kind: .breakPlanned,
-                                             start: item.start,
-                                             end: item.start.adding(minutes: minutes),
+                                             start: start,
+                                             end: start.adding(minutes: minutes),
                                              title: pick?.exercise.name ?? item.title,
                                              detail: "\(isMoved ? "Moved" : "Planned"), \(minutes) min",
                                              slotID: item.id, isMoved: isMoved))
