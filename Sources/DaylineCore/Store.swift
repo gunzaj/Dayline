@@ -198,14 +198,35 @@ public final class Store: @unchecked Sendable {
            now.timeIntervalSince(last) < minimumInterval {
             return false
         }
-        return backupNow(state)
+        backupSoon(state)
+        return true
     }
 
+    /// Encode and write the daily backup on the same queue as saves, so a
+    /// large state never stalls the main thread. `flush()` waits for it.
+    public func backupSoon(_ state: AppState) {
+        let url = backupURL
+        writeQueue.async { [weak self] in
+            _ = self?.writeBackup(state, to: url)
+        }
+    }
+
+    /// Synchronous backup for the manual action and the checks. The encode
+    /// and the write still run on `writeQueue`, not on the caller.
     @discardableResult
     public func backupNow(_ state: AppState) -> Bool {
+        var ok = false
+        writeQueue.sync {
+            ok = writeBackup(state, to: backupURL)
+        }
+        return ok
+    }
+
+    private func writeBackup(_ state: AppState, to url: URL) -> Bool {
         do {
-            let data = try compactEncoder.encode(state)
-            try data.write(to: backupURL, options: .atomic)
+            let data = try Self.compactData(state)
+            try data.write(to: url, options: .atomic)
+            setSaveError(nil)
             return true
         } catch {
             setSaveError("Could not write backup: \(error.localizedDescription)")

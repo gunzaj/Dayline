@@ -4821,6 +4821,48 @@ do {
     equal(HeadsUpLayout.frame(.compact, on: external).midX, 1512 + 960, "on another screen, its top centre")
 }
 
+// MARK: - Polish helpers
+
+do {
+    let zero = IntervalPhase(elapsed: 5, work: 0, rest: -3, rounds: 4)
+    check(zero.isWork && zero.progress.isFinite && zero.round == 1,
+          "a zero work and rest interval does not divide by zero")
+    let resting = IntervalPhase(elapsed: 5, work: 4, rest: 2, rounds: 3)
+    check(!resting.isWork && resting.progress.isFinite, "rest progress stays finite")
+    equal(resting.round, 2, "the round counts completed cycles")
+    let noRest = IntervalPhase(elapsed: 4, work: 4, rest: 0, rounds: 2)
+    check(noRest.progress.isFinite && !noRest.progress.isNaN, "zero rest does not produce NaN")
+
+    equal(RestCountdown.remaining(elapsed: 10, endsAtElapsed: 40), 30,
+          "rest left is measured in session elapsed time")
+    check(!RestCountdown.finished(elapsed: 12, endsAtElapsed: 40),
+          "a pause that does not advance elapsed leaves the rest running")
+    check(RestCountdown.finished(elapsed: 40, endsAtElapsed: 40),
+          "rest finishes when elapsed reaches the mark")
+    equal(RestCountdown.remaining(elapsed: 50, endsAtElapsed: nil), 0, "no rest has nothing left")
+
+    check(abs(BreathHalo.scale(phaseIndex: 0, within: 0, reduceMotion: false) - 0.55) < 0.0001,
+          "inhale starts small")
+    check(abs(BreathHalo.scale(phaseIndex: 0, within: 1, reduceMotion: false) - 0.86) < 0.0001,
+          "inhale ends open")
+    check(abs(BreathHalo.scale(phaseIndex: 1, within: 0.4, reduceMotion: false) - 0.86) < 0.0001,
+          "the first hold stays open")
+    check(abs(BreathHalo.scale(phaseIndex: 2, within: 1, reduceMotion: false) - 0.55) < 0.0001,
+          "exhale ends small")
+    check(abs(BreathHalo.scale(phaseIndex: 3, within: 0, reduceMotion: false) - 0.55) < 0.0001,
+          "the second hold stays small")
+    equal(BreathHalo.scale(phaseIndex: 0, within: 1, reduceMotion: true), 0.72,
+          "reduce motion holds one size")
+
+    let backupDir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("dayline-backup-soon-\(UUID().uuidString)", isDirectory: true)
+    let backupStore = Store(directory: backupDir)
+    backupStore.backupSoon(AppState())
+    backupStore.flush()
+    check(backupStore.loadBackup() != nil, "flush waits for a backup queued off the caller")
+    try? FileManager.default.removeItem(at: backupDir)
+}
+
 // MARK: - Result
 
 print("Ran \(checks) checks.")

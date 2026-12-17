@@ -8,11 +8,17 @@ import SwiftUI
 ///
 /// Everything else lives in the window and the menu bar. Journal, Summaries
 /// and the plan are each reachable once from here.
+@MainActor
+final class PopoverUI: ObservableObject {
+    @Published var hoveredNextUpID: String?
+}
+
 struct PopoverView: View {
     @EnvironmentObject private var model: AppModel
-    /// The clock publishes separately so this screen redraws every second
-    /// only when it shows live time, not on the model's 10-second tick.
+    /// The general clock, on the ten-second cadence. The session countdown
+    /// has its own clock and does not redraw this popover every second.
     @ObservedObject private var clock = AppModel.shared.clock
+    @StateObject private var ui = PopoverUI()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -184,6 +190,7 @@ struct PopoverView: View {
 
     private func nextUpRow(_ item: DayCalendarItem) -> some View {
         let look = CalendarLook(item.kind)
+        let hovered = ui.hoveredNextUpID == item.id
         return HStack(spacing: Space.xs) {
             Text(Fmt.time.string(from: item.start))
                 .font(.dlCaption.monospacedDigit())
@@ -195,16 +202,65 @@ struct PopoverView: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: Space.xs)
+            if hovered {
+                nextUpActions(item)
+            }
             Text(item.kind == .meeting ? "Meeting" : "\(item.minutes) min")
                 .font(.dlCaption.monospacedDigit())
                 .foregroundStyle(DL.muted)
                 .fixedSize()
         }
+        .padding(.horizontal, Space.xxs)
         .frame(height: 32)
+        .background(hovered ? DL.sidebar : Color.clear)
         .contentShape(Rectangle())
         .help(item.title)
+        .onHover { inside in
+            if inside {
+                ui.hoveredNextUpID = item.id
+            } else if ui.hoveredNextUpID == item.id {
+                ui.hoveredNextUpID = nil
+            }
+        }
         .contextMenu { PlanMenus.items(model: model, for: item) }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder
+    private func nextUpActions(_ item: DayCalendarItem) -> some View {
+        if item.kind == .breakPlanned || item.kind == .breakDue {
+            Button {
+                if item.kind == .breakDue {
+                    model.startBreakNow()
+                } else if let slot = model.planSlot(id: item.slotID) {
+                    model.startPlannedBreak(slot)
+                }
+            } label: {
+                Image(systemName: "play.fill")
+                    .font(.system(size: 9, weight: .bold))
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableIconStyle())
+            .foregroundStyle(DL.accentText)
+            .help("Start Now")
+            .accessibilityLabel("Start Now")
+            .disabled(item.kind == .breakDue && item.id == "session")
+        }
+        if item.kind == .breakPlanned || item.kind == .breakDue || item.kind == .meeting || item.kind == .lunch {
+            Menu {
+                PlanMenus.items(model: model, for: item)
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 12, weight: .semibold))
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton)
+            .frame(width: 22, height: 22)
+            .help("More actions")
+            .accessibilityLabel("More actions")
+        }
     }
 
     // MARK: Goals

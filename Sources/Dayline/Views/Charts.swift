@@ -1,6 +1,11 @@
 import DaylineCore
 import SwiftUI
 
+@MainActor
+final class DayCurveChartUI: ObservableObject {
+    @Published var hoverX: CGFloat?
+}
+
 /// Stress and Body Battery across a workday, with breaks marked along the floor.
 struct DayCurveChart: View {
     var samples: [HealthSample]
@@ -9,6 +14,7 @@ struct DayCurveChart: View {
     var end: Date
     var height: CGFloat = 130
     var showLegend: Bool = true
+    @StateObject private var ui = DayCurveChartUI()
 
     private var summary: String {
         guard samples.count > 1 else { return "No Garmin curve for this day. Connect Garmin in Settings, or pick a synced day." }
@@ -37,6 +43,8 @@ struct DayCurveChart: View {
         return (s, max(s.adding(minutes: 60), e))
     }
 
+    private let plotInset: CGFloat = 28
+
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xxs) {
             GeometryReader { proxy in
@@ -48,20 +56,35 @@ struct DayCurveChart: View {
                 // legend, so a point always lines up with its axis line.
                 let plotTop: CGFloat = 8
                 let plotBottom = h - 14
+                let plotLeft = plotInset
+                let plotWidth = max(1, w - plotLeft)
                 ZStack(alignment: .topLeading) {
+                    ForEach([0, 50, 100], id: \.self) { level in
+                        let y = plotBottom - CGFloat(level) / 100 * (plotBottom - plotTop)
+                        Text("\(level)")
+                            .font(.dlCaption)
+                            .foregroundStyle(DL.faint)
+                            .frame(width: plotLeft - 4, alignment: .trailing)
+                            .position(x: (plotLeft - 4) / 2, y: y)
+                    }
                     ForEach([0, 25, 50, 75, 100], id: \.self) { level in
                         let y = plotBottom - CGFloat(level) / 100 * (plotBottom - plotTop)
                         Path { p in
-                            p.move(to: CGPoint(x: 0, y: y))
+                            p.move(to: CGPoint(x: plotLeft, y: y))
                             p.addLine(to: CGPoint(x: w, y: y))
                         }
                         .stroke(DL.line.opacity(level == 0 ? 1 : 0.5), lineWidth: 1)
                     }
 
                     if samples.count > 1 {
-                        line(value: { $0.stress }, color: DL.crit, s: s, span: span, w: w, h: h)
-                        line(value: { $0.bodyBattery }, color: DL.calm, dashed: true,
-                             s: s, span: span, w: w, h: h)
+                        area(value: { $0.stress }, color: DL.crit, s: s, span: span,
+                             plotLeft: plotLeft, plotWidth: plotWidth, plotTop: plotTop, plotBottom: plotBottom)
+                        area(value: { $0.bodyBattery }, color: DL.calm, s: s, span: span,
+                             plotLeft: plotLeft, plotWidth: plotWidth, plotTop: plotTop, plotBottom: plotBottom)
+                        line(value: { $0.stress }, color: DL.crit, s: s, span: span,
+                             plotLeft: plotLeft, plotWidth: plotWidth, plotTop: plotTop, plotBottom: plotBottom)
+                        line(value: { $0.bodyBattery }, color: DL.calm, dashed: true, s: s, span: span,
+                             plotLeft: plotLeft, plotWidth: plotWidth, plotTop: plotTop, plotBottom: plotBottom)
                     } else {
                         Text("No Garmin curve for this day. Connect Garmin in Settings, or pick a synced day.")
                             .font(.dlCaption)
@@ -72,13 +95,18 @@ struct DayCurveChart: View {
                     }
 
                     ForEach(breaks) { brk in
-                        let x = CGFloat(brk.startedAt?.timeIntervalSince(s) ?? brk.plannedAt.timeIntervalSince(s)) / CGFloat(span) * w
-                        if x >= 0 && x <= w {
+                        let x = plotLeft + CGFloat(brk.startedAt?.timeIntervalSince(s) ?? brk.plannedAt.timeIntervalSince(s)) / CGFloat(span) * plotWidth
+                        if x >= plotLeft && x <= w {
                             Rectangle()
                                 .fill(brk.outcome == .done ? DL.accent.opacity(0.7) : DL.muted.opacity(0.3))
-                                .frame(width: 1, height: h - 14)
-                                .offset(x: x, y: 0)
+                                .frame(width: 1, height: plotBottom - plotTop)
+                                .offset(x: x, y: plotTop)
                         }
+                    }
+
+                    if let hover = scrub(at: ui.hoverX, s: s, span: span, plotLeft: plotLeft,
+                                         plotWidth: plotWidth, plotTop: plotTop, plotBottom: plotBottom, width: w) {
+                        scrubber(hover, plotTop: plotTop, plotBottom: plotBottom)
                     }
 
                     HStack {
@@ -88,9 +116,17 @@ struct DayCurveChart: View {
                     }
                     .font(.dlCaption)
                     .foregroundStyle(DL.muted)
+                    .padding(.leading, plotLeft)
                     .offset(y: h - 11)
                 }
                 .clipped()
+                .contentShape(Rectangle())
+                .onContinuousHover { phase in
+                    switch phase {
+                    case .active(let location): ui.hoverX = location.x
+                    case .ended: ui.hoverX = nil
+                    }
+                }
             }
             .frame(height: height)
 
@@ -112,26 +148,104 @@ struct DayCurveChart: View {
         .accessibilityValue(summary)
     }
 
+    private func points(value: (HealthSample) -> Int?, s: Date, span: TimeInterval,
+                        plotLeft: CGFloat, plotWidth: CGFloat, plotTop: CGFloat, plotBottom: CGFloat) -> [CGPoint] {
+        samples.compactMap { sample in
+            guard let level = value(sample) else { return nil }
+            let x = plotLeft + CGFloat(sample.at.timeIntervalSince(s) / span) * plotWidth
+            let y = plotBottom - CGFloat(level) / 100 * (plotBottom - plotTop)
+            return CGPoint(x: x, y: y)
+        }
+    }
+
+    private func area(value: (HealthSample) -> Int?, color: Color, s: Date, span: TimeInterval,
+                      plotLeft: CGFloat, plotWidth: CGFloat, plotTop: CGFloat, plotBottom: CGFloat) -> some View {
+        let pts = points(value: value, s: s, span: span, plotLeft: plotLeft, plotWidth: plotWidth,
+                         plotTop: plotTop, plotBottom: plotBottom)
+        return Path { path in
+            guard let first = pts.first, let last = pts.last else { return }
+            path.move(to: CGPoint(x: first.x, y: plotBottom))
+            path.addLine(to: first)
+            for point in pts.dropFirst() { path.addLine(to: point) }
+            path.addLine(to: CGPoint(x: last.x, y: plotBottom))
+            path.closeSubpath()
+        }
+        .fill(LinearGradient(colors: [color.opacity(0.10), color.opacity(0)],
+                             startPoint: .top, endPoint: .bottom))
+    }
+
     /// Body Battery is dashed so the two curves do not rely on hue alone.
     private func line(value: (HealthSample) -> Int?, color: Color, dashed: Bool = false,
-                      s: Date, span: TimeInterval, w: CGFloat, h: CGFloat) -> some View {
-        Path { path in
-            var started = false
-            for sample in samples {
-                guard let level = value(sample) else { continue }
-                let x = CGFloat(sample.at.timeIntervalSince(s) / span) * w
-                let plotBottom = h - 14
-                let y = plotBottom - CGFloat(level) / 100 * (plotBottom - 8)
-                if started {
-                    path.addLine(to: CGPoint(x: x, y: y))
-                } else {
-                    path.move(to: CGPoint(x: x, y: y))
-                    started = true
-                }
-            }
+                      s: Date, span: TimeInterval, plotLeft: CGFloat, plotWidth: CGFloat,
+                      plotTop: CGFloat, plotBottom: CGFloat) -> some View {
+        let pts = points(value: value, s: s, span: span, plotLeft: plotLeft, plotWidth: plotWidth,
+                         plotTop: plotTop, plotBottom: plotBottom)
+        return Path { path in
+            guard let first = pts.first else { return }
+            path.move(to: first)
+            for point in pts.dropFirst() { path.addLine(to: point) }
         }
         .stroke(color, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round,
                                           dash: dashed ? [5, 3] : []))
+    }
+
+    private struct Scrub {
+        var x: CGFloat
+        var stress: CGPoint?
+        var battery: CGPoint?
+        var label: String
+        var pillX: CGFloat
+    }
+
+    private func scrub(at hoverX: CGFloat?, s: Date, span: TimeInterval, plotLeft: CGFloat,
+                       plotWidth: CGFloat, plotTop: CGFloat, plotBottom: CGFloat, width: CGFloat) -> Scrub? {
+        guard let hoverX, samples.count > 1 else { return nil }
+        let clamped = min(width, max(plotLeft, hoverX))
+        let moment = s.addingTimeInterval(Double((clamped - plotLeft) / plotWidth) * span)
+        let nearest = samples.min { abs($0.at.timeIntervalSince(moment)) < abs($1.at.timeIntervalSince(moment)) }
+        guard let nearest else { return nil }
+        func point(_ level: Int?) -> CGPoint? {
+            guard let level else { return nil }
+            let x = plotLeft + CGFloat(nearest.at.timeIntervalSince(s) / span) * plotWidth
+            let y = plotBottom - CGFloat(level) / 100 * (plotBottom - plotTop)
+            return CGPoint(x: x, y: y)
+        }
+        let stress = nearest.stress
+        let battery = nearest.bodyBattery
+        var parts = [Fmt.time.string(from: nearest.at)]
+        if let stress { parts.append("Stress \(stress)") }
+        if let battery { parts.append("Body Battery \(battery)") }
+        let label = parts.joined(separator: " · ")
+        let pillWidth: CGFloat = 180
+        let pillX = min(width - pillWidth / 2 - 4, max(plotLeft + pillWidth / 2, point(stress)?.x ?? clamped))
+        return Scrub(x: point(stress)?.x ?? point(battery)?.x ?? clamped,
+                     stress: point(stress), battery: point(battery), label: label, pillX: pillX)
+    }
+
+    private func scrubber(_ scrub: Scrub, plotTop: CGFloat, plotBottom: CGFloat) -> some View {
+        ZStack(alignment: .topLeading) {
+            Rectangle()
+                .fill(DL.muted.opacity(0.7))
+                .frame(width: 1, height: max(1, plotBottom - plotTop))
+                .position(x: scrub.x, y: (plotTop + plotBottom) / 2)
+            if let stress = scrub.stress {
+                Circle().fill(DL.crit).frame(width: 6, height: 6).position(stress)
+            }
+            if let battery = scrub.battery {
+                Circle().fill(DL.calm).frame(width: 6, height: 6).position(battery)
+            }
+            Text(scrub.label)
+                .font(.dlCaption.monospacedDigit())
+                .foregroundStyle(DL.ink)
+                .lineLimit(1)
+                .padding(.horizontal, Space.xs)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(DL.panel))
+                .overlay(Capsule().strokeBorder(DL.line, lineWidth: 1))
+                .position(x: scrub.pillX, y: 16)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     private func legend(color: Color, label: String) -> some View {
@@ -154,7 +268,7 @@ struct WeekBars: View {
             let maxValue = max(target, days.map(\.movedMinutes).max() ?? target, 1)
             let barWidth = (proxy.size.width - CGFloat(max(1, days.count - 1)) * 8) / CGFloat(max(1, days.count))
             // Reserve the weekday label and value label around the bar.
-            let barArea = max(1, proxy.size.height - 30)
+            let barArea = max(1, proxy.size.height - 38)
             ZStack(alignment: .bottomLeading) {
                 let targetY = proxy.size.height - 14 - CGFloat(target) / CGFloat(maxValue) * barArea
                 Path { p in
@@ -165,10 +279,11 @@ struct WeekBars: View {
 
                 HStack(alignment: .bottom, spacing: Space.xs) {
                     ForEach(days) { day in
+                        let today = DayKey.make(day.date) == DayKey.make(Date())
                         VStack(spacing: Space.xxs) {
                             Text("\(day.movedMinutes)")
                                 .font(.dlCaption.weight(.semibold).monospacedDigit())
-                                .foregroundStyle(DL.muted)
+                                .foregroundStyle(today ? DL.ink : DL.muted)
                             RoundedRectangle(cornerRadius: 4)
                                 .fill(day.movedMinutes >= target ? DL.calm : DL.accent.opacity(0.55))
                                 .frame(width: barWidth * 0.62,
@@ -177,9 +292,13 @@ struct WeekBars: View {
                                 .animation(reduceMotion ? nil : .easeOut(duration: 0.4),
                                            value: day.movedMinutes)
                             Text(Fmt.weekdayShort.string(from: day.date))
-                                .font(.dlCaption)
-                                .foregroundStyle(DL.muted)
+                                .font(today ? .dlCaption.weight(.semibold) : .dlCaption)
+                                .foregroundStyle(today ? DL.ink : DL.muted)
+                            Circle()
+                                .fill(today ? DL.accent : Color.clear)
+                                .frame(width: 4, height: 4)
                         }
+                        .help("\(Fmt.weekdayLong.string(from: day.date)): \(day.movedMinutes) min, target \(target)\(day.movedMinutes >= target ? ", on target" : ", under the target")")
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(Fmt.weekdayLong.string(from: day.date))
                         .accessibilityValue("\(day.movedMinutes) minutes, target \(target)")

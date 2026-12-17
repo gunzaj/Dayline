@@ -8,6 +8,10 @@ import SwiftUI
 /// the backdrop and the card cannot fall out of step.
 final class BreakOverlayUI: ObservableObject {
     @Published var shown = false
+    @Published var menuPage = 0
+    /// Which menu card the pointer is over. A hover-out from the card just
+    /// left must not clear the card just entered.
+    @Published var hoveredCardID: String?
 }
 
 struct BreakOverlayView: View {
@@ -37,11 +41,43 @@ struct BreakOverlayView: View {
         }
         .onAppear { ui.shown = true }
         .onExitCommand { model.dismissBreakPrompt() }
+        .onDisappear {
+            ui.hoveredCardID = nil
+            NSCursor.arrow.set()
+        }
+        .onChange(of: model.decision.exercise?.id) { _, _ in
+            ui.menuPage = 0
+        }
         .onKeyPress(.return) {
-            model.startBreakNow()
+            if showsMenu, let first = menuCards.first {
+                model.startFromMenu(first)
+            } else {
+                model.startBreakNow()
+            }
+            return .handled
+        }
+        .onKeyPress(characters: .decimalDigits) { press in
+            guard showsMenu, let digit = press.characters.first,
+                  let number = Int(String(digit)), (1...3).contains(number),
+                  menuCards.indices.contains(number - 1) else { return .ignored }
+            model.startFromMenu(menuCards[number - 1])
             return .handled
         }
         .accessibilityAddTraits(.isModal)
+    }
+
+    private var menuOptions: [ExerciseDef] { model.overlayMenuExercises() }
+    private var showsMenu: Bool {
+        model.decision.kind != .lunch && !menuOptions.isEmpty
+    }
+    private var menuCards: [ExerciseDef] {
+        let start = max(0, ui.menuPage) * 3
+        guard start < menuOptions.count else { return Array(menuOptions.prefix(3)) }
+        return Array(menuOptions.dropFirst(start).prefix(3))
+    }
+    private var menuPageCount: Int { max(1, (menuOptions.count + 2) / 3) }
+    private var menuSummary: String {
+        ui.menuPage == 0 ? "Return starts the best fit." : "Return starts the first option."
     }
 
     private var card: some View {
@@ -65,14 +101,36 @@ struct BreakOverlayView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: 400)
             }
-            HStack(spacing: Space.xs) {
-                Button { model.startBreakNow() } label: {
-                    HStack(spacing: Space.xs) {
-                        Text("Start Break")
-                        Keycap(symbol: "return", label: "Return")
+            if showsMenu {
+                VStack(spacing: Space.xs) {
+                    ForEach(Array(menuCards.enumerated()), id: \.element.id) { index, exercise in
+                        overlayCard(exercise, key: "\(index + 1)")
                     }
+                    HStack(spacing: Space.sm) {
+                        if ui.menuPage + 1 < menuPageCount {
+                            Button("Show Three More") { ui.menuPage += 1 }
+                                .buttonStyle(LinkButtonStyle())
+                        }
+                        if ui.menuPage > 0 {
+                            Button("Best Fit") { ui.menuPage = 0 }
+                                .buttonStyle(LinkButtonStyle())
+                        }
+                    }
+                    Text(menuSummary)
+                        .font(.dlCaption)
+                        .foregroundStyle(DL.faint)
                 }
-                .buttonStyle(PrimaryButtonStyle())
+            }
+            HStack(spacing: Space.xs) {
+                if !showsMenu {
+                    Button { model.startBreakNow() } label: {
+                        HStack(spacing: Space.xs) {
+                            Text("Start Break")
+                            Keycap(symbol: "return", label: "Return")
+                        }
+                    }
+                    .buttonStyle(PrimaryButtonStyle())
+                }
                 Button("Snooze \(model.settings.snoozeMinutes) Minutes") { model.snoozeBreak() }
                     .buttonStyle(SecondaryButtonStyle())
                     .disabled(model.decision.snoozesLeft == 0)
@@ -155,6 +213,52 @@ struct BreakOverlayView: View {
         return text + "."
     }
 
+    private func overlayCard(_ exercise: ExerciseDef, key: String) -> some View {
+        let minutes = exercise.minutes(for: model.decision.gapMinutes ?? 60)
+        let hovered = ui.hoveredCardID == exercise.id
+        return Button {
+            model.startFromMenu(exercise)
+        } label: {
+            HStack(spacing: Space.sm) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(exercise.name)
+                        .font(.dlBody.weight(.semibold))
+                        .foregroundStyle(DL.ink)
+                    Text("\(minutes) min · \(exercise.displayTitle)")
+                        .font(.dlCaption)
+                        .foregroundStyle(DL.muted)
+                }
+                Spacer(minLength: Space.xs)
+                HStack(spacing: Space.xs) {
+                    Text("Start")
+                        .font(.dlCaption.weight(.semibold))
+                    Keycap(text: key, label: "\(key)")
+                }
+                .foregroundStyle(DL.accentInk)
+                .padding(.horizontal, Space.sm)
+                .frame(height: 28)
+                .background(Capsule().fill(hovered ? Color.accentActionHover : Color.accentAction))
+            }
+            .padding(Space.sm)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                .fill(hovered ? DL.sidebar : DL.panel))
+            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                .strokeBorder(hovered ? DL.lineStrong : DL.line, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            if inside {
+                ui.hoveredCardID = exercise.id
+            } else if ui.hoveredCardID == exercise.id {
+                ui.hoveredCardID = nil
+            }
+            (ui.hoveredCardID != nil ? NSCursor.pointingHand : NSCursor.arrow).set()
+        }
+        .accessibilityLabel("Start \(exercise.name)")
+        .accessibilityHint("Or press \(key)")
+    }
+
     private var breakLength: String {
         guard let exercise = model.decision.exercise else { return "2 min" }
         return "\(exercise.minutes(for: model.decision.gapMinutes ?? 60)) min"
@@ -164,15 +268,35 @@ struct BreakOverlayView: View {
 /// A key drawn as a small cap, for the one or two shortcuts worth showing on
 /// a button.
 struct Keycap: View {
-    var symbol: String
+    var symbol: String?
+    var text: String?
     var label: String
 
+    init(symbol: String, label: String) {
+        self.symbol = symbol
+        self.text = nil
+        self.label = label
+    }
+
+    init(text: String, label: String) {
+        self.symbol = nil
+        self.text = text
+        self.label = label
+    }
+
     var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 9, weight: .bold))
-            .frame(width: 18, height: 16)
-            .background(RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .fill(Color.textOnAccent.opacity(0.22)))
-            .accessibilityLabel(label)
+        Group {
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 9, weight: .bold))
+            } else {
+                Text(text ?? "")
+                    .font(.system(size: 10, weight: .bold).monospacedDigit())
+            }
+        }
+        .frame(width: 18, height: 16)
+        .background(RoundedRectangle(cornerRadius: 4, style: .continuous)
+            .fill(Color.textOnAccent.opacity(0.22)))
+        .accessibilityLabel(label)
     }
 }

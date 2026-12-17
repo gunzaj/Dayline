@@ -108,7 +108,14 @@ struct BreathingSquare: View {
         let progress = max(0.0001, moment.progress)
         let dot = path.trimmedPath(from: 0, to: progress).currentPoint
             ?? CGPoint(x: corner * (1 - 0.70710678), y: corner * (1 - 0.70710678))
+        let within = moment.progress * 4 - Double(moment.phaseIndex)
+        let halo = BreathHalo.scale(phaseIndex: moment.phaseIndex, within: within,
+                                    reduceMotion: reduceMotion)
         return ZStack {
+            RoundedRectangle(cornerRadius: corner, style: .continuous)
+                .fill(accent.opacity(0.08))
+                .frame(width: side * halo, height: side * halo)
+                .position(x: side / 2, y: side / 2)
             path.stroke(DL.line, lineWidth: 1.5)
             path.trimmedPath(from: 0, to: progress)
                 .stroke(accent, style: StrokeStyle(lineWidth: 4, lineCap: .round))

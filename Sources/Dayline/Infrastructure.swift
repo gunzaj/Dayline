@@ -82,16 +82,32 @@ final class IdleMonitor: @unchecked Sendable {
 
 // MARK: - Media activity (camera, microphone, screen sharing)
 
-/// Sampled from the main actor; the listener queues inside are read
-/// synchronously and nothing is shared across threads.
+/// Workspace facts are captured on the main actor. CoreAudio and camera
+/// queries run on `queue`, one sample at a time.
 final class MediaMonitor: @unchecked Sendable {
     private var micStartedAt: Date?
+    /// CoreAudio and camera queries. One at a time, off the main thread.
+    private let queue = DispatchQueue(label: "com.dayline.media", qos: .utility)
 
-    func sample(now: Date, hasCalendarEvent: Bool) -> MediaState {
+    /// Captured workspace facts come from the main thread. The HAL queries run
+    /// on `queue`.
+    func sampleOffMain(now: Date, hasCalendarEvent: Bool, frontmost: String?,
+                       runningBundleIDs: Set<String>) async -> MediaState {
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                let state = sample(now: now, hasCalendarEvent: hasCalendarEvent,
+                                   frontmost: frontmost, runningBundleIDs: runningBundleIDs)
+                continuation.resume(returning: state)
+            }
+        }
+    }
+
+    func sample(now: Date, hasCalendarEvent: Bool, frontmost: String?,
+                runningBundleIDs: Set<String>) -> MediaState {
         let mic = microphoneInUse()
         let ignored = mic.ignoredOnly
         let camera = cameraInUse()
-        let sharing = screenSharingLikely()
+        let sharing = screenSharingLikely(runningBundleIDs: runningBundleIDs)
 
         if mic.running && !ignored {
             if micStartedAt == nil { micStartedAt = now }
@@ -100,7 +116,6 @@ final class MediaMonitor: @unchecked Sendable {
         }
         let openMinutes = micStartedAt.map { Int(now.timeIntervalSince($0) / 60) } ?? 0
 
-        let frontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
         let microphoneApps = mic.users.compactMap { $0 }
         let candidates = microphoneApps + (frontmost.map { [$0] } ?? [])
         let callBundleID = candidates.first { MeetingDetection.isCallApp($0) }
@@ -281,7 +296,7 @@ final class MediaMonitor: @unchecked Sendable {
     /// Screen sharing without the Screen Recording permission can only be
     /// inferred. Remote-control and dedicated sharing apps are reliable; browser
     /// tab sharing is covered by the microphone/camera checks while unmuted.
-    private func screenSharingLikely() -> Bool {
+    private func screenSharingLikely(runningBundleIDs: Set<String>) -> Bool {
         // Zoom's main app is a call app, not a sharing signal: listing it here
         // would make every active Zoom meeting look like a screen share and
         // suppress breaks for its whole length. The separate sharing helper is
@@ -293,13 +308,10 @@ final class MediaMonitor: @unchecked Sendable {
             "com.jumpdesktop.JumpDesktop", "com.microsoft.rdc.macos",
             "com.zoom.xos.share",
         ]
-        return NSWorkspace.shared.runningApplications.contains { app in
-            guard let id = app.bundleIdentifier else { return false }
-            // A sharing helper can be running in the background with the
-            // shared window in front. Requiring it to be frontmost missed the
-            // share the moment the user clicked into another app.
-            return sharingBundleIDs.contains(id)
-        }
+        // A sharing helper can be running in the background with the
+        // shared window in front. Requiring it to be frontmost missed the
+        // share the moment the user clicked into another app.
+        return !sharingBundleIDs.isDisjoint(with: runningBundleIDs)
     }
 }
 

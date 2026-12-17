@@ -410,6 +410,68 @@ public struct IntervalPattern: Codable, Hashable, Sendable {
     public var cycle: Int { work + rest }
 }
 
+/// Where one instant sits inside a work/rest interval. Work and the cycle are
+/// at least one second, so a zero or negative pattern cannot divide by zero
+/// or trap on `Int(NaN)`.
+public struct IntervalPhase: Equatable, Sendable {
+    public var isWork: Bool
+    public var round: Int
+    public var remaining: TimeInterval
+    public var progress: Double
+
+    public init(elapsed: TimeInterval, work: Int, rest: Int, rounds: Int) {
+        let workSeconds = max(1, Double(work))
+        let restSeconds = max(0, Double(rest))
+        let cycle = max(1, workSeconds + restSeconds)
+        let safeElapsed = max(0, elapsed)
+        let inCycle = safeElapsed.truncatingRemainder(dividingBy: cycle)
+        let working = inCycle < workSeconds
+        let roundCount = max(1, rounds)
+        self.isWork = working
+        self.round = min(roundCount, Int(safeElapsed / cycle) + 1)
+        if working {
+            self.remaining = workSeconds - inCycle
+            self.progress = inCycle / workSeconds
+        } else if restSeconds > 0 {
+            self.remaining = cycle - inCycle
+            self.progress = (inCycle - workSeconds) / restSeconds
+        } else {
+            self.remaining = 0
+            self.progress = 1
+        }
+    }
+}
+
+/// Rest between grip sets, measured in session elapsed time so a pause
+/// freezes the countdown with the session timer.
+public enum RestCountdown {
+    public static func remaining(elapsed: TimeInterval, endsAtElapsed: TimeInterval?) -> TimeInterval {
+        guard let endsAtElapsed else { return 0 }
+        return max(0, endsAtElapsed - max(0, elapsed))
+    }
+
+    public static func finished(elapsed: TimeInterval, endsAtElapsed: TimeInterval?) -> Bool {
+        guard let endsAtElapsed else { return false }
+        return max(0, elapsed) >= endsAtElapsed
+    }
+}
+
+/// The soft square behind the breathing cue. Each phase owns one scale:
+/// inhale opens it, the first hold keeps it open, exhale closes it, the
+/// second hold keeps it closed. Reduce Motion holds a single size.
+public enum BreathHalo {
+    public static func scale(phaseIndex: Int, within: Double, reduceMotion: Bool) -> Double {
+        if reduceMotion { return 0.72 }
+        let t = min(1, max(0, within))
+        switch phaseIndex {
+        case 0: return 0.55 + 0.31 * t
+        case 1: return 0.86
+        case 2: return 0.86 - 0.31 * t
+        default: return 0.55
+        }
+    }
+}
+
 /// One exercise, with optional user adjustments still to be applied. A `nil`
 /// field in a customization means "keep the library default".
 public struct ExerciseCustomization: Codable, Equatable, Sendable {

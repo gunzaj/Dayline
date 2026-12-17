@@ -293,33 +293,39 @@ struct OverviewView: View {
                         .font(.dlCaption).foregroundStyle(DL.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                ForEach(progress) { item in
-                    HStack(spacing: Space.xs) {
-                        Image(systemName: item.isMet ? "checkmark.circle.fill"
-                              : ActivityTargets.symbol(for: item.id))
-                            .font(.system(size: 12))
-                            .symbolReplaceTransition(value: item.isMet)
-                            .foregroundStyle(item.isMet ? DL.calm : DL.muted)
-                            .frame(width: 16)
-                        Text(item.title)
-                            .font(.dlBody)
-                            .lineLimit(1)
-                            .frame(width: 150, alignment: .leading)
-                            .help(item.title)
-                        Meter(progress: item.fraction, tint: item.isMet ? DL.calm : DL.accent)
-                        if item.isBehind {
-                            Chip(text: "Behind", style: .warn)
+                Grid(alignment: .leading, horizontalSpacing: Space.sm, verticalSpacing: Space.xs) {
+                    ForEach(progress) { item in
+                        GridRow {
+                            HStack(spacing: Space.xs) {
+                                Image(systemName: item.isMet ? "checkmark.circle.fill"
+                                      : ActivityTargets.symbol(for: item.id))
+                                    .font(.system(size: 12))
+                                    .symbolReplaceTransition(value: item.isMet)
+                                    .foregroundStyle(item.isMet ? DL.calm : DL.muted)
+                                    .frame(width: 16)
+                                Text(item.title)
+                                    .font(.dlBody)
+                                    .lineLimit(1)
+                                    .help(item.title)
+                            }
+                            Meter(progress: item.fraction, tint: item.isMet ? DL.calm : DL.accent)
+                            Group {
+                                if item.isBehind {
+                                    Chip(text: "Behind", style: .warn)
+                                }
+                            }
+                            .frame(minWidth: 0)
+                            Text(item.summary)
+                                .font(.dlCaption.monospacedDigit())
+                                .foregroundStyle(DL.muted)
+                                .lineLimit(1)
+                                .gridColumnAlignment(.trailing)
+                                .help(item.summary)
                         }
-                        Text(item.summary)
-                            .font(.dlCaption.monospacedDigit())
-                            .foregroundStyle(DL.muted)
-                            .lineLimit(1)
-                            .frame(width: 150, alignment: .trailing)
-                            .help(item.summary)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("\(item.title), \(item.summary)")
+                        .accessibilityValue(item.isMet ? "Met" : (item.isBehind ? "Behind" : "On pace"))
                     }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel("\(item.title), \(item.summary)")
-                    .accessibilityValue(item.isMet ? "Met" : (item.isBehind ? "Behind" : "On pace"))
                 }
             }
         }

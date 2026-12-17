@@ -62,6 +62,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private var overlayWindows: [NSWindow] = []
     private var eventMonitor: Any?
     private var statusAppearanceObservation: NSKeyValueObservation?
+    /// Loaded once. Tinted copies are kept by tint and menu-bar brightness.
+    private var baseStatusGlyph: NSImage?
+    private var tintedStatusGlyphs: [String: NSImage] = [:]
     private var noticePanel: NSPanel?
     private var noticeObservation: AnyCancellable?
     /// The heads-up pill before a break.
@@ -163,20 +166,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     /// icon there; a tint is only for a due or overdue break.
     private func statusImage(_ tint: StatusTint? = nil) -> NSImage? {
         let size = NSSize(width: 18, height: 18)
-        let glyph = NSImage(size: size)
-        for name in ["MenuBarIcon.png", "MenuBarIcon@2x.png"] {
-            guard let url = Bundle.main.resourceURL?.appendingPathComponent(name),
-                  let data = try? Data(contentsOf: url),
-                  let rep = NSBitmapImageRep(data: data) else { continue }
-            rep.size = size
-            glyph.addRepresentation(rep)
+        let glyph: NSImage
+        if let baseStatusGlyph {
+            glyph = baseStatusGlyph
+        } else {
+            let loaded = NSImage(size: size)
+            for name in ["MenuBarIcon.png", "MenuBarIcon@2x.png"] {
+                guard let url = Bundle.main.resourceURL?.appendingPathComponent(name),
+                      let data = try? Data(contentsOf: url),
+                      let rep = NSBitmapImageRep(data: data) else { continue }
+                rep.size = size
+                loaded.addRepresentation(rep)
+            }
+            guard !loaded.representations.isEmpty else { return symbolIcon("figure.walk", tint) }
+            baseStatusGlyph = loaded
+            glyph = loaded
         }
-        guard !glyph.representations.isEmpty else { return symbolIcon("figure.walk", tint) }
         guard let tint else {
-            glyph.isTemplate = true
-            return glyph
+            let template = glyph.copy() as? NSImage ?? glyph
+            template.isTemplate = true
+            return template
         }
-        let color = tint.color(onDark: menuBarIsDark)
+        let dark = menuBarIsDark
+        let key = "\(tint)-\(dark)"
+        if let cached = tintedStatusGlyphs[key] { return cached }
+        let color = tint.color(onDark: dark)
         let image = NSImage(size: size, flipped: false) { rect in
             glyph.draw(in: rect)
             color.set()
@@ -184,6 +198,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             return true
         }
         image.isTemplate = false
+        tintedStatusGlyphs[key] = image
         return image
     }
 
