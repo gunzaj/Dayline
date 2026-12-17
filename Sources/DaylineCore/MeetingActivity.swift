@@ -241,8 +241,8 @@ public struct MeetingContext: Equatable, Sendable {
 
     public init(settings: AppSettings, habits: MeetingHabits) {
         self.init(habits: habits, moveByDefault: settings.moveDuringCalls,
-                  deskEnabled: settings.isEquipmentEnabled(.standingDesk),
-                  padEnabled: settings.isEquipmentEnabled(.walkingPad))
+                  deskEnabled: settings.callOption(.standing) != nil,
+                  padEnabled: settings.callOption(.walking) != nil)
     }
 
     /// The same target on equipment that is switched on, or nothing.

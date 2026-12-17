@@ -120,7 +120,7 @@ public enum BreakKind: String, Codable, CaseIterable, Identifiable, Sendable {
     /// `countsAsBreak`, which is a separate question.
     public var isBreakSession: Bool {
         switch self {
-        case .standingBlock, .walkingPad, .lunch, .custom, .outdoorWalk: return false
+        case .standingBlock, .walkingPad, .lunch, .custom, .outdoorWalk, .balanceBoard: return false
         default: return true
         }
     }
@@ -132,7 +132,7 @@ public enum BreakKind: String, Codable, CaseIterable, Identifiable, Sendable {
     /// The state label while a session of this kind runs.
     public var sessionLabel: String {
         switch self {
-        case .standingBlock: return "Standing"
+        case .standingBlock, .balanceBoard: return "Standing"
         case .walkingPad: return "Walking"
         case .lunch: return "At lunch"
         case .custom: return "In an activity"
@@ -144,7 +144,7 @@ public enum BreakKind: String, Codable, CaseIterable, Identifiable, Sendable {
     /// One line under the state label, so a work mode says it is still work.
     public var sessionNote: String {
         switch self {
-        case .standingBlock: return "Still working. Sit down when you're done."
+        case .standingBlock, .balanceBoard: return "Still working. Sit down when you're done."
         case .walkingPad: return "Still working at an easy pace."
         case .lunch, .outdoorWalk: return "Away from the Mac. Come back when you're done."
         case .custom: return "Still working if you are. End it when you're done."
@@ -177,7 +177,7 @@ public enum EquipmentKind: String, Codable, CaseIterable, Identifiable, Sendable
         case .standingDesk: return "Standing blocks, 30 min with a sit-down cue"
         case .walkingPad: return "Walking sessions, 15–30 min"
         case .pranaMat: return "Mobility sequences, 5–10 min"
-        case .balanceBoard: return "Interval sets, 5 min"
+        case .balanceBoard: return "Standing on the board while you work"
         case .handGrips: return "Sets with rest timer, 2–3 min"
         }
     }
@@ -287,14 +287,8 @@ public struct CustomEquipment: Codable, Identifiable, Hashable, Sendable {
     /// The id of the activity this equipment contributes to the exercise list.
     public var exerciseID: String { "custom-" + id }
 
-    public var exercise: ExerciseDef {
-        // Steps turn a short activity into cards, like the stretches. A long
-        // one stays a countdown: it is a block to work through, not to watch.
-        ExerciseDef(id: exerciseID, kind: .custom, name: name,
-                    minutesLow: minutes, minutesHigh: minutes, intensity: intensity,
-                    steps: steps,
-                    guidance: steps.isEmpty || minutes >= Self.blockMinutes ? .countdown : .stepCards)
-    }
+    /// The exercise of the activity this equipment brings with it.
+    public var exercise: ExerciseDef { ActivityMigration.activity(for: self).exercise }
 }
 
 // MARK: - Guidance
@@ -583,10 +577,12 @@ public enum ExerciseLibrary {
                     equipment: .pranaMat, minutesLow: 5, minutesHigh: 8, intensity: 2,
                     steps: ["90/90 hip switch, 8 each side", "Glute bridge, 10 reps", "Supine twist, 45 s each side", "Knees to chest, 45 s"],
                     guidance: .poseSequence),
-        ExerciseDef(id: "balance-intervals", kind: .balanceBoard, name: "Balance board intervals",
-                    equipment: .balanceBoard, minutesLow: 5, minutesHigh: 5, intensity: 2,
-                    steps: ["40 s rock, 20 s rest", "Five rounds", "Keep knees soft"],
-                    guidance: .intervalTimer, interval: .balance),
+        // A board to stand on while working: one more way of standing, not
+        // a set of intervals. The id is the old one, so history carries over.
+        ExerciseDef(id: "balance-intervals", kind: .balanceBoard, name: "Balance board",
+                    equipment: .balanceBoard, minutesLow: 10, minutesHigh: 30, intensity: 1,
+                    steps: ["Step on the board", "Keep your knees soft", "Shift your weight as you work"],
+                    guidance: .countdown),
         ExerciseDef(id: "grips-sets", kind: .gripSets, name: "Grip sets",
                     equipment: .handGrips, minutesLow: 2, minutesHigh: 3, intensity: 3,
                     steps: ["10 reps per hand", "Rest 30 s", "Three sets"],
@@ -613,38 +609,40 @@ public enum ExerciseLibrary {
         all.filter { $0.kind == kind }
     }
 
-    /// The same exercises with the user's per-exercise adjustments applied.
+    /// The exercises of a kind as my activities describe them.
     public static func forKind(_ kind: BreakKind, settings: AppSettings) -> [ExerciseDef] {
-        forKind(kind).map { settings.resolved($0) }
+        everything(settings: settings).filter { $0.kind == kind }
     }
 
     public static func find(_ id: String) -> ExerciseDef? {
         all.first { $0.id == id }
     }
 
-    /// Built-in exercises plus one per piece of equipment the user added.
+    static var lunch: [ExerciseDef] { all.filter { $0.kind == .lunch } }
+
+    /// One exercise per activity, plus lunch, which keeps its own rule.
     public static func everything(settings: AppSettings) -> [ExerciseDef] {
-        all + settings.customEquipment.map(\.exercise)
+        settings.activities.map(\.exercise) + lunch
     }
 
     public static func find(_ id: String, settings: AppSettings) -> ExerciseDef? {
         everything(settings: settings).first { $0.id == id }
     }
 
-    /// What the engine may suggest: nothing disabled, nothing that needs
-    /// equipment the user does not have or has switched off.
+    /// What can be started by hand: every activity whose equipment I have
+    /// and have switched on. Off activities are in; they are never suggested.
     public static func available(settings: AppSettings) -> [ExerciseDef] {
-        let enabled = Set(settings.equipment.filter(\.enabled).map(\.id))
-        let disabledExercises = Set(settings.disabledExerciseIDs)
-        let builtIn = all.filter { ex in
-            if disabledExercises.contains(ex.id) { return false }
-            if let eq = ex.equipment, !enabled.contains(eq) { return false }
-            return true
-        }
-        let custom = settings.customEquipment
-            .filter { $0.enabled && !disabledExercises.contains($0.exerciseID) }
-            .map(\.exercise)
-        return (builtIn + custom).map { settings.resolved($0) }
+        settings.availableActivities.map(\.exercise) + lunch
+    }
+
+    /// What the menu and the forecast may suggest.
+    public static func suggestable(settings: AppSettings) -> [ExerciseDef] {
+        settings.suggestableActivities.map(\.exercise)
+    }
+
+    /// What a break plan may hold: everything suggestable, and lunch.
+    public static func plannable(settings: AppSettings) -> [ExerciseDef] {
+        suggestable(settings: settings) + lunch
     }
 }
 
@@ -769,7 +767,12 @@ public struct DayTargets: Codable, Hashable, Sendable {
         lunchMinutes = (try? c.decode(Int.self, forKey: .lunchMinutes)) ?? d.lunchMinutes
         reflection = (try? c.decode(Int.self, forKey: .reflection)) ?? d.reflection
         let stored = try? c.decode([LossyDecoded<ActivityTarget>].self, forKey: .activities)
-        activities = stored?.compactMap(\.value) ?? []
+        // Targets from before activities were keyed by kind for the built-ins.
+        activities = (stored?.compactMap(\.value) ?? []).map {
+            var target = $0
+            target.activity = ActivityTargets.currentKey($0.activity)
+            return target
+        }
     }
 }
 
@@ -999,6 +1002,19 @@ public struct BreakEvent: Codable, Identifiable, Hashable, Sendable {
     /// The break plan item this session started from, when it came from one.
     /// Recorded only so applied and rule-picked breaks can be compared.
     public var planItemID: String?
+    /// What was logged: reps in all, or minutes. Missing on records from
+    /// before amounts were logged.
+    public var amount: Int?
+    /// What the session counts for toward its activity's target: 1 for a
+    /// full session, less for a short one, at most 1.5. Missing means a full
+    /// session, so old records keep counting.
+    public var credit: Double?
+
+    /// What this session counts for toward its activity's target.
+    public var sessionCredit: Double {
+        guard outcome == .done, minutes > 0 else { return 0 }
+        return max(0, min(Activity.maxCredit, credit ?? 1))
+    }
 
     public init(id: String = IDGen.make("break"), dayKey: String, exerciseID: String,
                 kind: BreakKind, plannedAt: Date, escalationStep: Int = 0,
@@ -1007,7 +1023,10 @@ public struct BreakEvent: Codable, Identifiable, Hashable, Sendable {
                 minutes: Int = 0, needsConfirmation: Bool = false,
                 sourceEventID: String? = nil, pausedSeconds: TimeInterval? = nil,
                 isManual: Bool = false, title: String? = nil,
-                countsAsStanding: Bool? = nil, planItemID: String? = nil) {
+                countsAsStanding: Bool? = nil, planItemID: String? = nil,
+                amount: Int? = nil, credit: Double? = nil) {
+        self.amount = amount
+        self.credit = credit
         self.title = title
         self.countsAsStanding = countsAsStanding
         self.id = id
@@ -1060,6 +1079,8 @@ public struct BreakEvent: Codable, Identifiable, Hashable, Sendable {
         countsAsStanding = (try? c.decode(Bool.self, forKey: .countsAsStanding))
             ?? (storedKind == nil ? true : nil)
         planItemID = try? c.decode(String.self, forKey: .planItemID)
+        amount = try? c.decode(Int.self, forKey: .amount)
+        credit = try? c.decode(Double.self, forKey: .credit)
     }
 
     public var isDone: Bool { outcome == .done }
@@ -1113,6 +1134,12 @@ public enum BreakAccount {
         var lunch = 0
         for item in breaks where item.outcome == .done && item.minutes > 0 {
             let minutes = max(0, item.minutes)
+            // A session says for itself what it counts for. Records from
+            // before that fall back to what their kind used to mean.
+            if let full = item.countsAsStanding, item.kind != .lunch {
+                standing += full ? minutes : max(1, minutes / 2)
+                continue
+            }
             switch item.kind {
             case .standingBlock, .walkingPad, .balanceBoard, .outdoorWalk:
                 standing += minutes
@@ -1480,42 +1507,6 @@ public struct StandingOverride: Codable, Hashable, Sendable {
     }
 }
 
-/// An exercise the user picked for one break slot in today's plan. It wins
-/// over the rules and the AI plan for the next break that comes due in the
-/// slot, and is used up by it.
-public struct BreakPin: Codable, Identifiable, Hashable, Sendable {
-    public var id: String
-    public var dayKey: String
-    /// The slot's start. Breaks drift with the interval, so a break a little
-    /// early still belongs to the slot.
-    public var start: Date
-    public var until: Date
-    public var exerciseID: String
-    /// The length picked with it, when one was. `nil` lets Dayline suggest.
-    public var minutes: Int?
-
-    /// How long before the slot a break may come due and still take the pin.
-    public static let leadMinutes = 20
-
-    public init(dayKey: String, start: Date, until: Date, exerciseID: String, minutes: Int? = nil) {
-        self.id = "pin-\(Int(start.timeIntervalSince1970))"
-        self.dayKey = dayKey
-        self.start = start
-        self.until = max(until, start.adding(minutes: 1))
-        self.exerciseID = exerciseID
-        self.minutes = minutes.map { max(1, $0) }
-    }
-
-    public func covers(_ date: Date) -> Bool {
-        date >= start.adding(minutes: -Self.leadMinutes) && date < until
-    }
-
-    /// The pin a break at `date` belongs to: the earliest slot that covers it.
-    public static func current(_ pins: [BreakPin], at date: Date) -> BreakPin? {
-        pins.filter { $0.covers(date) }.min { $0.start < $1.start }
-    }
-}
-
 /// A planned break the user dropped before it came due. No break comes due
 /// inside the slot; the ones before and after keep their times.
 public struct BreakSkip: Codable, Identifiable, Hashable, Sendable {
@@ -1531,6 +1522,10 @@ public struct BreakSkip: Codable, Identifiable, Hashable, Sendable {
     /// What the skipped event carries where a taken break names its exercise.
     public static let exerciseID = "skip"
 
+    /// How long before a slot a break may come due and still belong to it.
+    /// Breaks drift with the interval, so one a little early is the same break.
+    public static let leadMinutes = 20
+
     public init(dayKey: String, start: Date, until: Date, reason: SkipReason, eventID: String) {
         self.id = "skip-\(Int(start.timeIntervalSince1970))"
         self.dayKey = dayKey
@@ -1540,11 +1535,10 @@ public struct BreakSkip: Codable, Identifiable, Hashable, Sendable {
         self.eventID = eventID
     }
 
-    /// A break belongs to a slot from a little before its start, the same
-    /// window a pin uses, so a break that drifts early is still the one
-    /// that was skipped.
+    /// A break belongs to a slot from a little before its start, so a break
+    /// that drifts early is still the one that was skipped.
     public func covers(_ date: Date) -> Bool {
-        date >= start.adding(minutes: -BreakPin.leadMinutes) && date < until
+        date >= start.adding(minutes: -BreakSkip.leadMinutes) && date < until
     }
 
     /// When a break that would come due at `due` comes due instead: at the
@@ -1648,8 +1642,7 @@ public struct PlanItem: Identifiable, Hashable, Sendable {
     public var eventID: String?
     /// For a break slot: when the free time it sits in runs out.
     public var gapEnd: Date?
-    /// For a break slot: when the next slot takes over, or the gap ends. A
-    /// pin for this slot holds until then.
+    /// For a break slot: when the next slot takes over, or the gap ends.
     public var until: Date?
 
     public init(id: String = IDGen.make("plan"), kind: PlanItemKind, start: Date, end: Date,
@@ -1843,8 +1836,11 @@ public struct AppState: Codable, Sendable {
     /// "Always" choices for meetings, by title key. Unlike a choice for one
     /// occurrence, these are kept until changed.
     public var meetingChoices: [String: StandingChoice]
-    /// Exercises picked by hand for break slots in today's plan.
-    public var breakPins: [BreakPin]
+    /// What each break moment showed and what was started from it. The
+    /// last four weeks, for "You take it".
+    public var breakOffers: [BreakOffer]
+    /// Title keys of meetings marked "Camera off in This Meeting".
+    public var cameraOffMeetings: [String]
     /// Planned breaks dropped ahead of time, for today.
     public var breakSkips: [BreakSkip]
     /// Planned breaks moved to another time, for today.
@@ -1876,6 +1872,8 @@ public struct AppState: Codable, Sendable {
     public var lastBreakPlanAttempt: BreakPlanAttempt?
     /// Today's on-demand requests, for the rate limit.
     public var breakAdviceUsage: BreakAdviceUsage?
+    /// The coach conversation and what matters, by day. Two weeks are kept.
+    public var dayChats: [String: DayChat]
     public var lastBackupAt: Date?
     /// The system time zone when the app last looked, to notice travel.
     public var lastTimeZoneID: String?
@@ -1899,7 +1897,8 @@ public struct AppState: Codable, Sendable {
         self.dismissedStandingEventIDs = []
         self.standingOverrides = [:]
         self.meetingChoices = [:]
-        self.breakPins = []
+        self.breakOffers = []
+        self.cameraOffMeetings = []
         self.breakSkips = []
         self.breakMoves = []
         self.breakAdditions = []
@@ -1918,6 +1917,7 @@ public struct AppState: Codable, Sendable {
         self.breakPlans = [:]
         self.lastBreakPlanAttempt = nil
         self.breakAdviceUsage = nil
+        self.dayChats = [:]
         self.lastBackupAt = nil
         self.lastTimeZoneID = nil
         self.loadDropCount = 0
@@ -1931,8 +1931,8 @@ public struct AppState: Codable, Sendable {
         case lastGarminSync, lastDeviceSync, lastGarminWarnings
         case lastWeeklyInsightAt, lastWeeklyInsightWeek, lastBreakPlanAttempt
         case breakPlans, breakAdviceUsage, lastBackupAt, lastTimeZoneID
-        case endedMeetings, standingOverrides, breakPins, breakSkips, breakMoves, breakAdditions
-        case meetingChoices
+        case endedMeetings, standingOverrides, breakSkips, breakMoves, breakAdditions
+        case meetingChoices, breakOffers, cameraOffMeetings, dayChats
     }
 
     public init(from decoder: Decoder) throws {
@@ -1990,12 +1990,18 @@ public struct AppState: Codable, Sendable {
         let choiceMap = try? c.decode([String: LossyDecoded<StandingChoice>].self,
                                       forKey: .meetingChoices)
         meetingChoices = choiceMap?.compactMapValues(\.value) ?? [:]
-        breakPins = lossyArray(BreakPin.self, .breakPins)
+        breakOffers = lossyArray(BreakOffer.self, .breakOffers)
+        cameraOffMeetings = Array(Set(lossyArray(String.self, .cameraOffMeetings)))
         breakSkips = lossyArray(BreakSkip.self, .breakSkips)
         breakMoves = lossyArray(BreakMove.self, .breakMoves)
         breakAdditions = lossyArray(BreakAddition.self, .breakAdditions)
         lastBreakPlanAttempt = try? c.decode(BreakPlanAttempt.self, forKey: .lastBreakPlanAttempt)
         breakAdviceUsage = try? c.decode(BreakAdviceUsage.self, forKey: .breakAdviceUsage)
+        let chatMap = try? c.decode([String: LossyDecoded<DayChat>].self, forKey: .dayChats)
+        dayChats = chatMap?.compactMapValues(\.value) ?? [:]
+        if let chatMap {
+            drops += chatMap.values.filter { $0.value == nil }.count
+        }
         loadDropCount = drops
 
         activeTalkSession = try? c.decode(TalkSession.self, forKey: .activeTalkSession)
@@ -2073,26 +2079,24 @@ public struct AppState: Codable, Sendable {
         }
     }
 
-    public func breakPins(on dayKey: String) -> [BreakPin] {
-        breakPins.filter { $0.dayKey == dayKey }
+    /// Records what a break moment showed and what was started from it.
+    public mutating func recordOffer(shown: [String], started: String?, at date: Date,
+                                     calendar: Calendar = .current) {
+        guard !shown.isEmpty || started != nil else { return }
+        breakOffers = BreakOffer.pruned(breakOffers, now: date, calendar: calendar)
+        breakOffers.append(BreakOffer(at: date, dayKey: DayKey.make(date, calendar: calendar),
+                                      shown: shown, started: started))
     }
 
-    /// Pins one exercise to a slot, or with `nil` hands the slot back to the
-    /// engine. One pin per slot, and only today's are kept.
-    public mutating func setBreakPin(exerciseID: String?, dayKey: String, start: Date, until: Date,
-                                     minutes: Int? = nil) {
-        breakPins.removeAll { $0.dayKey != dayKey || $0.start == start }
-        if let exerciseID {
-            breakPins.append(BreakPin(dayKey: dayKey, start: start, until: until,
-                                      exerciseID: exerciseID, minutes: minutes))
-            breakPins.sort { $0.start < $1.start }
-        }
+    /// "Camera off in This Meeting": kept for every meeting with this title.
+    public mutating func setCameraOff(_ off: Bool, title: String) {
+        let key = MeetingHabits.titleKey(title)
+        cameraOffMeetings.removeAll { $0 == key }
+        if off, !key.isEmpty { cameraOffMeetings.append(key) }
     }
 
-    /// A break was started or skipped: the pin it belonged to has done its job.
-    public mutating func useBreakPin(at date: Date, dayKey: String) {
-        guard let pin = BreakPin.current(breakPins(on: dayKey), at: date) else { return }
-        breakPins.removeAll { $0.id == pin.id }
+    public func isCameraOff(title: String) -> Bool {
+        cameraOffMeetings.contains(MeetingHabits.titleKey(title))
     }
 
     public func breakSkips(on dayKey: String) -> [BreakSkip] {
@@ -2100,7 +2104,7 @@ public struct AppState: Codable, Sendable {
     }
 
     /// Drops one planned break: records it as skipped and marks its slot.
-    /// One skip per slot, and only today's are kept. A pin on the slot goes.
+    /// One skip per slot, and only today's are kept.
     public mutating func skipPlannedBreak(dayKey: String, start: Date, until: Date,
                                           reason: SkipReason, at now: Date) {
         breakSkips.removeAll { $0.dayKey != dayKey }
@@ -2112,7 +2116,6 @@ public struct AppState: Codable, Sendable {
         breakSkips.append(BreakSkip(dayKey: dayKey, start: start, until: until, reason: reason,
                                     eventID: event.id))
         breakSkips.sort { $0.start < $1.start }
-        breakPins.removeAll { $0.start == start }
     }
 
     public func breakMoves(on dayKey: String) -> [BreakMove] {
@@ -2121,19 +2124,13 @@ public struct AppState: Codable, Sendable {
 
     /// Moves one planned break. `from` is the slot's planned start, which
     /// keeps the move tied to the slot; `current` is where the break is now.
-    /// Moving it back to `from` removes the move. A pin on the slot comes
-    /// with it. Only today's moves are kept, and nothing goes in the record:
-    /// nothing is learned from a move.
-    public mutating func moveBreak(dayKey: String, from: Date, current: Date, to: Date, fromUntil: Date) {
+    /// Moving it back to `from` removes the move. Only today's moves are
+    /// kept, and nothing goes in the record: nothing is learned from a move.
+    public mutating func moveBreak(dayKey: String, from: Date, to: Date, fromUntil: Date) {
         breakMoves.removeAll { $0.dayKey != dayKey || $0.from == from }
         if to != from {
             breakMoves.append(BreakMove(dayKey: dayKey, from: from, to: to, fromUntil: fromUntil))
             breakMoves.sort { $0.from < $1.from }
-        }
-        for index in breakPins.indices where breakPins[index].dayKey == dayKey && breakPins[index].start == current {
-            let length = breakPins[index].until.timeIntervalSince(breakPins[index].start)
-            breakPins[index].start = to
-            breakPins[index].until = to.addingTimeInterval(max(60, length))
         }
     }
 
@@ -2141,45 +2138,27 @@ public struct AppState: Codable, Sendable {
         breakAdditions.filter { $0.dayKey == dayKey }
     }
 
-    /// Adds a break to today's plan at `start`, with an exercise when one
-    /// was picked. Only today's additions are kept; one per start.
-    public mutating func addBreak(dayKey: String, start: Date, until: Date, exerciseID: String?,
-                                  minutes: Int? = nil) {
+    /// Adds a break to today's plan at `start`. What it is gets picked when
+    /// it comes due. Only today's additions are kept; one per start.
+    public mutating func addBreak(dayKey: String, start: Date) {
         breakAdditions.removeAll { $0.dayKey != dayKey || $0.start == start }
         breakAdditions.append(BreakAddition(dayKey: dayKey, start: start))
         breakAdditions.sort { $0.start < $1.start }
-        setBreakPin(exerciseID: exerciseID, dayKey: dayKey, start: start, until: until, minutes: minutes)
     }
 
-    /// Takes an added break out of the plan, with its pin. Nothing goes in
-    /// the record: the planner never suggested it.
+    /// Takes an added break out of the plan. Nothing goes in the record:
+    /// the planner never suggested it.
     public mutating func removeAddedBreak(dayKey: String, start: Date) {
         breakAdditions.removeAll { $0.dayKey == dayKey && $0.start == start }
-        breakPins.removeAll { $0.dayKey == dayKey && $0.start == start }
     }
 
-    /// Moves an added break to another time. Its pin comes with it.
+    /// Moves an added break to another time.
     public mutating func moveAddedBreak(dayKey: String, from: Date, to: Date) {
         guard from != to, breakAdditions.contains(where: { $0.dayKey == dayKey && $0.start == from })
         else { return }
         breakAdditions.removeAll { $0.dayKey == dayKey && ($0.start == from || $0.start == to) }
         breakAdditions.append(BreakAddition(dayKey: dayKey, start: to))
         breakAdditions.sort { $0.start < $1.start }
-        for pin in breakPins.indices where breakPins[pin].dayKey == dayKey && breakPins[pin].start == from {
-            let length = breakPins[pin].until.timeIntervalSince(breakPins[pin].start)
-            breakPins[pin].start = to
-            breakPins[pin].until = to.addingTimeInterval(max(60, length))
-            breakPins[pin].id = "pin-\(Int(to.timeIntervalSince1970))"
-        }
-    }
-
-    /// Gives each of today's pins the window of the slot that now starts
-    /// where it does. Moving a break changes where its neighbours hold until.
-    public mutating func refreshPinWindows(dayKey: String, slots: [PlanItem]) {
-        for index in breakPins.indices where breakPins[index].dayKey == dayKey {
-            guard let slot = slots.first(where: { $0.start == breakPins[index].start }) else { continue }
-            breakPins[index].until = max(slot.until ?? slot.gapEnd ?? slot.end, slot.start.adding(minutes: 1))
-        }
     }
 
     /// Puts a skipped break back: the slot and the day's record are as they

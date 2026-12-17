@@ -98,11 +98,6 @@ public struct BreakHabits: Equatable, Sendable {
     /// Plain sentences for Settings, so the adaptation is never invisible.
     public func notes() -> [String] {
         var lines: [String] = []
-        for kind in BreakKind.allCases where isAvoided(kind) {
-            guard let tally = kinds[kind] else { continue }
-            let judged = tally.taken + tally.declined
-            lines.append("\(kind.title): turned down \(tally.declined) of \(judged) times, so it is now suggested last.")
-        }
         let busyHours = (0..<24).filter { isBusyHour($0) }
         for hour in busyHours {
             guard let tally = hours[hour] else { continue }

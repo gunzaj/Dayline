@@ -389,7 +389,8 @@ extension AppModel {
             status.title = "Day off"
         case .confirm:
             status.title = pendingConfirmation?.title ?? "Break"
-            status.detail = "\(pendingConfirmation?.minutes ?? 0) min. Count it?"
+            status.detail = pendingConfirmation?.amountText.map { "\($0). Log it?" }
+                ?? "\(pendingConfirmation?.minutes ?? 0) min. Count it?"
         case .session:
             status.title = session?.exercise.displayTitle ?? "Break"
         case .notStarted:
@@ -397,8 +398,16 @@ extension AppModel {
         case .ended:
             status.title = "Day closed"
         case .due:
-            status.title = breakName
-            status.detail = decision.why
+            // The top card only: its name, its session and the first of
+            // its two facts. Lunch keeps its own line.
+            if decision.kind != .lunch, let best = decision.menu?.best, best.id == decision.exercise?.id {
+                status.title = best.activity.name
+                let fact = best.why.components(separatedBy: " · ").first ?? best.why
+                status.detail = "\(best.activity.dose.replacingOccurrences(of: "×", with: "x")). \(fact)."
+            } else {
+                status.title = breakName
+                status.detail = decision.why
+            }
         case .focus:
             status.title = "Focus"
         case .waiting:
@@ -447,7 +456,8 @@ extension AppModel {
         case .snooze:
             snoozeUpcomingBreak()
         case .skip:
-            skipBreak(reason: .busy)
+            // "Not now" on the display. Lunch is skipped as before.
+            if decision.kind == .lunch { skipBreak(reason: .busy) } else { notNow() }
         case .pause:
             pauseSession()
         case .resume:

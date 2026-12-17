@@ -518,7 +518,7 @@ struct SummariesView: View {
                 SectionHeader(text: "Activity Mix")
                 Spacer()
                 if mix.targeted.isEmpty {
-                    Button("Set Targets") { model.openSettings(tab: .breaks) }
+                    Button("Set Up Activities") { model.openSettings(tab: .activities) }
                         .buttonStyle(LinkButtonStyle())
                 } else {
                     Text("\(mix.targeted.filter(\.isMet).count) of \(Fmt.count(mix.targeted.count, "target")) met")
@@ -526,7 +526,7 @@ struct SummariesView: View {
                 }
             }
             if mix.rows.isEmpty {
-                Text("No activities this week yet. Each one you finish gets a row here, and a target shows how far along it is.")
+                Text("No activities this week yet. Each one you switched on or finished gets a row here, with how far along it is.")
                     .font(.dlCaption).foregroundStyle(DL.muted)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
@@ -553,11 +553,16 @@ struct SummariesView: View {
                         }
                         .frame(width: 170, alignment: .leading)
                         .help(row.title)
-                        ForEach(Array(row.perDay.enumerated()), id: \.offset) { _, count in
-                            Text(count == 0 ? "·" : "\(count)")
+                        ForEach(Array(row.perDay.enumerated()), id: \.offset) { index, count in
+                            // A daily count: green when met. A missed day
+                            // stays missed and adds no debt.
+                            let met = row.metPerDay.indices.contains(index) ? row.metPerDay[index] : nil
+                            Text(count == 0 && met != false ? "·" : "\(count)")
                                 .font(.dlCaption.weight(count == 0 ? .regular : .semibold).monospacedDigit())
-                                .foregroundStyle(count == 0 ? DL.faint : DL.ink)
+                                .foregroundStyle(met == true ? DL.calm
+                                                 : (met == false ? DL.critText : (count == 0 ? DL.faint : DL.ink)))
                                 .frame(width: 30)
+                                .help(met == true ? "Met" : (met == false ? "Missed" : ""))
                         }
                         Text("\(row.sessions)× · \(Fmt.compactDuration(row.minutes))")
                             .font(.dlCaption.monospacedDigit())

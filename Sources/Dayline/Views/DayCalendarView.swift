@@ -87,60 +87,21 @@ extension AppModel {
 @MainActor
 enum PlanMenus {
 
-    /// A planned break, or the one that is due: what it is, how long, when,
-    /// or not at all.
+    /// A planned break, or the one that is due: when, or not at all. What it
+    /// is gets picked at the break, so the plan only shows the likely one.
     @ViewBuilder
     static func breakItems(model: AppModel, slot: PlanItem?, isDue: Bool) -> some View {
-        let pinned = slot.flatMap { slot in
-            model.state.breakPins(on: model.todayKey()).first { $0.start == slot.start }
-        }
         let pick = slot.flatMap { model.slotPick($0) }
-        let options = slot.map {
-            BreakForecast.options(for: $0, settings: model.settings, now: model.now)
-        } ?? []
-        Menu("Activity") {
-            if let slot {
-                ForEach(options) { exercise in
-                    Toggle("\(exercise.name) · \(model.exerciseDurations.minutes(for: exercise, room: BreakForecast.room(in: slot, now: model.now))) min",
-                           isOn: Binding(
-                            get: { pinned?.exerciseID == exercise.id },
-                            set: { _ in model.setBreakPin(exerciseID: exercise.id, slot: slot) }))
-                }
-            }
-        }
-        .disabled(slot == nil || options.isEmpty)
-        Menu("Length") {
-            if let slot, let pick {
-                ForEach(model.lengthOptions(for: pick.exercise, slot: slot), id: \.self) { minutes in
-                    Toggle("\(minutes) min", isOn: Binding(
-                        get: { pick.minutes == minutes },
-                        set: { _ in model.setBreakPin(exerciseID: pick.exercise.id, slot: slot,
-                                                      minutes: minutes) }))
-                }
-            }
-        }
-        .disabled(slot == nil || pick == nil)
-        if let slot, pinned != nil {
-            Button("Let Dayline Choose") { model.setBreakPin(exerciseID: nil, slot: slot) }
-        } else {
-            Button("Keep This Pick") {
-                if let slot, let pick {
-                    model.setBreakPin(exerciseID: pick.exercise.id, slot: slot, minutes: pick.minutes)
-                }
-            }
-            .disabled(slot == nil || pick == nil)
-        }
-        Divider()
         // The due break is skipped as before, and the next prompt moves on
         // from now. A break still ahead is dropped where it stands, and the
         // reason is asked in the same gesture.
         if isDue {
             Button("Start Now") { model.startBreakNow() }
                 .disabled(!model.decision.isDue || model.session != nil)
-            Button("Skip This Break") { model.skipBreak(reason: .busy) }
+            Button("Not Now") { model.notNow() }
                 .disabled(!model.decision.isDue)
         } else {
-            Button("Start Now") {
+            Button(pick.map { "Start \($0.exercise.name) Now" } ?? "Start Now") {
                 if let slot { model.startSlotNow(slot) }
             }
             .disabled(slot == nil || pick == nil || model.session != nil
@@ -164,21 +125,13 @@ enum PlanMenus {
         Button("Open in Plan") { model.openPlan() }
     }
 
-    /// Add Break: a quarter hour in today's free time, then what to do, or
-    /// leave it to Dayline.
+    /// Add Break: a quarter hour in today's free time. What it is gets picked
+    /// when it comes due.
     @ViewBuilder
     static func addBreakItems(model: AppModel) -> some View {
         let times = model.addBreakTimes
         ForEach(times, id: \.self) { time in
-            Menu(Fmt.time.string(from: time)) {
-                Button("Let Dayline Choose") { model.addBreak(at: time) }
-                Divider()
-                ForEach(model.addBreakOptions(at: time), id: \.exercise.id) { option in
-                    Button("\(option.exercise.name) · \(option.minutes) min") {
-                        model.addBreak(at: time, exerciseID: option.exercise.id)
-                    }
-                }
-            }
+            Button(Fmt.time.string(from: time)) { model.addBreak(at: time) }
         }
         if times.isEmpty {
             Text("No free time left today")
@@ -224,6 +177,16 @@ enum PlanMenus {
             Divider()
             standingChoices(model: model, eventID: eventID,
                             editable: model.canEditStanding(eventID: eventID, end: end))
+            if let cameraOn = model.isCameraOn(eventID: eventID) {
+                Divider()
+                // 1:1s and small calls count as camera on. This is kept for
+                // every meeting with this title.
+                Toggle("Camera Off in This Meeting", isOn: Binding(
+                    get: { model.isCameraOffChosen(eventID: eventID) },
+                    set: { model.setCameraOff($0, eventID: eventID) }))
+                Text(cameraOn ? "Counts as camera on: only \"any call\" activities"
+                     : "Counts as camera off: \"camera off\" activities too")
+            }
         }
     }
 
@@ -245,8 +208,8 @@ enum PlanMenus {
         }()
         let options = StandingChoice.allCases.filter { choice in
             switch choice {
-            case .desk: return model.settings.isEquipmentEnabled(.standingDesk) || current == .desk
-            case .pad: return model.settings.isEquipmentEnabled(.walkingPad) || current == .pad
+            case .desk: return model.settings.callOption(.standing) != nil || current == .desk
+            case .pad: return model.settings.callOption(.walking) != nil || current == .pad
             case .sitting: return true
             }
         }

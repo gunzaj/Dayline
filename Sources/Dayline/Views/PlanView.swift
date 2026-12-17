@@ -301,12 +301,20 @@ struct PlanView: View {
             return taken.outcome == .done ? "\(taken.displayTitle) · \(taken.minutes) min"
                 : taken.displayTitle
         }
-        if let pick { return "\(pick.exercise.name) · \(pick.minutes) min" }
+        if let pick { return "Likely: \(pick.exercise.name) · \(pick.minutes) min" }
         return item.title
     }
 
     private func slotDetail(_ item: PlanItem, pick: SlotForecast?, taken: BreakEvent?) -> String {
-        guard item.kind == .breakOpportunity else { return item.detail }
+        guard item.kind == .breakOpportunity else {
+            // A call is a break moment too: the forecast says what fits it.
+            guard item.kind == .meeting, let eventID = item.eventID, item.end > model.now,
+                  day?.end == nil, let row = model.dayForecast.row(forEvent: eventID) else { return item.detail }
+            let camera = row.moment.situation == .cameraOn ? "camera on" : "camera off"
+            let call = row.pick.map { "Likely in this call: \($0.activity.name) · \($0.activity.dose) (\(camera))" }
+                ?? "Nothing due fits this call (\(camera))"
+            return item.detail.isEmpty ? call : "\(item.detail) · \(call)"
+        }
         if let taken {
             return taken.outcome == .done ? "Done" : (taken.skipReason?.label ?? "Skipped")
         }
@@ -315,24 +323,20 @@ struct PlanView: View {
         return item.chip == "After long block" ? "\(item.detail) · \(pick.note)" : pick.note
     }
 
-    /// The chip as a menu: which activity this break is, how long, when, or
-    /// not at all. The same items as the right-click menu.
+    /// The chip as a menu: when this break is, or not at all. The same items
+    /// as the right-click menu. What it is gets picked at the break.
     private func slotMenu(_ item: PlanItem, pick: SlotForecast?, isDue: Bool) -> some View {
-        let pinned = model.state.breakPins(on: dayKey).first { $0.start == item.start }
         let time = Fmt.time.string(from: item.start)
         return Menu {
             PlanMenus.breakItems(model: model, slot: item, isDue: isDue)
         } label: {
-            Chip(text: pinned != nil ? "Your pick" : (pick == nil ? item.chip : "Edit"),
-                 style: pinned != nil ? .accent : .plain,
-                 symbol: pinned != nil ? "pin.fill" : nil,
-                 trailingSymbol: "chevron.down")
+            Chip(text: pick == nil ? item.chip : "Edit", style: .plain, trailingSymbol: "chevron.down")
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("Change the activity or its length, start it now, move it or skip it.")
+        .help("Start it now, move it or skip it. What it is gets picked at the break.")
         .accessibilityLabel("Edit the \(time) break")
     }
 

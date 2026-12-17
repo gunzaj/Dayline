@@ -2,6 +2,8 @@
 
 Dec 4, 2026 · Status: built, 1,029 checks pass, UI not yet reviewed on screen
 
+Parts 1, 2 and 4 (targets, pins, catch-up picking) are replaced by `docs/SPEC-ACTIVITIES.md`.
+
 ## Problem
 
 Dayline gets me out of the chair. It does NOT know which activities I want.

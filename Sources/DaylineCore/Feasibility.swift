@@ -53,7 +53,7 @@ public enum Feasibility {
     /// `events` are today's activities. `now` before work hours is read as
     /// the start of them, so the card is right before the day begins too.
     public static func report(plan: DayPlan, day: WorkDay?, settings: AppSettings,
-                              events: [BreakEvent], targets: [ActivityProgress] = [],
+                              events: [BreakEvent], shortfalls: [ForecastShortfall] = [],
                               standingChoices: [String: StandingChoice] = [:],
                               dismissedEventIDs: Set<String> = [],
                               now: Date) -> FeasibilityReport? {
@@ -104,8 +104,8 @@ public enum Feasibility {
         // MARK: Moved minutes
 
         var standFor: [FeasibilityReport.Call] = []
-        let standTarget: StandingChoice? = settings.isEquipmentEnabled(.standingDesk) ? .desk
-            : (settings.isEquipmentEnabled(.walkingPad) ? .pad : nil)
+        let standTarget: StandingChoice? = settings.callOption(.standing) != nil ? .desk
+            : (settings.callOption(.walking) != nil ? .pad : nil)
         let movedNeeded = dayTargets.standingMinutes - (day?.standingMinutes ?? 0)
         if dayTargets.standingMinutes > 0, movedNeeded > 0 {
             func remaining(_ event: CalendarEvent) -> Int {
@@ -172,29 +172,11 @@ public enum Feasibility {
             }
         }
 
-        // MARK: Activity targets for today
+        // MARK: Activities the forecast says will fall short today
 
-        let available = ExerciseLibrary.available(settings: settings)
-        for progress in targets where progress.target.period == .day && !progress.isMet {
-            let fitting = available.filter { ActivityTargets.key(for: $0) == progress.id }
-            guard let shortest = fitting.map(\.minutesLow).min() else {
-                lines.append(.init(id: "activity-" + progress.id, topic: .activity, level: .short,
-                                   text: "\(progress.title) has a target but is switched off."))
-                continue
-            }
-            let rooms = ahead.map(\.minutes).filter { $0 >= shortest }
-            let fits: Bool
-            switch progress.target.unit {
-            case .sessions: fits = rooms.reduce(0) { $0 + $1 / shortest } >= progress.remaining
-            case .minutes: fits = rooms.reduce(0, +) >= progress.remaining
-            }
-            if rooms.isEmpty {
-                lines.append(.init(id: "activity-" + progress.id, topic: .activity, level: .short,
-                                   text: "No free \(shortest) minutes left today for \(progress.title)."))
-            } else if !fits {
-                lines.append(.init(id: "activity-" + progress.id, topic: .activity, level: .tight,
-                                   text: "\(progress.title) needs more room than today has left (\(progress.summary))."))
-            }
+        for shortfall in shortfalls {
+            lines.append(.init(id: "activity-" + shortfall.id, topic: .activity, level: .tight,
+                               text: shortfall.text))
         }
 
         return FeasibilityReport(lines: lines, standFor: standFor,

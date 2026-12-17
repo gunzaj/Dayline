@@ -12,6 +12,9 @@ final class SessionUI: ObservableObject {
     @Published var elapsed: TimeInterval = 0
     @Published var clock = Date()
     @Published var reps = 0
+    /// Reps counted in the sets already finished, which can be more than
+    /// the target when I keep going.
+    @Published var doneReps = 0
     @Published var sets = 1
     @Published var restUntil: Date?
     /// Which activity the rep counters belong to. Reopening the window keeps
@@ -59,6 +62,7 @@ struct SessionView: View {
             if ui.sessionID != model.session?.id {
                 ui.sessionID = model.session?.id
                 ui.reps = 0
+                ui.doneReps = 0
                 ui.sets = 1
                 ui.restUntil = nil
             }
@@ -70,11 +74,14 @@ struct SessionView: View {
                                     - session.pausedSeconds - pausedNow)
             }
         }
+        .onChange(of: ui.reps) { _, _ in syncCount() }
+        .onChange(of: ui.sets) { _, _ in syncCount() }
         .onChange(of: model.session?.id) { _, id in
             ui.elapsed = 0
             ui.clock = Date()
             ui.sessionID = id
             ui.reps = 0
+            ui.doneReps = 0
             ui.sets = 1
             ui.restUntil = nil
         }
@@ -274,11 +281,20 @@ struct SessionView: View {
                         .foregroundStyle(DL.ink)
                 }
             }
-            Text("\(pending.minutes) min will count. Nothing has been counted yet.")
-                .font(.dlBody)
-                .foregroundStyle(DL.muted)
+            if pending.amount != nil {
+                // What I actually did, before it is logged.
+                LogAmountControl(pending: pending)
+                Text("Planned: \(pending.activity?.dose ?? ""). Change it if you did more or less. Nothing has been counted yet.")
+                    .font(.dlBody)
+                    .foregroundStyle(DL.muted)
+                    .multilineTextAlignment(.center)
+            } else {
+                Text("\(pending.minutes) min will count. Nothing has been counted yet.")
+                    .font(.dlBody)
+                    .foregroundStyle(DL.muted)
+            }
             HStack(spacing: Space.xs) {
-                Button("Count It") { model.confirmPending(done: true) }
+                Button(pending.amount == nil ? "Count It" : "Log It") { model.confirmPending(done: true) }
                     .buttonStyle(PrimaryButtonStyle())
                     .accessibilityIdentifier("confirmation.count")
                 Button("Don't Count") { model.confirmPending(done: false) }
@@ -323,6 +339,19 @@ struct SessionView: View {
         }
     }
 
+    /// Tells the model what the counter stands at, so the log starts there.
+    private func syncCount() {
+        guard let session = model.session else { return }
+        switch session.exercise.guidance {
+        case .repCounter:
+            model.countedReps = ui.reps
+        case .setsReps:
+            model.countedReps = ui.doneReps + ui.reps
+        default:
+            break
+        }
+    }
+
     private func repContent(_ session: BreakSession) -> some View {
         let target = session.exercise.targetReps ?? 10
         return VStack(spacing: Space.sm) {
@@ -339,15 +368,18 @@ struct SessionView: View {
             Meter(progress: Double(ui.reps) / Double(max(1, target)), tint: ui.reps >= target ? DL.calm : DL.accent, height: 8)
                 .frame(width: 260)
             HStack(spacing: Space.xs) {
+                // Counting goes past the target, so extra reps reach the log.
                 Button("＋ One Rep") {
-                    if ui.reps < target { ui.reps += 1 }
+                    ui.reps += 1
                     if ui.reps % 3 == 0 { SoundPlayer.tick(enabled: model.settings.sounds) }
                 }
                 .buttonStyle(PrimaryButtonStyle())
                 Button("Reset") { ui.reps = 0 }
                     .buttonStyle(SecondaryButtonStyle())
             }
-            Text(ui.reps >= target ? "All reps done. Nice." : "Slow down on the way down. Two seconds up.")
+            Text(ui.reps > target ? "\(ui.reps - target) more than planned. Nice."
+                 : ui.reps == target ? "All reps done. Keep tapping if you do more."
+                 : "Slow down on the way down. Two seconds up.")
                 .font(.dlCaption)
                 .foregroundStyle(DL.muted)
         }
@@ -502,7 +534,7 @@ struct SessionView: View {
             HStack(spacing: Space.xs) {
                 Button("＋ Rep") {
                     guard !resting else { return }
-                    ui.reps = min(target, ui.reps + 1)
+                    ui.reps += 1
                 }
                 .buttonStyle(SecondaryButtonStyle())
                 .disabled(resting)
@@ -513,6 +545,7 @@ struct SessionView: View {
                         if ui.sets >= totalSets {
                             model.endSession()
                         } else {
+                            ui.doneReps += ui.reps
                             ui.reps = 0
                             ui.sets += 1
                             ui.restUntil = Date().addingTimeInterval(TimeInterval(rest))

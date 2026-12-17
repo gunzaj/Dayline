@@ -79,38 +79,66 @@ struct StatusCardView: View {
     private var dueCard: some View {
         let decision = model.decision
         let overdue = decision.step == .overlay
+        let isLunch = decision.kind == .lunch || model.menuCards.isEmpty
         return card(overdue ? .alert : .warm, label: overdue ? "Overdue" : "Due Now",
-                    symbol: "bell.fill", title: decision.exercise?.name ?? "Movement Break",
-                    detail: model.dueSummary, radius: Radius.overlayCard) {
-            // One row when it fits; with longer labels Snooze drops to its
-            // own row instead of being cut.
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: Space.xs) {
-                    startButton
-                    snoozeButton
-                    skipMenu
-                }
-                VStack(alignment: .leading, spacing: Space.xs) {
+                    symbol: "bell.fill",
+                    title: isLunch ? (decision.exercise?.name ?? "Movement Break") : "Your Break · Pick One",
+                    detail: isLunch ? model.dueSummary : "", radius: Radius.overlayCard) {
+            if isLunch {
+                // Lunch keeps its own rule. It is not a card.
+                ViewThatFits(in: .horizontal) {
                     HStack(spacing: Space.xs) {
                         startButton
+                        snoozeButton
                         skipMenu
                     }
-                    snoozeButton
+                    VStack(alignment: .leading, spacing: Space.xs) {
+                        HStack(spacing: Space.xs) {
+                            startButton
+                            skipMenu
+                        }
+                        snoozeButton
+                    }
                 }
-            }
-            if showOnDemand {
-                Button(model.planBusy ? "Asking…" : "Pick Something Else") {
-                    model.pickSomethingElse()
+            } else {
+                BreakMenuCards(compact: true)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: Space.xs) {
+                        notNowButton
+                        snoozeButton
+                        moreButton
+                    }
+                    VStack(alignment: .leading, spacing: Space.xs) {
+                        HStack(spacing: Space.xs) {
+                            notNowButton
+                            moreButton
+                        }
+                        snoozeButton
+                    }
                 }
-                .buttonStyle(LinkButtonStyle())
-                .disabled(model.planBusy)
             }
             adviceError
             if decision.snoozesLeft == 0 {
-                Text("No snoozes left. Start or skip.")
+                Text(isLunch ? "No snoozes left. Start or skip." : "No snoozes left. Start one, or not now.")
                     .font(.dlCaption)
                     .foregroundStyle(overdue ? DL.critText : DL.warn)
             }
+        }
+    }
+
+    private var notNowButton: some View {
+        Button("Not Now") { model.notNow() }
+            .buttonStyle(SecondaryButtonStyle())
+            .fixedSize()
+            .help("Asks again in 15 minutes")
+    }
+
+    @ViewBuilder
+    private var moreButton: some View {
+        if model.canShowMoreCards {
+            Button("Show Three More") { model.showThreeMore() }
+                .buttonStyle(LinkButtonStyle())
+                .fixedSize()
         }
     }
 
@@ -206,7 +234,11 @@ struct StatusCardView: View {
             ?? decision.exercise.map { "\($0.name), \(model.suggestedMinutes(for: $0)) min" }
             ?? (decision.dueAt.map { "Break at \(Fmt.time.string(from: $0))" } ?? "No Break Planned")
         var detail = decision.why
-        if let reason = decision.planWhy, !reason.isEmpty {
+        // The best card of the break ahead says why in its own two facts.
+        if decision.lunchFirstAt == nil, let best = decision.menu?.best,
+           best.id == decision.exercise?.id {
+            detail = detail.isEmpty ? best.why : "\(detail) \(best.why)."
+        } else if let reason = decision.planWhy, !reason.isEmpty {
             detail = detail.isEmpty ? reason : "\(detail) \(reason)"
         }
         if decision.isCappedAtNotification {
@@ -284,6 +316,7 @@ struct StatusCardView: View {
         } ?? "Media in use. Escalation is paused until it stops."
         return card(.calm, label: model.media.summary ?? "Paused", symbol: "pause.fill",
                     title: "Waiting Quietly", detail: detail) {
+            CallMenuCards()
             HStack(spacing: Space.xs) {
                 if decision.waitingForMeeting == nil, let app = model.media.ignorableMicrophoneApp {
                     Button("Don't Pause for \(app.name)") { model.ignoreMicrophoneApp(app.bundleID) }
@@ -309,10 +342,12 @@ struct StatusCardView: View {
 
     private func confirmationCard(_ pending: PendingConfirmation) -> some View {
         let range = "\(Fmt.time.string(from: pending.startedAt))–\(Fmt.time.string(from: pending.endedAt))"
-        return card(.warm, label: "Confirm the End", symbol: "hand.raised", title: pending.prompt,
+        return card(.warm, label: pending.amount == nil ? "Confirm the End" : "Log What You Did",
+                    symbol: "hand.raised", title: pending.prompt,
                     detail: "\(pending.title), \(range), \(pending.minutes) min. Nothing has been counted yet.") {
+            LogAmountControl(pending: pending)
             HStack(spacing: Space.xs) {
-                Button("Count It") { model.confirmPending(done: true) }
+                Button(pending.amount == nil ? "Count It" : "Log It") { model.confirmPending(done: true) }
                     .buttonStyle(PrimaryButtonStyle())
                 Button("Don't Count") { model.confirmPending(done: false) }
                     .buttonStyle(SecondaryButtonStyle())

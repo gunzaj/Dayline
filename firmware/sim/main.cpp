@@ -160,8 +160,8 @@ int main(int argc, char **argv) {
     save(out, "06-in-a-meeting");
 
     snprintf(json, sizeof json,
-             "{\"v\":1,\"t\":%lld,\"tz\":3600,\"m\":\"due\",\"ti\":\"Stand-up stretch\","
-             "\"de\":\"Seated 52 min. Free until 11:30.\",\"od\":0,\"sn\":2,\"bd\":3,\"bg\":6,"
+             "{\"v\":1,\"t\":%lld,\"tz\":3600,\"m\":\"due\",\"ti\":\"Grip sets\","
+             "\"de\":\"3 x 10 reps. Due: 1 of 3 today.\",\"od\":0,\"sn\":2,\"bd\":3,\"bg\":6,"
              "\"bk\":{\"at\":%lld,\"n\":\"Stand-up stretch\",\"br\":0}}",
              t, t);
     status = parse(json);
@@ -169,10 +169,8 @@ int main(int argc, char **argv) {
     save(out, "07-break-due");
     tap(status, 233, 278);
     expectCommand("Start", "{\"c\":\"start\"}");
-    tap(status, 161, 351);
-    expectCommand("Snooze", "{\"c\":\"snooze\"}");
-    tap(status, 315, 351);
-    expectCommand("Skip", "{\"c\":\"skip\"}");
+    tap(status, 233, 351);
+    expectCommand("Not now", "{\"c\":\"skip\"}");
 
     snprintf(json, sizeof json,
              "{\"v\":1,\"t\":%lld,\"tz\":3600,\"m\":\"session\",\"ti\":\"Box breathing\",\"de\":\"\",\"od\":0,"
@@ -252,12 +250,12 @@ int main(int argc, char **argv) {
 
     snprintf(json, sizeof json,
              "{\"v\":1,\"t\":%lld,\"tz\":3600,\"m\":\"due\",\"ti\":\"Walking-pad session with a long name\","
-             "\"de\":\"Mat mobility is behind, 0 of 1 today. Free until 15:00.\",\"od\":1,\"sn\":0,"
+             "\"de\":\"20 min. Would be missed today otherwise.\",\"od\":1,\"sn\":0,"
              "\"bd\":3,\"bg\":6}",
              t);
     status = parse(json);
     run(status, true, 200);
-    save(out, "15-overdue-no-snooze");
+    save(out, "15-overdue");
 
     // The Mac went quiet: the link is up but nothing has arrived for a while.
     run(status, true, 80000);

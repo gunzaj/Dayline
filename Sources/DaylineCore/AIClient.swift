@@ -264,7 +264,7 @@ public enum AIPrompt {
         let settings = state.settings
         var lines: [String] = []
         lines.append("Period: \(period.label), \(DayKey.make(period.start)) to \(DayKey.make(period.end)).")
-        lines.append("Targets: standing \(settings.standingTargetMinutes) min, \(settings.breaksTarget) breaks, lunch \(settings.lunchTargetMinutes) min, breathing \(settings.breathingTarget).")
+        lines.append("Targets: standing \(settings.standingTargetMinutes) min, \(settings.breaksTarget) breaks, lunch \(settings.lunchTargetMinutes) min, breathing \(settings.targets.breathing).")
         lines.append("")
 
         // Bound what leaves the Mac: journal text is the most sensitive part of
@@ -576,26 +576,30 @@ public enum AIPrompt {
             }
             lines.append("Done today: " + rendered.joined(separator: ", ") + ".")
         }
+        // What the person told the coach matters today. They typed it into
+        // a conversation with this same provider, so it is not held back.
+        let priorities = state.dayChats[key]?.priorities ?? []
+        if !priorities.isEmpty {
+            lines.append("What matters to me today: "
+                         + priorities.map(\.text).joined(separator: "; ") + ".")
+        }
         // What the person asked for, so the answer can close the gap that
         // matters to them and not just the one the numbers show.
-        let wanted = state.activityProgress(now: now)
+        let wanted = state.activityPaces(now: now)
         if !wanted.isEmpty {
-            let rendered = wanted.map { progress -> String in
-                let state = progress.isMet ? "met" : (progress.isBehind ? "behind" : "on pace")
-                return "\(progress.id) \(progress.summary) (\(state))"
+            let rendered = wanted.map { pace -> String in
+                let state = pace.isMet ? "met" : (pace.isDue ? "due" : "on pace")
+                return "\(pace.id) \(pace.summary) (\(state))"
             }
-            lines.append("Activity targets (kind or exercise id): " + rendered.joined(separator: ", ") + ".")
+            lines.append("Activity targets (exercise id): " + rendered.joined(separator: ", ") + ".")
         }
-        let held = state.day(key).map {
-            BreakEngine.heldBack(day: $0, settings: settings, health: health, history: history,
-                                 targets: wanted,
-                                 outlook: MovedOutlook(done: $0.standingMinutes,
-                                                       target: $0.targets.standingMinutes,
-                                                       callsAhead: MovedOutlook.callsAhead(in: plan, now: now),
-                                                       pace: ActivityTargets.dayPace(now: now, settings: settings)))
-        } ?? []
+        // Hard sets are held back on a low-energy day; so is whatever was
+        // turned down today.
+        let lowEnergy = BreakEngine.lowEnergyReason(settings: settings, health: health) != nil
+        let held = ExerciseLibrary.suggestable(settings: settings)
+            .filter { history.turnedDownToday($0) || (lowEnergy && $0.intensity >= 3) }.map(\.id)
         if !held.isEmpty {
-            lines.append("Do not suggest today (turned down, target reached or too hard for today's energy): "
+            lines.append("Do not suggest today (turned down or too hard for today's energy): "
                          + held.sorted().joined(separator: ", ") + ".")
         }
         func lastDone(_ id: String) -> String {
@@ -613,7 +617,8 @@ public enum AIPrompt {
         lines.append("Available exercises (id | name | kind | minutes low-high | equipment | intensity 1-3 | last done):")
         // An exercise the user just turned down is not offered to the model
         // at all, so the answer cannot be the same pick again.
-        for ex in ExerciseLibrary.available(settings: settings) where !excluding.contains(ex.id) {
+        for ex in ExerciseLibrary.plannable(settings: settings)
+        where !excluding.contains(ex.id) {
             let equipment = ex.equipment?.rawValue ?? "none"
             lines.append("- \(ex.id) | \(ex.name) | \(ex.kind.rawValue) | \(ex.minutesLow)-\(ex.minutesHigh) | \(equipment) | \(ex.intensity) | \(lastDone(ex.id))")
         }
@@ -808,6 +813,35 @@ public final class AIClient: Sendable {
         return item
     }
 
+    /// One turn of the coach chat. The context is rebuilt from the state for
+    /// every turn; `history` is the conversation so far, ending with the
+    /// person's newest line.
+    public func chat(state: AppState, now: Date, plan: DayPlan?, health: HealthSnapshot,
+                     snapshot: ChatPlanSnapshot, history: [ChatMessage]) async throws -> ChatReply {
+        let settings = state.settings.ai
+        let key = apiKey(for: settings.provider) ?? ""
+        if key.isEmpty, settings.provider != .custom {
+            throw AIError.missingKey
+        }
+        let system = AIPrompt.chatSystem() + "\n\nContext:\n"
+            + AIPrompt.chatContext(state: state, now: now, plan: plan, health: health, snapshot: snapshot)
+        let turns = AIPrompt.chatHistory(history)
+        guard turns.last?.role == "user" else { throw AIError.empty }
+        let text = try await askWithHeadroomRetry(settings: settings, maxTokens: Self.chatTokens) { maxTokens in
+            // Low effort: the person is waiting, and a reply is a few sentences.
+            let request = try Self.buildRequest(settings: settings, apiKey: key, system: system,
+                                                messages: turns, maxTokens: maxTokens, timeout: 60,
+                                                quick: true)
+            let (data, http) = try await self.sendWithRetry(request)
+            try Self.checkHTTP(http, data: data)
+            return try Self.extractText(provider: settings.provider, data: data)
+        }
+        guard let reply = ChatReply.parse(text, snapshot: snapshot) else {
+            throw AIError.decoding("no reply in the answer")
+        }
+        return reply
+    }
+
     /// A custom endpoint gets no reasoning headroom by default, because a
     /// small local model can reject a large limit. A model that thinks first
     /// then spends the whole budget before its answer, so a cut-off answer is
@@ -826,7 +860,7 @@ public final class AIClient: Sendable {
     /// short backoff instead of losing the whole period's insight. Permanent
     /// failures (a bad URL, a rejected key, TLS trust) are surfaced at once,
     /// and a long `Retry-After` is not slept through while the user waits.
-    private func sendWithRetry(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+    func sendWithRetry(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         var attempt = 0
         while true {
             do {
@@ -928,7 +962,20 @@ public final class AIClient: Sendable {
                                     maxTokens: Int = 1400, timeout: TimeInterval = 90,
                                     model: String? = nil,
                                     quick: Bool = false) throws -> URLRequest {
+        try buildRequest(settings: settings, apiKey: apiKey, system: system,
+                         messages: [(role: "user", content: user)],
+                         maxTokens: maxTokens, timeout: timeout, model: model, quick: quick)
+    }
+
+    /// `messages` alternate between "user" and "assistant" and start with
+    /// the user, which every provider accepts.
+    public static func buildRequest(settings: AISettings, apiKey: String,
+                                    system: String, messages: [(role: String, content: String)],
+                                    maxTokens: Int = 1400, timeout: TimeInterval = 90,
+                                    model: String? = nil,
+                                    quick: Bool = false) throws -> URLRequest {
         guard let url = endpoint(for: settings) else { throw AIError.badURL }
+        let turns: [[String: Any]] = messages.map { ["role": $0.role, "content": $0.content] }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = timeout
@@ -947,7 +994,7 @@ public final class AIClient: Sendable {
             var body: [String: Any] = [
                 "model": chosenModel,
                 "system": system,
-                "messages": [["role": "user", "content": user]],
+                "messages": turns,
             ]
             if AIProvider.isLegacyAnthropicModel(chosenModel) {
                 body["max_tokens"] = maxTokens
@@ -968,10 +1015,7 @@ public final class AIClient: Sendable {
             payload = [
                 "model": chosenModel,
                 "max_completion_tokens": maxTokens + Self.thinkingHeadroom,
-                "messages": [
-                    ["role": "system", "content": system],
-                    ["role": "user", "content": user],
-                ],
+                "messages": [["role": "system", "content": system]] + turns,
             ]
         case .custom:
             if !apiKey.isEmpty {
@@ -983,10 +1027,7 @@ public final class AIClient: Sendable {
                 "model": chosenModel,
                 "temperature": 0.4,
                 "max_tokens": maxTokens,
-                "messages": [
-                    ["role": "system", "content": system],
-                    ["role": "user", "content": user],
-                ],
+                "messages": [["role": "system", "content": system]] + turns,
             ]
         }
         request.httpBody = try JSONSerialization.data(withJSONObject: payload, options: [])
@@ -997,6 +1038,9 @@ public final class AIClient: Sendable {
     public static let thinkingHeadroom = 6000
     /// The visible part of a day's plan: up to three items for each free gap.
     public static let planTokens = 2400
+    /// The visible part of a coach reply: a few sentences, a question, the
+    /// priorities and up to three actions.
+    public static let chatTokens = 1200
     /// The visible part of an insight: five observations, two suggestions and
     /// the date keys they come from.
     public static let insightTokens = 1400

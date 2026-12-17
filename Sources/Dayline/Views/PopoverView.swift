@@ -230,7 +230,9 @@ struct PopoverView: View {
     @ViewBuilder
     private var inboxRow: some View {
         let confirmations = model.pendingConfirmation == nil ? model.unresolvedConfirmations : []
-        let suggestion = model.standingSuggestionForDisplay
+        // Once the call is running, walking and standing are two cards of
+        // the in-call menu on the status card, so the suggestion steps back.
+        let suggestion = model.callMenu?.cards.isEmpty == false ? nil : model.standingSuggestionForDisplay
         let others = inboxTitles(suggestion: suggestion)
         if let title = InboxLine.title(confirmations: confirmations.count, others: others) {
             HStack(spacing: Space.xs) {

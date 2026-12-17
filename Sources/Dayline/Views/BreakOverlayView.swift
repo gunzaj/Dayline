@@ -30,70 +30,52 @@ struct BreakOverlayView: View {
             .opacity(ui.shown ? 1 : 0)
             .animation(.easeOut(duration: 0.2), value: ui.shown)
 
-            card
-                .scaleEffect(ui.shown || reduceMotion ? 1 : 0.96)
-                .opacity(ui.shown ? 1 : 0)
-                .animation(reduceMotion ? .easeOut(duration: 0.2) : Motion.curve(0.32), value: ui.shown)
+            // A card taller than the screen (a small display, large text)
+            // scrolls, so its buttons and close control stay reachable.
+            ViewThatFits(in: .vertical) {
+                card
+                ScrollView(.vertical) {
+                    card.padding(.vertical, Space.xl)
+                }
+            }
+            .padding(Space.lg)
+            .scaleEffect(ui.shown || reduceMotion ? 1 : 0.96)
+            .opacity(ui.shown ? 1 : 0)
+            .animation(reduceMotion ? .easeOut(duration: 0.2) : Motion.curve(0.32), value: ui.shown)
         }
         .onAppear { ui.shown = true }
         .onExitCommand { model.dismissBreakPrompt() }
         .onKeyPress(.return) {
-            model.startBreakNow()
+            answer { model.startBreakNow() }
             return .handled
         }
         .accessibilityAddTraits(.isModal)
     }
 
+    /// Every answer on the overlay closes it, whatever the model made of it.
+    /// A start refused with a toast (the day not started, a session already
+    /// running) or a snooze when nothing is due used to leave the overlay up,
+    /// with the toast hidden behind it.
+    private func answer(_ action: () -> Void) {
+        action()
+        model.dismissBreakPrompt()
+    }
+
+    /// Lunch keeps its own rule and its own card. Everything else is the menu.
+    private var showsMenu: Bool {
+        model.decision.kind != .lunch && !model.menuCards.isEmpty
+    }
+
     private var card: some View {
         VStack(spacing: Space.md) {
-            ZStack {
-                Circle().fill(DL.accentSoft).frame(width: 62, height: 62)
-                Image(systemName: model.decision.kind?.symbol ?? "figure.walk")
-                    .font(.system(size: 26, weight: .medium))
-                    .foregroundStyle(DL.accentText)
-                    .symbolBounceOnAppear()
+            if showsMenu {
+                menuContent
+            } else {
+                singleContent
             }
-            VStack(spacing: Space.xxs) {
-                Text(model.decision.exercise?.name ?? "Time to Move")
-                    .font(.dlTitle)
-                    .foregroundStyle(DL.ink)
-                    .multilineTextAlignment(.center)
-                Text(summary)
-                    .font(.dlBody)
-                    .foregroundStyle(DL.muted)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: 400)
-            }
-            HStack(spacing: Space.xs) {
-                Button { model.startBreakNow() } label: {
-                    HStack(spacing: Space.xs) {
-                        Text("Start Break")
-                        Keycap(symbol: "return", label: "Return")
-                    }
-                }
-                .buttonStyle(PrimaryButtonStyle())
-                Button("Snooze \(model.settings.snoozeMinutes) Minutes") { model.snoozeBreak() }
-                    .buttonStyle(SecondaryButtonStyle())
-                    .disabled(model.decision.snoozesLeft == 0)
-                Menu {
-                    ForEach(model.decision.kind == .lunch
-                            ? SkipReason.offered + [.ateAtDesk]
-                            : SkipReason.offered) { reason in
-                        Button(reason.label) { model.skipBreak(reason: reason) }
-                    }
-                } label: {
-                    Text("Skip")
-                        .font(.dlBody.weight(.semibold))
-                        .foregroundStyle(DL.critText)
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-            }
-            .padding(.top, Space.xxs)
             VStack(spacing: Space.xxs) {
                 if model.decision.snoozesLeft == 0 {
-                    Text("No snoozes left. Start or skip.")
+                    Text(showsMenu ? "No snoozes left. Start one, or not now." : "No snoozes left. Start or skip.")
                         .foregroundStyle(DL.warn)
                 }
                 Text("Escalation stops while camera, microphone or screen sharing is on.")
@@ -103,7 +85,7 @@ struct BreakOverlayView: View {
             .multilineTextAlignment(.center)
         }
         .padding(Space.xl)
-        .frame(maxWidth: 480)
+        .frame(maxWidth: showsMenu ? 820 : 480)
         .background(
             RoundedRectangle(cornerRadius: Radius.overlayCard, style: .continuous)
                 .fill(DL.panel)
@@ -134,6 +116,95 @@ struct BreakOverlayView: View {
             }
             .padding(Space.xs)
         }
+    }
+
+    /// The top three, each with its score, its two facts and a Start.
+    @ViewBuilder
+    private var menuContent: some View {
+        VStack(spacing: Space.xxs) {
+            Text(model.menuPage == 0 ? "Your Break · Pick One" : "Three More")
+                .font(.dlTitle)
+                .foregroundStyle(DL.ink)
+            Text(menuSummary)
+                .font(.dlBody)
+                .foregroundStyle(DL.muted)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        BreakMenuCards(compact: false, afterStart: { model.dismissBreakPrompt() })
+        HStack(spacing: Space.sm) {
+            Button("Not Now") { answer { model.notNow() } }
+                .buttonStyle(SecondaryButtonStyle())
+                .help("Asks again in 15 minutes")
+            Button("Snooze \(model.settings.snoozeMinutes) Minutes") { answer { model.snoozeBreak() } }
+                .buttonStyle(SecondaryButtonStyle())
+                .disabled(model.decision.snoozesLeft == 0)
+            if model.canShowMoreCards {
+                Button("Show Three More") { model.showThreeMore() }
+                    .buttonStyle(LinkButtonStyle())
+            }
+            Spacer(minLength: Space.sm)
+            ScoreLegend()
+        }
+    }
+
+    /// "75 min seated. Free until 11:00." The timing, without the best
+    /// card's own facts: each card carries its own.
+    private var menuSummary: String {
+        var parts: [String] = []
+        if model.decision.seatedMinutes > 0 { parts.append("\(model.decision.seatedMinutes) min seated.") }
+        if let end = model.decision.gapEnd { parts.append("Free until \(Fmt.time.string(from: end)).") }
+        parts.append("Return starts the best fit.")
+        return parts.joined(separator: " ")
+    }
+
+    @ViewBuilder
+    private var singleContent: some View {
+        ZStack {
+            Circle().fill(DL.accentSoft).frame(width: 62, height: 62)
+            Image(systemName: model.decision.kind?.symbol ?? "figure.walk")
+                .font(.system(size: 26, weight: .medium))
+                .foregroundStyle(DL.accentText)
+                .symbolBounceOnAppear()
+        }
+        VStack(spacing: Space.xxs) {
+            Text(model.decision.exercise?.name ?? "Time to Move")
+                .font(.dlTitle)
+                .foregroundStyle(DL.ink)
+                .multilineTextAlignment(.center)
+            Text(summary)
+                .font(.dlBody)
+                .foregroundStyle(DL.muted)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 400)
+        }
+        HStack(spacing: Space.xs) {
+            Button { answer { model.startBreakNow() } } label: {
+                HStack(spacing: Space.xs) {
+                    Text("Start Break")
+                    Keycap(symbol: "return", label: "Return")
+                }
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            Button("Snooze \(model.settings.snoozeMinutes) Minutes") { answer { model.snoozeBreak() } }
+                .buttonStyle(SecondaryButtonStyle())
+                .disabled(model.decision.snoozesLeft == 0)
+            Menu {
+                ForEach(model.decision.kind == .lunch
+                        ? SkipReason.offered + [.ateAtDesk]
+                        : SkipReason.offered) { reason in
+                    Button(reason.label) { answer { model.skipBreak(reason: reason) } }
+                }
+            } label: {
+                Text("Skip")
+                    .font(.dlBody.weight(.semibold))
+                    .foregroundStyle(DL.critText)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+        }
+        .padding(.top, Space.xxs)
     }
 
     /// "3 min, strength. 75 min seated." Length, type and why on one line;

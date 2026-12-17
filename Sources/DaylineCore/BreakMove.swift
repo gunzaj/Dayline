@@ -44,7 +44,7 @@ public struct BreakMove: Codable, Identifiable, Hashable, Sendable {
 
     /// The old slot's window: the same window a pin or a skip uses.
     public func coversOldSlot(_ date: Date) -> Bool {
-        date >= from.adding(minutes: -BreakPin.leadMinutes) && date < fromUntil
+        date >= from.adding(minutes: -BreakSkip.leadMinutes) && date < fromUntil
     }
 
     // MARK: The engine rule
@@ -65,7 +65,7 @@ public struct BreakMove: Codable, Identifiable, Hashable, Sendable {
     public static func marked(_ moves: [BreakMove], events: [BreakEvent]) -> [BreakMove] {
         moves.map { move in
             var marked = move
-            let opens = move.to.adding(minutes: -BreakPin.leadMinutes)
+            let opens = move.to.adding(minutes: -BreakSkip.leadMinutes)
             marked.isSpent = events.contains { event in
                 guard event.dayKey == move.dayKey, event.outcome != .planned else { return false }
                 return (event.startedAt ?? event.plannedAt) >= opens

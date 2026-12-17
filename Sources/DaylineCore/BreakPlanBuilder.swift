@@ -18,7 +18,7 @@ public enum BreakPlanBuilder {
     /// updates every 15 minutes, and re-requesting the plan each time would
     /// defeat the one-call-a-day budget.
     public static func settingsFingerprint(_ settings: AppSettings) -> String {
-        var parts: [String] = ["v1"]
+        var parts: [String] = ["v2"]
 
         // Equipment rows, including removed ones (absent), so removing a kind
         // changes the fingerprint just like disabling it.
@@ -29,23 +29,18 @@ public enum BreakPlanBuilder {
         parts.append("equipment=\(equipment)")
 
         let custom = settings.customEquipment
-            .map { "\($0.id):\($0.enabled ? 1 : 0):\($0.minutes):\($0.countsAsStanding ? 1 : 0):\($0.name):\($0.intensity):\($0.steps.count)" }
+            .map { "\($0.id):\($0.enabled ? 1 : 0)" }
             .sorted()
             .joined(separator: ",")
         parts.append("custom=\(custom)")
 
-        parts.append("disabled=" + settings.disabledExerciseIDs.sorted().joined(separator: ","))
-
-        let customizations = settings.exerciseCustomizations.keys.sorted().map { id -> String in
-            guard let c = settings.exerciseCustomizations[id] else { return id }
-            let values: [Int?] = [c.minutesLow, c.minutesHigh, c.targetReps,
-                                  c.inhaleSeconds, c.holdSeconds, c.exhaleSeconds,
-                                  c.holdAfterExhaleSeconds, c.intervalWorkSeconds,
-                                  c.intervalRestSeconds, c.intervalRounds,
-                                  c.sets, c.restSeconds]
-            return id + ":" + values.map { $0.map(String.init) ?? "-" }.joined(separator: ",")
-        }
-        parts.append("customized=\(customizations.joined(separator: ";"))")
+        // Everything about an activity that changes what a plan may hold:
+        // whether it is suggested at all, and how long a session is.
+        let activities = settings.activities
+            .map { "\($0.id):\($0.isOn ? 1 : 0):\($0.sessionMinutes):\($0.effort.rawValue):\($0.name):\($0.steps.count)" }
+            .sorted()
+            .joined(separator: ";")
+        parts.append("activities=\(activities)")
 
         let hours = settings.dayHours
             .sorted { $0.weekday < $1.weekday }
@@ -107,7 +102,7 @@ public enum BreakPlanBuilder {
                                settingsFingerprint: settingsFingerprint(settings))
         guard let plan, let draft = parseDraft(raw) else { return result }
 
-        let available = ExerciseLibrary.available(settings: settings)
+        let available = ExerciseLibrary.plannable(settings: settings)
         let day = state.day(dayKey)
         let lunchUntaken = (day?.lunchMinutes ?? 0) < settings.lunchTargetMinutes
             && !(day?.lunchSkipped ?? false)
@@ -178,7 +173,7 @@ public enum BreakPlanBuilder {
         let lunchUntaken = (day?.lunchMinutes ?? 0) < settings.lunchTargetMinutes
             && !(day?.lunchSkipped ?? false)
         return validate(item: rawItem, gap: gap, plan: plan,
-                        available: ExerciseLibrary.available(settings: settings),
+                        available: ExerciseLibrary.plannable(settings: settings),
                         lunchUntaken: lunchUntaken, startDate: gap.start, order: 0)
     }
 
@@ -320,7 +315,7 @@ public enum BreakPlanBuilder {
         guard let current = gaps.first(where: { $0.contains(date) }), current.end > now else {
             return nil
         }
-        let available = ExerciseLibrary.available(settings: settings)
+        let available = ExerciseLibrary.plannable(settings: settings)
         let from = max(date, now)
         let minutesLeft = TimeRange.minutesBetween(from, current.end)
         return plan.unusedItems(in: current)
@@ -339,7 +334,7 @@ public enum BreakPlanBuilder {
     /// hold it. A gap that simply passed without a break is not stale.
     public static func staleItemCount(plan: BreakPlan, gaps: [TimeRange],
                                       settings: AppSettings) -> Int {
-        let available = ExerciseLibrary.available(settings: settings)
+        let available = ExerciseLibrary.plannable(settings: settings)
         return plan.items.filter { item in
             guard !plan.isUsed(item.id) else { return false }
             guard let exercise = available.first(where: { $0.id == item.exerciseID }) else {

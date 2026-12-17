@@ -58,7 +58,7 @@ final class MenuController: NSObject, NSMenuDelegate {
     /// The sidebar sections in menu order, with the command that carries
     /// each one's shortcut.
     private static let sections: [(section: MainSection, command: MenuCommand)] = [
-        (.overview, .showOverview), (.plan, .showPlan), (.activities, .showActivities),
+        (.overview, .showOverview), (.plan, .showPlan), (.coach, .showCoach), (.activities, .showActivities),
         (.journal, .showJournal), (.summaries, .showSummaries), (.meetings, .showMeetings),
     ]
 
@@ -223,16 +223,38 @@ final class MenuController: NSObject, NSMenuDelegate {
             breakMenu.addItem(item("Don't Count", #selector(menuDiscardPending)))
             breakMenu.addItem(item("Decide Later", #selector(menuDeferPending)))
         } else {
-            let start = item("Start Break", #selector(menuBreak), enabled: dayIsRunning)
-            showHotkey(model.settings.breakHotkey, live: model.breakHotKeys.isRegistered, on: start)
-            breakMenu.addItem(start)
+            // A due break lists its three cards. The first is the best fit,
+            // and what the shortcut starts.
+            let cards = decision.isDue ? model.menuCards : []
+            if cards.isEmpty {
+                let start = item("Start Break", #selector(menuBreak), enabled: dayIsRunning)
+                showHotkey(model.settings.breakHotkey, live: model.breakHotKeys.isRegistered, on: start)
+                breakMenu.addItem(start)
+            }
+            for (index, card) in cards.enumerated() {
+                let entry = item("Start \(card.activity.name) · \(card.activity.dose)",
+                                 #selector(menuStartCard(_:)), enabled: dayIsRunning)
+                entry.representedObject = card.id
+                if index == 0, model.menuPage == 0 {
+                    showHotkey(model.settings.breakHotkey, live: model.breakHotKeys.isRegistered, on: entry)
+                }
+                breakMenu.addItem(entry)
+            }
+            if !cards.isEmpty {
+                breakMenu.addItem(item("Show Three More", #selector(menuPickSomethingElse),
+                                       enabled: model.canShowMoreCards))
+                breakMenu.addItem(item("Not Now", #selector(menuNotNow)))
+            }
             // Before the break is due, the heads-up's Snooze lives here too.
             breakMenu.addItem(item("Snooze \(model.settings.snoozeMinutes) Minutes", #selector(menuSnooze),
                                    enabled: (decision.isDue || model.headsUp != nil) && decision.snoozesLeft > 0))
-            let skip = NSMenuItem(title: "Skip", action: nil, keyEquivalent: "")
-            skip.submenu = skipMenu()
-            skip.isEnabled = decision.isDue
-            breakMenu.addItem(skip)
+            // Lunch keeps its own skip, with "Ate at desk".
+            if cards.isEmpty {
+                let skip = NSMenuItem(title: "Skip", action: nil, keyEquivalent: "")
+                skip.submenu = skipMenu()
+                skip.isEnabled = decision.isDue
+                breakMenu.addItem(skip)
+            }
             breakMenu.addItem(item("Meeting Ended", #selector(menuMeetingEnded),
                                    enabled: model.endableMeeting != nil))
         }
@@ -242,9 +264,6 @@ final class MenuController: NSObject, NSMenuDelegate {
         activity.submenu = startActivityMenu()
         activity.isEnabled = idle && dayIsRunning
         breakMenu.addItem(activity)
-        let onDemand = model.settings.ai.breakPlanning && model.settings.ai.onDemandBreakAdvice
-        breakMenu.addItem(item("Pick Something Else", #selector(menuPickSomethingElse),
-                               enabled: idle && onDemand && decision.isDue && !model.planBusy))
 
         breakMenu.addItem(.separator())
         // Drawn here, bound on the hidden twin in the app menu.
@@ -435,7 +454,13 @@ final class MenuController: NSObject, NSMenuDelegate {
               let reason = SkipReason(rawValue: raw) else { return }
         model.skipBreak(reason: reason)
     }
-    @objc private func menuPickSomethingElse() { model.pickSomethingElse() }
+    @objc private func menuPickSomethingElse() { model.showThreeMore() }
+    @objc private func menuNotNow() { model.notNow() }
+    @objc private func menuStartCard(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String,
+              let card = model.decision.menu?.option(id) else { return }
+        model.startFromMenu(card)
+    }
     @objc private func menuCheckIn() { model.openCheckIn() }
     @objc private func menuJournal() { model.openJournal() }
 

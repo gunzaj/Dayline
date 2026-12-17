@@ -21,7 +21,8 @@ Swipe left and right between four pages:
 
 Some things take over the screen by themselves and hand it back when done:
 
-- **A break is due.** Start, Snooze (with the snoozes left) and Skip.
+- **A break is due.** The best card of the menu only, with Start and Not now.
+  Not now asks again in 15 minutes. The other cards are on the Mac.
 - **A session is running.** The time left on a ring, with Pause, Done and
   +5 min.
 - **Box breathing.** The same square as on the Mac, in step with it: the dot

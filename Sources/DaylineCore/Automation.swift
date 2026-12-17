@@ -21,7 +21,7 @@ public enum DaylineCommand: Equatable, Sendable {
     case open(Destination)
 
     public enum Destination: String, CaseIterable, Sendable {
-        case overview, plan, activities, journal, summaries, patterns, meetings, settings, calendarSettings
+        case overview, plan, coach, activities, journal, summaries, patterns, meetings, settings, calendarSettings
     }
 
     public static let scheme = "dayline"
@@ -135,6 +135,6 @@ public enum DaylineCommand: Equatable, Sendable {
         ("dayline://reflect", "Open the end-of-day reflection"),
         ("dayline://start-day", "Start the workday"),
         ("dayline://end-day", "End the workday"),
-        ("dayline://open/summaries", "Open a screen: overview, plan, activities, journal, summaries, patterns, meetings, settings"),
+        ("dayline://open/summaries", "Open a screen: overview, plan, coach, activities, journal, summaries, patterns, meetings, settings"),
     ]
 }

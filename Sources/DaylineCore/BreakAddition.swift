@@ -47,7 +47,7 @@ public struct BreakAddition: Codable, Identifiable, Hashable, Sendable {
     public static func marked(_ additions: [BreakAddition], events: [BreakEvent]) -> [BreakAddition] {
         additions.map { addition in
             var marked = addition
-            let opens = addition.start.adding(minutes: -BreakPin.leadMinutes)
+            let opens = addition.start.adding(minutes: -BreakSkip.leadMinutes)
             marked.isSpent = events.contains { event in
                 guard event.dayKey == addition.dayKey, event.outcome != .planned else { return false }
                 return (event.startedAt ?? event.plannedAt) >= opens

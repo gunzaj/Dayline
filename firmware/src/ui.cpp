@@ -40,7 +40,7 @@ lv_obj_t *breakCaption, *breakTitle, *breakWhen, *breakStart;
 lv_obj_t *actBreathe, *actFocus, *actFocusLabel, *actStartDay;
 
 lv_obj_t *waitPanel, *waitClock, *waitText;
-lv_obj_t *duePanel, *dueCaption, *dueTitle, *dueDetail, *dueSnooze, *dueSnoozeLabel, *dueSkip;
+lv_obj_t *duePanel, *dueCaption, *dueTitle, *dueDetail;
 lv_obj_t *sessionPanel, *sessionRing, *sessionName, *sessionTimer, *sessionState, *sessionPauseLabel;
 lv_obj_t *breathPanel, *breathTrail, *breathDot, *breathPhase, *breathCount, *breathLeft, *breathPauseLabel;
 lv_obj_t *confirmPanel, *confirmTitle, *confirmDetail;
@@ -267,9 +267,8 @@ void buildPanels(lv_obj_t *screen) {
     dueTitle = makeLabel(duePanel, &lv_font_montserrat_28, kInk, -100, 320);
     dueDetail = makeLabel(duePanel, &lv_font_montserrat_18, kMuted, -30, 340);
     makeButton(duePanel, "Start", true, 0, 45, 240, onCommandButton, "{\"c\":\"start\"}");
-    dueSnooze = makeButton(duePanel, "Snooze", false, -72, 118, 150, onCommandButton, "{\"c\":\"snooze\"}",
-                           &dueSnoozeLabel);
-    dueSkip = makeButton(duePanel, "Skip", false, 82, 118, 110, onCommandButton, "{\"c\":\"skip\"}");
+    // The top card only: start it, or not now. The Mac asks again in 15 min.
+    makeButton(duePanel, "Not now", false, 0, 118, 200, onCommandButton, "{\"c\":\"skip\"}");
 
     sessionPanel = makePanel(screen);
     sessionRing = makeRing(sessionPanel);
@@ -428,12 +427,6 @@ void updateDue(const Status &s) {
     setColor(dueCaption, s.overdue ? kAlert : kAccent);
     setText(dueTitle, s.title[0] ? s.title : "Movement break");
     setText(dueDetail, s.detail);
-    char text[24];
-    snprintf(text, sizeof text, "Snooze (%d)", s.snoozesLeft);
-    setText(dueSnoozeLabel, text);
-    bool canSnooze = s.snoozesLeft > 0;
-    setHidden(dueSnooze, !canSnooze);
-    lv_obj_align(dueSkip, LV_ALIGN_CENTER, canSnooze ? 82 : 0, 118);
 }
 
 void updateSession(const Status &s, uint32_t nowMs) {

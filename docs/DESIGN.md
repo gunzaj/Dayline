@@ -174,7 +174,7 @@ Motion is feedback, not decoration.
 - Shortcuts come from one table, `ShortcutTable` in `DaylineCore`. The checks
   fail if two commands share a key or if a command takes ⌘P, ⌘E, ⌘J, ⌘Y, ⌘F,
   ⌘G or ⌘N for anything but its standard meaning.
-- Sections are ⌘1 to ⌘6. Hide Sidebar is ⌃⌘S.
+- Sections are ⌘1 to ⌘7, in sidebar order. Hide Sidebar is ⌃⌘S.
 - A global hotkey is shown beside its menu item but not bound there, so one
   press never fires twice.
 - Help › Dayline Help (⌘?) opens the README. The menu is registered as the
