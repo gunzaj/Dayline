@@ -222,6 +222,15 @@ extension SettingsView {
 
     private var standingRulesCard: some View {
         Section {
+            Toggle(isOn: Binding(get: { model.settings.moveDuringCalls },
+                                 set: { value in model.updateSettings { $0.moveDuringCalls = value } })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Suggest moving in every call")
+                    Text("Each call gets the walking pad or the standing desk. Dayline learns which from what you do in each meeting. Exclude rules still win.")
+                        .font(.dlCaption)
+                        .foregroundStyle(DL.muted)
+                }
+            }
             ForEach(model.settings.standingRules) { rule in
                 standingRuleRow(rule)
             }

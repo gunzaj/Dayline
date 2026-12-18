@@ -20,6 +20,8 @@ draws in. A view never checks which mode it is in.
 | `bgInput` | `#FAF9F6` | `#1C1B18` | Text fields |
 | `borderHairline` | `#E8E5DE` | `#35322D` | Card and row borders |
 | `borderStrong` | `#D8D3C8` | `#4A463F` | Button outlines |
+| `cardShadow` | `#14213D` at 5% | `#000000` at 30% | Drop under a card, radius 2, y 1. Dark is a shadow, not a glow |
+| `cardEdgeHighlight` | `#14213D` at 6% | `#FFFFFF` at 8% | One-point line along the top edge of a card |
 
 ### Text
 
@@ -110,7 +112,7 @@ Four sizes. SF Pro throughout.
 | `Space.lg` | 24 |
 | `Space.xl` | 32 |
 
-A 1 pt gap between hairlines is allowed. Control heights (28 and 32) and fixed frame sizes are sizes, not
+A 1 pt gap between hairlines, and between the parts of a score bar, is allowed. Control heights (28 and 32) and fixed frame sizes are sizes, not
 spacing, and stay as numbers.
 
 ## Corner radii
@@ -132,21 +134,24 @@ Motion is feedback, not decoration.
 | What | How |
 |---|---|
 | Any button, while pressed | Scale to 0.97 over 120 ms |
+| Any button, while hovered | Primary shifts to `accentActionHover`. Secondary fills with `bgCanvas`. Destructive and its ghost take a `semanticAlertTint` wash. A link shifts to `accentText` |
+| Breathing square | A soft square behind the count opens on the inhale (0.55 to 0.86), holds, and closes on the exhale. Reduce Motion holds it at 0.72 |
 | Break overlay arriving | Backdrop fades in over 200 ms; the card rises from 0.96 scale and fades in over 320 ms. One entrance, no stagger |
 | Heads-up pill arriving | Drops from the top edge on a spring; shrinks to its countdown over 200 ms after six seconds |
 | Dragging a planned break | The block follows the pointer and snaps to five minutes; the landing times are tinted |
 | Toast | Slides in |
 | Switching section, Settings pane or Summaries tab | Instant |
 | Popover status card changing | Instant |
+| Opening or folding Not in the Top Three Right Now | Instant |
 | A finish moment (break or session done, check-in saved) | The tick bounces once, 150 ms after it appears |
 | Break overlay arriving, heads-up pill shrinking to its countdown | The activity figure bounces once |
-| An AI insight being generated | The sparkles symbol pulses until the answer arrives |
+| An AI insight being generated, or the coach answering | The sparkles symbol pulses until the answer arrives |
 | An activity target being met | Its symbol morphs into the tick |
 
 - One curve everywhere: `Motion.curve`, a strong ease-out
   (`0.23, 1, 0.32, 1`).
 - Nothing a person does tens of times a day fades.
-- With Reduce Motion on, nothing scales or moves. The overlay keeps its fade,
+- With Reduce Motion on, nothing scales or moves, including the breathing halo. The overlay keeps its fade,
   and the heads-up pill fades in instead of dropping. Symbols do not bounce,
   the target morph becomes a cross-fade, and the AI pulse stays (it only
   changes opacity).
@@ -174,7 +179,7 @@ Motion is feedback, not decoration.
 - Shortcuts come from one table, `ShortcutTable` in `DaylineCore`. The checks
   fail if two commands share a key or if a command takes ⌘P, ⌘E, ⌘J, ⌘Y, ⌘F,
   ⌘G or ⌘N for anything but its standard meaning.
-- Sections are ⌘1 to ⌘6. Hide Sidebar is ⌃⌘S.
+- Sections are ⌘1 to ⌘7, in sidebar order. Hide Sidebar is ⌃⌘S.
 - A global hotkey is shown beside its menu item but not bound there, so one
   press never fires twice.
 - Help › Dayline Help (⌘?) opens the README. The menu is registered as the
@@ -227,7 +232,24 @@ collapse.
   column of labels that must line up goes in a `Grid`.
 
 **Overview**: the day calendar on the left; the same status card, Goals Today
-and streaks on the right.
+and streaks on the right. Under them, what is not in the top three right now
+starts folded to one row: "Not in the Top Three Right Now (6) · Show Why".
+Opened, it lists each one with what holds it back, and the score legend.
+
+**Score bar**: the four parts of a score (Due, Fits now, Fresh, You take it)
+on a 100-point bar, 1 pt apart, so the bar ends at the score. A part worth
+nothing takes no room. The tooltip gives each part's points, and they add up
+to the score.
+
+**Coach**: my turns are accent bubbles on the right; the coach's are cards on
+the left with a sparkles badge, and draw bold and inline code. The coach is
+asked to bold at most one thing per reply: the time or number that matters
+most. An empty conversation offers Start and three starters that send at a
+tap. With sample data on, the starters are disabled.
+
+**Ask Your Own Question** (Summaries): while the field is empty, three starter
+questions about the chosen range ask at a tap. They are about patterns, not
+about planning today, which is the coach's job.
 
 **Day calendar** (`DayCalendarLayout` in `DaylineCore`, drawn by
 `DayCalendarView`):
@@ -339,7 +361,7 @@ A state that needs nothing done has no button.
 | Pattern | Use instead |
 |---|---|
 | ALL-CAPS kickers and eyebrows | A Title Case section header, or fold the text into the subtitle |
-| A coloured stripe down the side of a quote or card | A filled block (`bgSidebar`, radius 8) |
+| A coloured stripe down the side of a quote or card | A filled block (`bgSidebar`, radius 8). The status card is the exception: a 3 pt bar in the card's text colour (accent on a neutral card) marks the one "what to do now" card |
 | Monospaced times and counters | SF Pro with `.monospacedDigit()` |
 | Rings standing in for content | Labelled bars with the number beside them |
 | Fades on frequent actions | An instant swap |

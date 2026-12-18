@@ -61,7 +61,7 @@ codesign --force --timestamp=none --sign - "$APP"
 
 # Guard the choice above: an ad-hoc app with the hardened runtime cannot show
 # TCC prompts, so fail rather than ship a dead permission button again.
-if codesign -dv "$APP" 2>&1 | grep -q "(adhoc,runtime)"; then
+if grep -q "(adhoc,runtime)" < <(codesign -dv "$APP" 2>&1); then
   echo "error: ad-hoc app was signed with the hardened runtime" >&2
   exit 1
 fi

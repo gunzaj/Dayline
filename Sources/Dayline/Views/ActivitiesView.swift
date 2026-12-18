@@ -16,8 +16,8 @@ private final class ActivitiesUI: ObservableObject {
 /// length or the outcome, remove one, or add one that was never logged.
 struct ActivitiesView: View {
     @EnvironmentObject private var model: AppModel
-    /// The clock publishes separately so this screen redraws every second
-    /// only when it shows live time, not on the model's 10-second tick.
+    /// The general clock. It ticks on the ten-second pass, not every second
+    /// of a running session.
     @ObservedObject private var clock = AppModel.shared.clock
     @ObservedObject private var ui = ActivitiesUI.shared
 

@@ -34,15 +34,30 @@ public struct BreakHabits: Equatable, Sendable {
     public var kinds: [BreakKind: Tally]
     /// Keyed by local hour of day, 0...23.
     public var hours: [Int: Tally]
+    /// Keyed by exercise id, so two stretches of the same kind are told apart.
+    public var exercises: [String: Tally]
 
-    public init(kinds: [BreakKind: Tally] = [:], hours: [Int: Tally] = [:]) {
+    public init(kinds: [BreakKind: Tally] = [:], hours: [Int: Tally] = [:],
+                exercises: [String: Tally] = [:]) {
         self.kinds = kinds
         self.hours = hours
+        self.exercises = exercises
     }
 
     public static let none = BreakHabits()
 
-    public var isEmpty: Bool { kinds.isEmpty && hours.isEmpty }
+    public var isEmpty: Bool { kinds.isEmpty && hours.isEmpty && exercises.isEmpty }
+
+    /// How much you like an exercise, 0 to 2, from how often you did it in the
+    /// last four weeks. It breaks ties in the rotation; it never makes one
+    /// exercise come up twice when another has not had its turn today.
+    public func favor(_ exerciseID: String) -> Int {
+        guard let tally = exercises[exerciseID] else { return 0 }
+        let judged = tally.taken + tally.declined
+        guard judged > 0, Double(tally.declined) / Double(judged) < 0.4 else { return 0 }
+        if tally.taken >= 8 { return 2 }
+        return tally.taken >= 3 ? 1 : 0
+    }
 
     /// An exercise turned down most of the times it was judged on its merits.
     /// "Busy" skips are left out: they say the moment was wrong.
@@ -83,11 +98,6 @@ public struct BreakHabits: Equatable, Sendable {
     /// Plain sentences for Settings, so the adaptation is never invisible.
     public func notes() -> [String] {
         var lines: [String] = []
-        for kind in BreakKind.allCases where isAvoided(kind) {
-            guard let tally = kinds[kind] else { continue }
-            let judged = tally.taken + tally.declined
-            lines.append("\(kind.title): turned down \(tally.declined) of \(judged) times, so it is now suggested last.")
-        }
         let busyHours = (0..<24).filter { isBusyHour($0) }
         for hour in busyHours {
             guard let tally = hours[hour] else { continue }
@@ -115,6 +125,7 @@ public struct BreakHabits: Equatable, Sendable {
                 guard event.minutes > 0 else { continue }
                 habits.kinds[event.kind, default: Tally()].taken += 1
                 habits.hours[hour, default: Tally()].taken += 1
+                habits.exercises[event.exerciseID, default: Tally()].taken += 1
             case .skipped:
                 switch event.skipReason {
                 case .notFeelingIt:
@@ -122,6 +133,7 @@ public struct BreakHabits: Equatable, Sendable {
                     // says something about the hour and nothing about a kind.
                     if event.exerciseID != BreakSkip.exerciseID {
                         habits.kinds[event.kind, default: Tally()].declined += 1
+                        habits.exercises[event.exerciseID, default: Tally()].declined += 1
                     }
                     habits.hours[hour, default: Tally()].declined += 1
                 case .busy:

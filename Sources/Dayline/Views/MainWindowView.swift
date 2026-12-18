@@ -62,6 +62,7 @@ struct MainWindowView: View {
                 switch model.mainSection {
                 case .overview: OverviewView()
                 case .plan: PlanView()
+                case .coach: CoachView()
                 case .activities: ActivitiesView()
                 case .journal: JournalView()
                 case .summaries: SummariesView()
@@ -143,6 +144,7 @@ struct OverviewView: View {
                     }
                     .frame(width: 360)
                 }
+                MenuRestList()
                 activityTargetsCard
                 HStack(alignment: .top, spacing: Space.md) {
                     activitiesCard
@@ -274,52 +276,57 @@ struct OverviewView: View {
         }
     }
 
-    /// What the user asked for of each activity, and where it stands. Behind
-    /// means the engine will suggest it first.
+    /// What I asked for of each activity, and where it stands. Due means
+    /// the menu pulls it forward.
     private var activityTargetsCard: some View {
-        let progress = model.activityProgress
+        let paces = model.activityPaces
         return DlCard {
             VStack(alignment: .leading, spacing: Space.sm) {
                 HStack {
-                    SectionHeader(text: "Activity Targets")
+                    SectionHeader(text: "Activities")
                     Spacer()
-                    Button(progress.isEmpty ? "Set Targets" : "Edit") {
-                        model.openSettings(tab: .breaks)
+                    Button(paces.isEmpty ? "Set Up" : "Edit") {
+                        model.openSettings(tab: .activities)
                     }
                     .buttonStyle(LinkButtonStyle())
                 }
-                if progress.isEmpty {
-                    Text("No targets yet. Say how often you want each activity and Dayline suggests whatever is behind first.")
+                if paces.isEmpty {
+                    Text("Nothing is switched on. Say what one session is and how often you want it, and a break offers the three that fit best.")
                         .font(.dlCaption).foregroundStyle(DL.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                ForEach(progress) { item in
-                    HStack(spacing: Space.xs) {
-                        Image(systemName: item.isMet ? "checkmark.circle.fill"
-                              : ActivityTargets.symbol(for: item.id))
-                            .font(.system(size: 12))
-                            .symbolReplaceTransition(value: item.isMet)
-                            .foregroundStyle(item.isMet ? DL.calm : DL.muted)
-                            .frame(width: 16)
-                        Text(item.title)
-                            .font(.dlBody)
-                            .lineLimit(1)
-                            .frame(width: 150, alignment: .leading)
-                            .help(item.title)
-                        Meter(progress: item.fraction, tint: item.isMet ? DL.calm : DL.accent)
-                        if item.isBehind {
-                            Chip(text: "Behind", style: .warn)
+                Grid(alignment: .leading, horizontalSpacing: Space.sm, verticalSpacing: Space.xs) {
+                    ForEach(paces) { item in
+                        GridRow {
+                            HStack(spacing: Space.xs) {
+                                Image(systemName: item.isMet ? "checkmark.circle.fill" : item.activity.symbol)
+                                    .font(.system(size: 12))
+                                    .symbolReplaceTransition(value: item.isMet)
+                                    .foregroundStyle(item.isMet ? DL.calm : DL.muted)
+                                    .frame(width: 16)
+                                Text(item.title)
+                                    .font(.dlBody)
+                                    .lineLimit(1)
+                                    .help(item.activity.sentence)
+                            }
+                            Meter(progress: item.fraction, tint: item.isMet ? DL.calm : DL.accent)
+                            Group {
+                                if item.isDue {
+                                    Chip(text: "Due", style: .warn)
+                                }
+                            }
+                            .frame(minWidth: 0)
+                            Text(item.summary)
+                                .font(.dlCaption.monospacedDigit())
+                                .foregroundStyle(DL.muted)
+                                .lineLimit(1)
+                                .gridColumnAlignment(.trailing)
+                                .help(item.summary)
                         }
-                        Text(item.summary)
-                            .font(.dlCaption.monospacedDigit())
-                            .foregroundStyle(DL.muted)
-                            .lineLimit(1)
-                            .frame(width: 150, alignment: .trailing)
-                            .help(item.summary)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("\(item.title), \(item.summary)")
+                        .accessibilityValue(item.isMet ? "Met" : (item.isDue ? "Due" : "On pace"))
                     }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel("\(item.title), \(item.summary)")
-                    .accessibilityValue(item.isMet ? "Met" : (item.isBehind ? "Behind" : "On pace"))
                 }
             }
         }

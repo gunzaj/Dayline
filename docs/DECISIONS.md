@@ -448,6 +448,42 @@ following macOS as the look changes.
   hand-built window. It was not taken. Take it only for a fault that cannot be
   fixed on the split view itself.
 
+## Coach chat
+
+The Coach section (⌘3) is a conversation about today with the provider set up
+in Settings → AI. It exists so the person can say what matters today and have
+the rest of the app take it into account, instead of only reading what the
+numbers say.
+
+- **It sees what the break planner sees.** Every turn rebuilds the context
+  from the state: `AIPrompt.breakDataset` (today, the last seven days, the
+  catalog, journal text and meeting titles only when shared), then each break
+  slot with what can still be done to it, the times a break can be added, the
+  latest check-in and the latest insight. The context is rebuilt rather than
+  carried in the history, so it is never stale.
+- **One JSON envelope for every provider.** The reply is
+  `{"reply", "ask", "priorities", "actions"}`, parsed like the insight and
+  the break plan. Native tool use would tie the feature to Anthropic and
+  OpenAI; a local model behind a custom endpoint can still answer in JSON,
+  and a prose answer is shown as the reply.
+- **It asks back.** `ask` is a question with up to four short answers drawn as
+  buttons. On the first open of a day the app sends an opening request for
+  the person, so the coach speaks first and asks what matters.
+- **What matters is kept.** `priorities` is the whole updated list, at most
+  five items. It is shown above the conversation and goes into the break
+  planner's dataset as "What matters to me today", so the morning plan and
+  on-demand advice read it. The person typed it to the same provider, so it is
+  not held back by the journal toggle.
+- **Changes need a tap.** An action is one of add, move, skip or restore a
+  break, a focus block, or starting an activity. The app writes the card's
+  words, checks it against `ChatPlanSnapshot` (built from the same rules as
+  the Plan view's menus) when it arrives, checks it again when tapped, and
+  then calls the same `AppModel` function a click would. The model never
+  changes the plan by itself.
+- **A working chat, not a diary.** One conversation per day, two weeks kept,
+  pruned with the other derived history. Sample data blocks it, as it blocks
+  the other AI features.
+
 ## What is intentionally not here
 
 - No cloud sync, accounts or telemetry.
@@ -456,3 +492,34 @@ following macOS as the look changes.
 - No notification permission prompt until the first break would be due.
 - No attempt to count steps from the Mac; Garmin steps are used when present,
   otherwise movement minutes stand in.
+
+## Desk display
+
+An optional companion screen (Waveshare ESP32-S3-Touch-AMOLED-1.75C), built
+the way the rest of the app is: the logic is pure and checked, the shell is
+thin.
+
+- **Bluetooth LE, Mac as central.** USB would tie the display to a port on the
+  Mac, and Wi-Fi would need a password on the device and a server in the app.
+  Bluetooth needs neither and keeps everything in the room.
+- **The display is a mirror, not a second brain.** It holds no plan and makes
+  no decision. The Mac sends one small status whenever it changes; the display
+  only counts down between updates. Every button sends a command that goes
+  through the same function as the matching button on the Mac, so guards and
+  messages cannot drift apart.
+- **The Mac's clock rides in every status.** The board's own clock is unset
+  out of the box, and the display has no internet to set it from.
+- **Newest status wins.** A slow link never builds a queue: a status waiting
+  to be written is replaced by the next one.
+- **No pairing or encryption yet.** Bonding adds a failure mode on every
+  re-flash, and the payload is small. The trade is written down in Settings
+  and `docs/DEVICE.md`, titles have a switch, and the Mac only ever talks to
+  the one display it first found.
+- **ASCII on the wire.** The firmware's font has no accents, so the Mac folds
+  them before sending rather than shipping a larger font.
+- **A simulator instead of a test rig.** `firmware/sim` compiles the same
+  screen code for the desk and renders every screen to an image. It is how a
+  layout gets looked at in review and in CI.
+- **Arduino core with pinned libraries.** Waveshare's own example for this
+  board uses it, so display and touch setup follow a configuration known to
+  work. The platform and each library are pinned in `platformio.ini`.

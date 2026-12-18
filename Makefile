@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 
-.PHONY: build install dmg test garmin run clean
+.PHONY: build install dmg test garmin device device-screens run clean
 
 # Build dist/Dayline.app (ad-hoc signed).
 build:
@@ -23,6 +23,14 @@ test:
 # One-time Garmin helper install (python-garminconnect, pinned).
 garmin:
 	./scripts/setup-garmin.sh
+
+# Build the desk display's firmware and flash it over USB (see docs/DEVICE.md).
+device:
+	./scripts/flash-device.sh
+
+# Render every screen of the display to firmware/sim/out, without the hardware.
+device-screens:
+	./firmware/sim/render.sh
 
 # Run the built app from dist/ with a year of sample data.
 run: build

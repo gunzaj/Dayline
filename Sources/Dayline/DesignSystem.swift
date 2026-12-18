@@ -141,6 +141,19 @@ struct Chip: View {
     }
 }
 
+extension Text {
+    /// An AI answer with its bold, italics and inline code drawn. Text that
+    /// is not markdown, or does not parse, shows as it came.
+    init(inlineMarkdown string: String) {
+        if let parsed = try? AttributedString(markdown: string,
+                                              options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
+            self.init(parsed)
+        } else {
+            self.init(verbatim: string)
+        }
+    }
+}
+
 struct DlCard<Content: View>: View {
     var padding: CGFloat = 16
     @ViewBuilder var content: Content
@@ -179,13 +192,15 @@ struct StatCard: View {
 
 struct LinkButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.dlBody.weight(.semibold))
-            .foregroundStyle(configuration.isPressed ? Color.accentText : Color.textPrimary)
-            .padding(.horizontal, Space.xxs)
-            .padding(.vertical, Space.xxs)
-            .contentShape(Rectangle())
-            .pressFeedback(configuration.isPressed)
+        HoverRegion { hovering in
+            configuration.label
+                .font(.dlBody.weight(.semibold))
+                .foregroundStyle((configuration.isPressed || hovering) ? Color.accentText : Color.textPrimary)
+                .padding(.horizontal, Space.xxs)
+                .padding(.vertical, Space.xxs)
+                .contentShape(Rectangle())
+                .pressFeedback(configuration.isPressed)
+        }
     }
 }
 
@@ -506,6 +521,10 @@ struct MoodGridView: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selection?.energy)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: selection?.mood)
         .allowsHitTesting(!disabled)
+        .onDisappear {
+            ui.hover = nil
+            NSCursor.arrow.set()
+        }
     }
 
     /// Only the squares take the arrow keys, Space and Return. The word field
@@ -618,11 +637,15 @@ struct MoodGridView: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: selected)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
         .onHover { inside in
-            ui.hover = inside ? point : nil
-            // push/pop leaves an unbalanced stack when hover-out arrives
-            // without a matching hover-in (moving between tiles, or the grid
-            // appearing under the pointer), and the hand sticks afterwards.
-            (inside ? NSCursor.pointingHand : NSCursor.arrow).set()
+            // Moving from one tile to the next can deliver the new hover-in
+            // before the old hover-out. Only the tile that owns the highlight
+            // is allowed to clear it.
+            if inside {
+                ui.hover = point
+            } else if ui.hover == point {
+                ui.hover = nil
+            }
+            (ui.hover != nil ? NSCursor.pointingHand : NSCursor.arrow).set()
         }
         .help("Energy \(energy) of 4, pleasantness \(mood) of 4, \(name)\(wasLast ? ". Your last check-in." : "")")
     }

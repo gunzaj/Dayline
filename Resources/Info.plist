@@ -21,7 +21,7 @@
     <key>CFBundleShortVersionString</key>
     <string>1.2.4</string>
     <key>CFBundleVersion</key>
-    <string>17</string>
+    <string>18</string>
     <key>CFBundleIconFile</key>
     <string>Dayline</string>
     <key>CFBundleIconName</key>
@@ -53,6 +53,8 @@
     <string>Dayline. Local-first workday coach.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
     <string>Dayline reads your calendar to find free gaps between meetings and time breaks around them. It writes nothing unless you switch on the lunch hold, which keeps one Lunch event a day.</string>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>Dayline uses Bluetooth only for the optional desk display: it sends what is next and receives taps. Nothing happens unless you switch the display on in Settings.</string>
     <key>NSCalendarsUsageDescription</key>
     <string>Dayline reads your calendar to find free gaps between meetings and time breaks around them. It writes nothing unless you switch on the lunch hold, which keeps one Lunch event a day.</string>
 </dict>

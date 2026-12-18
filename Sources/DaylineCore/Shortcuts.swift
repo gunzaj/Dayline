@@ -50,7 +50,7 @@ public enum MenuCommand: String, CaseIterable, Sendable {
     case checkIn
     // View
     case toggleSidebar
-    case showOverview, showPlan, showActivities, showJournal, showSummaries, showMeetings
+    case showOverview, showPlan, showCoach, showActivities, showJournal, showSummaries, showMeetings
     // Window
     case minimize, closeWindow, showMainWindow
     // Help
@@ -82,10 +82,11 @@ public enum ShortcutTable {
         (.toggleSidebar, KeyShortcut("s", [.command, .control])),
         (.showOverview, KeyShortcut("1")),
         (.showPlan, KeyShortcut("2")),
-        (.showActivities, KeyShortcut("3")),
-        (.showJournal, KeyShortcut("4")),
-        (.showSummaries, KeyShortcut("5")),
-        (.showMeetings, KeyShortcut("6")),
+        (.showCoach, KeyShortcut("3")),
+        (.showActivities, KeyShortcut("4")),
+        (.showJournal, KeyShortcut("5")),
+        (.showSummaries, KeyShortcut("6")),
+        (.showMeetings, KeyShortcut("7")),
 
         (.minimize, KeyShortcut("m")),
         (.closeWindow, KeyShortcut("w")),

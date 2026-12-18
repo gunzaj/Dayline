@@ -36,8 +36,8 @@ final class SummariesUI: ObservableObject {
 
 struct SummariesView: View {
     @EnvironmentObject private var model: AppModel
-    /// The clock publishes separately so this screen redraws every second
-    /// only when it shows live time, not on the model's 10-second tick.
+    /// The general clock. It ticks on the ten-second pass, not every second
+    /// of a running session.
     @ObservedObject private var clock = AppModel.shared.clock
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var ui = SummariesUI.shared
@@ -518,7 +518,7 @@ struct SummariesView: View {
                 SectionHeader(text: "Activity Mix")
                 Spacer()
                 if mix.targeted.isEmpty {
-                    Button("Set Targets") { model.openSettings(tab: .breaks) }
+                    Button("Set Up Activities") { model.openSettings(tab: .activities) }
                         .buttonStyle(LinkButtonStyle())
                 } else {
                     Text("\(mix.targeted.filter(\.isMet).count) of \(Fmt.count(mix.targeted.count, "target")) met")
@@ -526,7 +526,7 @@ struct SummariesView: View {
                 }
             }
             if mix.rows.isEmpty {
-                Text("No activities this week yet. Each one you finish gets a row here, and a target shows how far along it is.")
+                Text("No activities this week yet. Each one you switched on or finished gets a row here, with how far along it is.")
                     .font(.dlCaption).foregroundStyle(DL.muted)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
@@ -553,11 +553,16 @@ struct SummariesView: View {
                         }
                         .frame(width: 170, alignment: .leading)
                         .help(row.title)
-                        ForEach(Array(row.perDay.enumerated()), id: \.offset) { _, count in
-                            Text(count == 0 ? "·" : "\(count)")
+                        ForEach(Array(row.perDay.enumerated()), id: \.offset) { index, count in
+                            // A daily count: green when met. A missed day
+                            // stays missed and adds no debt.
+                            let met = row.metPerDay.indices.contains(index) ? row.metPerDay[index] : nil
+                            Text(count == 0 && met != false ? "·" : "\(count)")
                                 .font(.dlCaption.weight(count == 0 ? .regular : .semibold).monospacedDigit())
-                                .foregroundStyle(count == 0 ? DL.faint : DL.ink)
+                                .foregroundStyle(met == true ? DL.calm
+                                                 : (met == false ? DL.critText : (count == 0 ? DL.faint : DL.ink)))
                                 .frame(width: 30)
+                                .help(met == true ? "Met" : (met == false ? "Missed" : ""))
                         }
                         Text("\(row.sessions)× · \(Fmt.compactDuration(row.minutes))")
                             .font(.dlCaption.monospacedDigit())
@@ -1050,6 +1055,22 @@ struct SummariesView: View {
                 .labelsHidden()
                 .fixedSize()
             }
+            if ui.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !model.aiBusy
+                && !model.settings.showDemoData {
+                // Questions about the range picked above, answerable from
+                // breaks, calendar load and check-ins even without Garmin or
+                // journal text. Planning today is the coach's job.
+                FlowLayout(spacing: Space.xs) {
+                    ForEach(["What drains me most?", "When do I skip breaks?", "What makes a good day?"],
+                            id: \.self) { starter in
+                        Button(starter) {
+                            ask(starter)
+                        }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .disabled(model.aiBusy)
+                    }
+                }
+            }
             HStack(spacing: Space.xs) {
                 TextField("What has been draining me lately?", text: $ui.question)
                     .textFieldStyle(.plain)
@@ -1060,14 +1081,7 @@ struct SummariesView: View {
                 Button(model.aiBusy ? "Thinking…" : "Ask") {
                     let question = ui.question.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !question.isEmpty else { return }
-                    let period: InsightPeriod
-                    switch ui.insightRange {
-                    case .week: period = .week(containing: model.now)
-                    case .last7: period = .lastDays(7, endingAt: model.now)
-                    case .last30: period = .lastDays(30, endingAt: model.now)
-                    }
-                    model.runInsights(period: period, question: question)
-                    ui.question = ""
+                    ask(question)
                 }
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(model.aiBusy || ui.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -1076,6 +1090,17 @@ struct SummariesView: View {
         .padding(Space.sm)
         .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.panel))
         .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+    }
+
+    private func ask(_ question: String) {
+        let period: InsightPeriod
+        switch ui.insightRange {
+        case .week: period = .week(containing: model.now)
+        case .last7: period = .lastDays(7, endingAt: model.now)
+        case .last30: period = .lastDays(30, endingAt: model.now)
+        }
+        model.runInsights(period: period, question: question)
+        ui.question = ""
     }
 
     private func insightCard(_ insight: Insight) -> some View {
@@ -1100,7 +1125,7 @@ struct SummariesView: View {
                         .foregroundStyle(DL.accentInk)
                         .frame(width: 16, height: 16)
                         .background(Circle().fill(DL.accent))
-                    Text(observation)
+                    Text(inlineMarkdown: observation)
                         .font(.dlBody)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1111,7 +1136,7 @@ struct SummariesView: View {
                     ForEach(insight.suggestions, id: \.self) { suggestion in
                         HStack(alignment: .top, spacing: Space.xs) {
                             Image(systemName: "arrow.right").font(.system(size: 9.5)).foregroundStyle(DL.calm)
-                            Text(suggestion).font(.dlCaption).fixedSize(horizontal: false, vertical: true)
+                            Text(inlineMarkdown: suggestion).font(.dlCaption).fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }

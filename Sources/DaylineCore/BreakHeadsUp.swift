@@ -74,7 +74,9 @@ public struct BreakHeadsUp: Equatable, Sendable {
     public static func make(decision: BreakDecision, plan: DayPlan?, settings: AppSettings,
                             now: Date, likely: String? = nil, mirroring: Bool = false) -> BreakHeadsUp? {
         let lead = settings.headsUpMinutes
-        guard lead > 0, decision.phase == .active, !decision.isDue,
+        // Lunch is called before this break would be, so there is nothing to
+        // warn about yet.
+        guard lead > 0, decision.phase == .active, !decision.isDue, decision.lunchFirstAt == nil,
               let dueAt = decision.dueAt, dueAt > now,
               dueAt.timeIntervalSince(now) <= TimeInterval(lead * 60) else { return nil }
         // The same holds as the overlay's: a call, a calendar block, media.

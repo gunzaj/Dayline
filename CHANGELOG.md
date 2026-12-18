@@ -1,6 +1,117 @@
 # Changelog
 
-## 1.2.4 — 2026-12-08
+## 1.2.4 — 2026-12-18
+
+### A desk display
+
+- Dayline can drive a small round touch screen on the desk: a Waveshare
+  ESP32-S3-Touch-AMOLED-1.75C running the firmware in `firmware/`.
+- Four pages to swipe between: the time and next break, the current or next
+  meeting, the next break with Start Now, and actions (box breathing, focus).
+- A due break, a running session, box breathing and a finished timer take over
+  the screen with their own buttons. A due break shows the menu's best card,
+  with Start and Not Now. The breathing square runs in step with the one on
+  the Mac.
+- It connects over Bluetooth and reconnects by itself. Off by default, under
+  Settings › Desk Display; Bluetooth is not used until it is switched on.
+- Meeting titles can be replaced with "Meeting". The display gets no journal,
+  mood or health data.
+- `make device` builds and flashes the firmware. `make device-screens` renders
+  every screen without the hardware.
+- Not yet tried on the hardware: the firmware compiles and its screens are
+  checked in a simulator, but the first flash is still to come.
+
+### Activities you set up once
+
+- Settings › Activities is one list of what you want to do. It replaces the
+  Activity Targets card, the per-exercise settings and the activity half of
+  Equipment. Your targets and settings move over by themselves.
+- An activity is a session and how often: 3 × 10 reps three times a day, or
+  10 minutes twice a week. Switched off, it can still be started by hand but
+  is never suggested.
+- A session comes due as the day or week passes, so a once-a-day activity no
+  longer takes the first break of the morning. Daily targets start fresh each
+  morning. A weekly shortfall carries to the end of the week.
+- A break offers the three activities that fit the moment best, the first
+  marked Best fit. Each card gives two short reasons and its score as one
+  bar. Not Now asks again in 15 minutes. Show Three More pages on.
+- The amount you did is logged. 20 of 30 reps counts as part of a session,
+  and more than planned counts up to one and a half.
+- 1:1s and small calls count as camera on, so only activities set for any
+  call come up in them. Camera Off in This Meeting changes that per meeting.
+- Today's plan forecasts the rest of the day with the same scores and names
+  what will fall short.
+- Pins, Keep This Pick and the fixed exercise rotation are gone. The pick
+  happens at the break.
+
+### A coach for today
+
+- Coach (⌘3) is a conversation about today with the AI provider set up in
+  Settings › AI. It sees what the break planner sees: today's breaks, the
+  free times, the latest check-in and insight.
+- It asks back with answers you tap, and keeps a What Matters Today list that
+  the break planner also reads.
+- It can offer to add, move, skip or restore a break, or to start a focus
+  block or an activity. Nothing changes until you tap Apply.
+- One conversation a day, kept for two weeks. It works with Anthropic, OpenAI
+  and custom endpoints. `dayline://open/coach` opens it.
+- The sections of the window are now ⌘1 to ⌘7, in sidebar order.
+
+### Every call is a chance to move
+
+- Each call now gets the walking pad or the standing desk, not only the ones a
+  rule matches. A 1:1 or a small call defaults to walking, a large meeting to
+  standing. Exclude rules still win.
+- Dayline learns from what you do. A walk or standing block that ran during a
+  meeting, a choice you made in the plan, or "Not this one" decides that
+  meeting next time. After three meetings of the same size, new ones of that
+  size follow too.
+- A meeting's menu has Always for This Meeting: Always Walk, Always Stand or
+  Always Sit. It holds until you change it.
+- Each call in the plan says why it got its suggestion, such as "What you
+  usually do here, 4 times".
+- A call you picked for walking or standing, today or with Always, that ends
+  with nothing logged asks "Did you walk during …?". Log It counts the call's
+  minutes, which you can change first. Don't Count records nothing and treats
+  the call as taken sitting. Picking what Dayline already suggested now counts
+  as your pick.
+- The AI plan is told which calls you will take on your feet.
+- Settings › Calendar › Suggest moving in every call turns this off.
+
+### More control over today's plan
+
+- Each break's menu in the plan, and the right-click menu, now has Start Now,
+  Move To and Skip This Break.
+- Add Break, next to The Day, puts a break into today's plan at a quarter
+  hour you choose. It comes due at that time, can be moved like any other,
+  and Remove This Break takes it out.
+- Reset Changes undoes today's skips, moves, added breaks and meeting
+  choices. Always choices stay.
+
+### The plan and the menu bar agree
+
+- The next break in today's plan shows the time the menu bar gives. The plan
+  used to keep the time it drew in the morning, so after a late break it could
+  mark one as "Now" while the menu bar counted down to a later one.
+- A break is marked "Now" only when it is due.
+- Next Up keeps the next break in its list when its planned time has passed.
+- When lunch opens before the next break, the menu bar says "Lunch at 11:30"
+  and counts down to lunch. The break follows it in the plan.
+
+### Polish and hardening
+
+- Esc while dragging a break on the calendar no longer stays installed after the drag is cancelled or the calendar leaves the screen.
+- A balance interval with a zero length, and a grip target of zero, no longer divide by zero. Rest between grip sets follows the session timer, so pause freezes the countdown, and the rest shows the seconds left.
+- Sweeping across the mood grid keeps the hover ring on the tile under the pointer.
+- Return on the break overlay starts the first option on the page you are looking at. Keys 1, 2 and 3 start those options. Space counts a rep, and minus takes one back.
+- A running session no longer redraws the journal, the plan or the summaries every second. The session window and the status-card countdown keep the one-second clock.
+- Today's calendar is reused until the minute or the day changes. The menu bar icon is read from disk once. Camera and microphone checks run off the main thread. The daily backup encodes on the save queue.
+- Cards in dark mode cast a dark shadow. Buttons, break choices, Next Up rows and movable calendar blocks respond to the pointer. The breathing square has a halo that follows the breath, and Reduce Motion holds it still.
+- The week chart marks today. The stress chart has a soft fill, 0/50/100 labels, and a readout under the pointer.
+- Closing the window is described as leaving Dayline in the menu bar. Quit is the Dayline menu.
+- On Today, the list of what is not in the top three starts folded to one row, with Show Why to open it. A score bar's parts sit 1 pt apart, and its tooltip gives each part's points.
+- The coach can bold the one time or number that matters most in a reply, its turns carry a sparkles badge, and an empty conversation offers three starters that send with one tap.
+- Ask Your Own Question in Summaries offers three starter questions about the chosen range, such as "When do I skip breaks?".
 
 ### Symbols that answer back
 

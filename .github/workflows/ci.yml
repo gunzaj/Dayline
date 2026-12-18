@@ -56,6 +56,44 @@ jobs:
       - name: Build, checks and release build
         run: make test
 
+  # The desk display's firmware, and its screens rendered without hardware.
+  # Kept apart from the Mac jobs: it needs Linux and a different toolchain.
+  firmware:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            firmware/.pio
+          key: firmware-${{ hashFiles('firmware/platformio.ini') }}
+
+      - name: Install PlatformIO and Pillow
+        run: python3 -m pip install --user --break-system-packages "platformio>=6.1.18" pillow
+
+      - name: Build firmware
+        working-directory: firmware
+        run: python3 -m platformio run
+
+      # Runs the same screen code on the runner and fails if a button stops
+      # sending its command.
+      - name: Render screens
+        run: ./firmware/sim/render.sh firmware/sim/out
+
+      - name: Upload firmware and screens
+        uses: actions/upload-artifact@v4
+        with:
+          name: Dayline-display
+          path: |
+            firmware/.pio/build/display/firmware.factory.bin
+            firmware/sim/out/*.png
+          if-no-files-found: error
+
   package:
     runs-on: macos-26
     needs: test

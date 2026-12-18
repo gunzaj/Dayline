@@ -48,9 +48,23 @@ struct DaylineApp {
 /// A borderless window that can still take keyboard focus and be reached by
 /// VoiceOver. The plain borderless style refuses key status, so Esc, Return and
 /// the accessibility cursor never got to the break card.
+///
+/// It is pinned to its screen's frame. The hosting view once grew the window to
+/// the card's minimum height (2577 pt for the three-card menu), which carried
+/// the card and its close button off every display and left no way out.
 final class OverlayWindow: NSWindow {
+    var pinnedFrame: NSRect?
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+        super.setFrame(pinnedFrame ?? frameRect, display: flag)
+    }
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        pinnedFrame ?? frameRect
+    }
 }
 
 @MainActor
@@ -60,8 +74,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private var popover: NSPopover!
     private var windows: [String: NSWindow] = [:]
     private var overlayWindows: [NSWindow] = []
+    /// Esc as a global hotkey while the overlay is up. macOS may refuse to
+    /// make Dayline the active app, and then Esc went to the app behind the
+    /// overlay, which could not be seen or clicked.
+    private let overlayEscape = HotKeyManager(identifier: 3)
     private var eventMonitor: Any?
     private var statusAppearanceObservation: NSKeyValueObservation?
+    /// Loaded once. Tinted copies are kept by tint and menu-bar brightness.
+    private var baseStatusGlyph: NSImage?
+    private var tintedStatusGlyphs: [String: NSImage] = [:]
     private var noticePanel: NSPanel?
     private var noticeObservation: AnyCancellable?
     /// The heads-up pill before a break.
@@ -163,20 +184,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     /// icon there; a tint is only for a due or overdue break.
     private func statusImage(_ tint: StatusTint? = nil) -> NSImage? {
         let size = NSSize(width: 18, height: 18)
-        let glyph = NSImage(size: size)
-        for name in ["MenuBarIcon.png", "MenuBarIcon@2x.png"] {
-            guard let url = Bundle.main.resourceURL?.appendingPathComponent(name),
-                  let data = try? Data(contentsOf: url),
-                  let rep = NSBitmapImageRep(data: data) else { continue }
-            rep.size = size
-            glyph.addRepresentation(rep)
+        let glyph: NSImage
+        if let baseStatusGlyph {
+            glyph = baseStatusGlyph
+        } else {
+            let loaded = NSImage(size: size)
+            for name in ["MenuBarIcon.png", "MenuBarIcon@2x.png"] {
+                guard let url = Bundle.main.resourceURL?.appendingPathComponent(name),
+                      let data = try? Data(contentsOf: url),
+                      let rep = NSBitmapImageRep(data: data) else { continue }
+                rep.size = size
+                loaded.addRepresentation(rep)
+            }
+            guard !loaded.representations.isEmpty else { return symbolIcon("figure.walk", tint) }
+            baseStatusGlyph = loaded
+            glyph = loaded
         }
-        guard !glyph.representations.isEmpty else { return symbolIcon("figure.walk", tint) }
         guard let tint else {
-            glyph.isTemplate = true
-            return glyph
+            let template = glyph.copy() as? NSImage ?? glyph
+            template.isTemplate = true
+            return template
         }
-        let color = tint.color(onDark: menuBarIsDark)
+        let dark = menuBarIsDark
+        let key = "\(tint)-\(dark)"
+        if let cached = tintedStatusGlyphs[key] { return cached }
+        let color = tint.color(onDark: dark)
         let image = NSImage(size: size, flipped: false) { rect in
             glyph.draw(in: rect)
             color.set()
@@ -184,6 +216,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             return true
         }
         image.isTemplate = false
+        tintedStatusGlyphs[key] = image
         return image
     }
 
@@ -425,6 +458,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     private func handleShow(_ value: String) {
         defer { scheduleCapture(value) }
+        if value == "settings-activity" {
+            // One activity with its details open, for the screenshot route.
+            SettingsUI.shared.selectedActivityID = nil
+            model.settingsTab = .activities
+            show(.settings)
+            return
+        }
         if value.hasPrefix("settings-") {
             let name = String(value.dropFirst("settings-".count))
             if let tab = SettingsTab.allCases.first(where: { $0.rawValue.lowercased() == name }) {
@@ -444,6 +484,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         case "plan": show(.plan)
         case "main": show(.main)
         case "activities": model.mainSection = .activities; show(.main)
+        case "coach": model.mainSection = .coach; show(.main)
         case "reflection": model.openReflection()
         case "checkin": model.checkInSource = .manual; show(.checkIn)
         case "popover": togglePopover()
@@ -676,10 +717,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             window.isReleasedWhenClosed = false
             window.appearance = preferredAppearance
             window.backgroundColor = .clear
-            window.level = .screenSaver
+            // Above the menu bar, the Dock and full-screen apps, but below
+            // pop-up menus: at screen-saver level the Skip menu opened behind
+            // the overlay, out of sight.
+            window.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue - 1)
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
             window.ignoresMouseEvents = false
-            window.contentView = NSHostingView(rootView: BreakOverlayView().environmentObject(model).daylineTheme())
+            let host = NSHostingView(rootView: BreakOverlayView().environmentObject(model).daylineTheme())
+            // The card sizes itself to the screen, never the screen to the card.
+            host.sizingOptions = []
+            window.contentView = host
+            window.pinnedFrame = screen.frame
             window.setFrame(screen.frame, display: true)
             window.alphaValue = 0
             if index == 0 {
@@ -701,6 +749,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             }
         }
         NSApp.activate(ignoringOtherApps: true)
+        var escape = HotkeySetting()
+        escape.keyCode = 53
+        escape.command = false
+        escape.option = false
+        overlayEscape.onPress = { [weak self] in
+            MainActor.assumeIsolated {
+                self?.model.dismissBreakPrompt()
+                // Straight to the windows too: Esc must work whatever the model thinks.
+                self?.hideOverlay()
+            }
+        }
+        if !overlayEscape.register(escape) {
+            DaylineLog.app.error("Esc could not be registered for the break overlay")
+        }
     }
 
     // MARK: - Floating notice card
@@ -742,6 +804,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     }
 
     private func hideOverlay() {
+        overlayEscape.unregister()
         for window in overlayWindows {
             window.orderOut(nil)
             window.close()

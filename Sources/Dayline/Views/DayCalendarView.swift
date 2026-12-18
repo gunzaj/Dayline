@@ -11,17 +11,58 @@ import SwiftUI
 extension AppModel {
     /// Today as calendar items: what the plan holds, what was done, and the
     /// break that is due or running.
+    /// Today as calendar items. Repeated reads in the same minute and state
+    /// return the cached value instead of rebuilding the layout.
     var dayCalendarItems: [DayCalendarItem] {
+        dayCalendarSnapshot().items
+    }
+
+    /// The calendar for today, over work hours and anything outside them.
+    var dayCalendarLayout: DayCalendarLayout? {
+        dayCalendarSnapshot().layout
+    }
+
+    private var dayCalendarSignature: String {
+        let minute = Int(now.timeIntervalSinceReferenceDate / 60)
+        let breakIDs = state.breaks(on: todayKey()).map(\.id).joined(separator: ",")
+        let due = decision.dueAt.map { Int($0.timeIntervalSinceReferenceDate) } ?? -1
+        let exercise = decision.exercise?.id ?? ""
+        let advice = breakAdvice?.exercise.id ?? ""
+        let sessionID = session?.id ?? ""
+        let paused = session?.isPaused == true
+        return [
+            todayKey(), "\(calendarPlanGeneration)", breakIDs,
+            "\(decision.phase)", "\(decision.isDue)", "\(due)", exercise, advice,
+            sessionID, "\(paused)", "\(minute)",
+            // Added breaks, the forecast's picks and the live slot change
+            // what is drawn without the planner running again.
+            "\(state.breakAdditions(on: todayKey()).hashValue)", "\(breakForecast.hashValue)",
+            liveBreak.map { "\($0.slotID)@\(Int($0.at.timeIntervalSinceReferenceDate))" } ?? "",
+            "\(activeBreakMoves.hashValue)", "\(activeBreakSkips.hashValue)",
+            "\(health.bodyBattery ?? -1)", "\(health.stress ?? -1)",
+        ].joined(separator: "|")
+    }
+
+    private func dayCalendarSnapshot() -> (items: [DayCalendarItem], layout: DayCalendarLayout?) {
+        let signature = dayCalendarSignature
+        if let cached = lookupDayCalendarCache(signature) { return cached }
+        let built = makeDayCalendarSnapshot()
+        storeDayCalendarCache(signature, built)
+        return built
+    }
+
+    private func makeDayCalendarSnapshot() -> (items: [DayCalendarItem], layout: DayCalendarLayout?) {
         let decision = self.decision
         var due: (at: Date, title: String, minutes: Int)?
         if decision.isDue, session == nil, let exercise = decision.exercise {
             due = (at: decision.dueAt ?? now, title: exercise.name,
-                   minutes: exercise.minutes(for: decision.gapMinutes ?? 60))
+                   minutes: suggestedMinutes(for: exercise))
         }
         var items = DayCalendar.items(plan: todayPlan, events: state.breaks(on: todayKey()),
                                       forecast: breakForecast, skips: activeBreakSkips,
                                       moved: Set(appliedPlan?.moved.keys.map { $0 } ?? []),
                                       due: due,
+                                      live: liveBreak.map { (slotID: $0.slotID, at: $0.at) },
                                       dayEnded: today?.end != nil || today?.isOff == true,
                                       now: now, time: { Fmt.time.string(from: $0) })
         if let session {
@@ -29,14 +70,10 @@ extension AppModel {
                                          end: session.endTime(at: now), title: session.exercise.name,
                                          detail: session.isPaused ? "Paused" : "In progress"))
         }
-        return items
-    }
-
-    /// The calendar for today, over work hours and anything outside them.
-    var dayCalendarLayout: DayCalendarLayout? {
-        guard let plan = todayPlan else { return nil }
-        return DayCalendarLayout.make(items: dayCalendarItems, workStart: plan.workStart,
-                                      workEnd: plan.workEnd, now: now)
+        let layout = todayPlan.map {
+            DayCalendarLayout.make(items: items, workStart: $0.workStart, workEnd: $0.workEnd, now: now)
+        }
+        return (items, layout)
     }
 
     func planSlot(id: String?) -> PlanItem? {
@@ -50,7 +87,7 @@ extension AppModel {
         let decision = self.decision
         var parts: [String] = []
         if let exercise = decision.exercise {
-            let minutes = exercise.minutes(for: decision.gapMinutes ?? 60)
+            let minutes = suggestedMinutes(for: exercise)
             let kind = (decision.kind?.title ?? "Movement").lowercased()
             parts.append("\(minutes) min, \(kind).")
         }
@@ -86,58 +123,55 @@ extension AppModel {
 @MainActor
 enum PlanMenus {
 
-    /// A planned break, or the one that is due.
+    /// A planned break, or the one that is due: when, or not at all. What it
+    /// is gets picked at the break, so the plan only shows the likely one.
     @ViewBuilder
     static func breakItems(model: AppModel, slot: PlanItem?, isDue: Bool) -> some View {
-        let pinned = slot.flatMap { slot in
-            model.state.breakPins(on: model.todayKey()).first { $0.start == slot.start }
-        }
-        let pick = slot.flatMap { model.breakForecast[$0.id] }
-        let options = slot.map {
-            BreakForecast.options(for: $0, settings: model.settings, now: model.now)
-        } ?? []
-        Menu("Change Exercise") {
-            if let slot {
-                ForEach(options) { exercise in
-                    Toggle("\(exercise.name) · \(exercise.minutes(for: BreakForecast.room(in: slot, now: model.now))) min",
-                           isOn: Binding(
-                            get: { pinned?.exerciseID == exercise.id },
-                            set: { _ in model.setBreakPin(exerciseID: exercise.id, slot: slot) }))
-                }
-                if pinned != nil {
-                    Divider()
-                    Button("Let Dayline Choose") { model.setBreakPin(exerciseID: nil, slot: slot) }
-                }
-            }
-        }
-        .disabled(slot == nil || options.isEmpty)
-        if let slot, pinned != nil {
-            Button("Unpin This Break") { model.setBreakPin(exerciseID: nil, slot: slot) }
-        } else {
-            Button("Pin This Break") {
-                if let slot, let pick { model.setBreakPin(exerciseID: pick.exercise.id, slot: slot) }
-            }
-            .disabled(slot == nil || pick == nil)
-        }
+        let pick = slot.flatMap { model.slotPick($0) }
         // The due break is skipped as before, and the next prompt moves on
         // from now. A break still ahead is dropped where it stands, and the
         // reason is asked in the same gesture.
         if isDue {
-            Button("Skip This Break") { model.skipBreak(reason: .busy) }
+            Button("Start Now") { model.startBreakNow() }
+                .disabled(!model.decision.isDue || model.session != nil)
+            Button("Not Now") { model.notNow() }
                 .disabled(!model.decision.isDue)
         } else {
-            Menu("Skip This Break") {
-                ForEach(SkipReason.offered) { reason in
-                    Button(reason.label) {
-                        if let slot { model.skipPlannedBreak(slot, reason: reason) }
+            Button(pick.map { "Start \($0.exercise.name) Now" } ?? "Start Now") {
+                if let slot { model.startSlotNow(slot) }
+            }
+            .disabled(slot == nil || pick == nil || model.session != nil
+                      || model.today?.start == nil || model.today?.end != nil)
+            moveItems(model: model, slot: slot)
+            if let slot, BreakAddition.isAdded(slot) {
+                Button("Remove This Break") { model.removeAddedBreak(slot) }
+                    .disabled(slot.start <= model.now)
+            } else {
+                Menu("Skip This Break") {
+                    ForEach(SkipReason.offered) { reason in
+                        Button(reason.label) {
+                            if let slot { model.skipPlannedBreak(slot, reason: reason) }
+                        }
                     }
                 }
+                .disabled(slot.map { !model.canSkipAhead($0) } ?? true)
             }
-            .disabled(slot.map { !model.canSkipAhead($0) } ?? true)
-            moveItems(model: model, slot: slot)
         }
         Divider()
         Button("Open in Plan") { model.openPlan() }
+    }
+
+    /// Add Break: a quarter hour in today's free time. What it is gets picked
+    /// when it comes due.
+    @ViewBuilder
+    static func addBreakItems(model: AppModel) -> some View {
+        let times = model.addBreakTimes
+        ForEach(times, id: \.self) { time in
+            Button(Fmt.time.string(from: time)) { model.addBreak(at: time) }
+        }
+        if times.isEmpty {
+            Text("No free time left today")
+        }
     }
 
     /// Move To a free time today, and Move Back. Also the keyboard and
@@ -179,6 +213,16 @@ enum PlanMenus {
             Divider()
             standingChoices(model: model, eventID: eventID,
                             editable: model.canEditStanding(eventID: eventID, end: end))
+            if let cameraOn = model.isCameraOn(eventID: eventID) {
+                Divider()
+                // 1:1s and small calls count as camera on. This is kept for
+                // every meeting with this title.
+                Toggle("Camera Off in This Meeting", isOn: Binding(
+                    get: { model.isCameraOffChosen(eventID: eventID) },
+                    set: { model.setCameraOff($0, eventID: eventID) }))
+                Text(cameraOn ? "Counts as camera on: only \"any call\" activities"
+                     : "Counts as camera off: \"camera off\" activities too")
+            }
         }
     }
 
@@ -200,8 +244,8 @@ enum PlanMenus {
         }()
         let options = StandingChoice.allCases.filter { choice in
             switch choice {
-            case .desk: return model.settings.isEquipmentEnabled(.standingDesk) || current == .desk
-            case .pad: return model.settings.isEquipmentEnabled(.walkingPad) || current == .pad
+            case .desk: return model.settings.callOption(.standing) != nil || current == .desk
+            case .pad: return model.settings.callOption(.walking) != nil || current == .pad
             case .sitting: return true
             }
         }
@@ -213,10 +257,30 @@ enum PlanMenus {
         }
         if override != nil {
             Divider()
-            Button("Use My Rules (\(ruled?.title ?? "Sitting"))") {
+            Button("Let Dayline Choose (\(ruled?.title ?? "Sitting"))") {
                 model.setStandingChoice(nil, eventID: eventID)
             }
             .disabled(!editable)
+        }
+        Divider()
+        alwaysChoices(model: model, eventID: eventID)
+    }
+
+    /// The standing answer for every meeting with this title. Dayline learns
+    /// it from what you do anyway; this makes it firm.
+    @ViewBuilder
+    static func alwaysChoices(model: AppModel, eventID: String) -> some View {
+        let remembered = model.rememberedMeetingChoice(eventID: eventID)
+        Menu("Always for This Meeting") {
+            ForEach(StandingChoice.allCases) { choice in
+                Toggle(choice.alwaysTitle, isOn: Binding(
+                    get: { remembered == choice },
+                    set: { _ in model.rememberMeetingChoice(choice, eventID: eventID) }))
+            }
+            if remembered != nil {
+                Divider()
+                Button("Learn From What I Do") { model.rememberMeetingChoice(nil, eventID: eventID) }
+            }
         }
     }
 
@@ -251,6 +315,14 @@ enum PlanMenus {
 }
 
 extension StandingChoice {
+    var alwaysTitle: String {
+        switch self {
+        case .desk: return "Always Stand"
+        case .pad: return "Always Walk"
+        case .sitting: return "Always Sit"
+        }
+    }
+
     /// The choice as a menu item, in Title Case.
     var menuTitle: String {
         switch self {
@@ -325,12 +397,34 @@ final class CalendarDragUI: ObservableObject {
     /// Where it would land now; nil where a drop is not allowed.
     @Published var landing: Date?
     @Published private(set) var cancelled = false
+    /// The block under the pointer, so a hover ring does not stick when the
+    /// pointer moves straight from one block to the next.
+    @Published private(set) var hoveredID: String?
     private(set) var ranges: [TimeRange] = []
-    private var keyMonitor: Any?
+    /// The monitor token is cleared from `deinit`, which is not on the main
+    /// actor. The drag methods that install it are.
+    nonisolated(unsafe) private var keyMonitor: Any?
+    private var hoveredMovable = false
 
     var isActive: Bool { itemID != nil && !cancelled }
 
+    /// The monitor token is an opaque `Any`. It is only ever handed back to
+    /// `NSEvent` on the main thread, so it can cross to it from `deinit`.
+    private struct MonitorToken: @unchecked Sendable { let value: Any }
+
+    deinit {
+        guard let monitor = keyMonitor else { return }
+        keyMonitor = nil
+        let token = MonitorToken(value: monitor)
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                NSEvent.removeMonitor(token.value)
+            }
+        }
+    }
+
     func begin(itemID: String, slotID: String, ranges: [TimeRange]) {
+        removeKeyMonitor()
         self.itemID = itemID
         self.slotID = slotID
         self.ranges = ranges
@@ -349,19 +443,43 @@ final class CalendarDragUI: ObservableObject {
         cancelled = true
         translation = 0
         landing = nil
+        removeKeyMonitor()
         NSCursor.arrow.set()
     }
 
     func end() {
-        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
-        keyMonitor = nil
+        removeKeyMonitor()
         itemID = nil
         slotID = nil
         ranges = []
         translation = 0
         landing = nil
         cancelled = false
+        hoveredID = nil
+        hoveredMovable = false
         NSCursor.arrow.set()
+    }
+
+    /// Hover for a movable block. A hover-out for a block the pointer has
+    /// already left does not clear the block it has entered.
+    func setHover(id: String, inside: Bool, movable: Bool) {
+        if inside {
+            hoveredID = id
+            hoveredMovable = movable
+        } else if hoveredID == id {
+            hoveredID = nil
+            hoveredMovable = false
+        }
+        guard !isActive else { return }
+        let hand = hoveredID != nil && hoveredMovable
+        (hand ? NSCursor.openHand : NSCursor.arrow).set()
+    }
+
+    private func removeKeyMonitor() {
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
     }
 }
 
@@ -416,6 +534,7 @@ struct DayCalendarView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Today's calendar")
+        .onDisappear { drag.end() }
     }
 
     private var allDayStrip: some View {
@@ -460,12 +579,23 @@ struct DayCalendarView: View {
         let stroke = StrokeStyle(lineWidth: look.borderWidth, dash: look.dashed ? [4, 3] : [])
         let dragging = drag.isActive && drag.itemID == placed.id
         let refused = dragging && drag.landing == nil && abs(drag.translation) > 0
+        let movable = isMovable(placed)
+        let hovered = drag.hoveredID == placed.id && !dragging
         return blockLabel(placed, look: look)
             .padding(.horizontal, Space.xs)
             .frame(width: max(0, laneWidth - 2), height: max(0, CGFloat(placed.height) - 2),
                    alignment: placed.isCompact ? .leading : .topLeading)
             .background(shape.fill(look.fill))
             .overlay(shape.strokeBorder(refused ? DL.crit : look.border, style: stroke))
+            .overlay(alignment: .leading) {
+                if hovered && movable {
+                    Image(systemName: "line.3.horizontal")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(look.text.opacity(0.7))
+                        .padding(.leading, Space.xxs)
+                        .accessibilityHidden(true)
+                }
+            }
             .overlay(alignment: .trailing) {
                 if dragging, let landing = drag.landing {
                     Text(Fmt.time.string(from: landing))
@@ -479,11 +609,17 @@ struct DayCalendarView: View {
             .clipShape(shape)
             .contentShape(Rectangle())
             .opacity(placed.isPast ? 0.55 : (refused ? 0.7 : 1))
+            .overlay(RoundedRectangle(cornerRadius: blockRadius, style: .continuous)
+                .fill(Color.textPrimary.opacity(hovered ? 0.06 : 0))
+                .allowsHitTesting(false))
             .shadow(color: .black.opacity(dragging ? 0.18 : 0), radius: 6, y: 2)
             // A long title is cut on one line; the tooltip has all of it.
             .help(placed.item.tooltip)
             .contextMenu { PlanMenus.items(model: model, for: placed.item) }
-            .gesture(moveGesture(placed), including: isMovable(placed) ? .all : .subviews)
+            .onHover { inside in
+                drag.setHover(id: placed.id, inside: inside, movable: movable)
+            }
+            .gesture(moveGesture(placed), including: movable ? .all : .subviews)
             .offset(x: gutter + laneWidth * CGFloat(placed.lane),
                     y: CGFloat(placed.y) + inset + 1 + (dragging ? dragOffset(placed) : 0))
             .accessibilityElement(children: .ignore)

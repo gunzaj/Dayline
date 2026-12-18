@@ -13,6 +13,7 @@ enum WindowRoute: String, Identifiable {
 enum MainSection: String, CaseIterable, Identifiable {
     case overview = "Overview"
     case plan = "Today's Plan"
+    case coach = "Coach"
     case activities = "Activities"
     case journal = "Journal"
     case summaries = "Summaries"
@@ -29,6 +30,7 @@ enum MainSection: String, CaseIterable, Identifiable {
         switch self {
         case .overview: return "square.grid.2x2"
         case .plan: return "calendar.day.timeline.left"
+        case .coach: return "bubble.left.and.text.bubble.right"
         case .activities: return "figure.walk"
         case .journal: return "book.closed"
         case .summaries: return "chart.bar"
@@ -48,7 +50,7 @@ enum MainSectionGroup: String, CaseIterable, Identifiable {
 
     var sections: [MainSection] {
         switch self {
-        case .today: return [.overview, .plan]
+        case .today: return [.overview, .plan, .coach]
         case .log: return [.activities, .journal]
         case .review: return [.summaries, .meetings]
         }
@@ -113,9 +115,11 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case general = "General"
     case schedule = "Schedule"
     case breaks = "Breaks"
+    case activities = "Activities"
     case equipment = "Equipment"
     case calendar = "Calendar"
     case garmin = "Garmin"
+    case device = "Desk Display"
     case journal = "Journal"
     case ai = "AI"
 
@@ -125,9 +129,11 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .schedule: return "calendar.day.timeline.left"
         case .breaks: return "figure.walk"
+        case .activities: return "list.bullet.rectangle"
         case .equipment: return "dumbbell"
         case .calendar: return "calendar"
         case .garmin: return "waveform.path.ecg"
+        case .device: return "dot.radiowaves.left.and.right"
         case .journal: return "book.closed"
         case .ai: return "sparkles"
         case .general: return "gearshape"
@@ -218,6 +224,28 @@ struct PendingConfirmation: Identifiable {
     var endedAt: Date
     var minutes: Int
     var prompt: String
+    /// The activity this session was of, when it has one. Lunch has none.
+    var activity: Activity?
+    /// What will be logged: reps in all, or minutes. It starts at the planned
+    /// session, or at the rep counter's count, and can be changed first.
+    var amount: Int?
+
+    /// "30 reps", "8 min".
+    var amountText: String? {
+        guard let activity, let amount else { return nil }
+        return activity.amountText(amount)
+    }
+
+    /// "Counts as 0.7 of a session toward 3 times a day".
+    var creditText: String? {
+        guard let activity, let amount else { return nil }
+        let credit = activity.credit(for: amount)
+        let toward = activity.isOn ? " toward \(activity.timesText)" : ""
+        return "Counts as \(Fmt.sessions(credit)) of a session\(toward)"
+    }
+
+    /// One tap of − or + on the log card.
+    var amountStep: Int { activity?.measure == .reps ? 5 : 1 }
 }
 
 enum UndoKind {

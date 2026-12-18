@@ -162,6 +162,36 @@ public struct GarminSettings: Codable, Equatable, Sendable {
     }
 }
 
+// MARK: - Desk display
+
+/// The optional round display on the desk, reached over Bluetooth LE.
+public struct DeviceSettings: Codable, Equatable, Sendable {
+    /// Off by default. Bluetooth is not touched, and macOS does not ask for
+    /// it, until this is switched on.
+    public var enabled: Bool = false
+    /// Meeting titles are sent unencrypted over a short-range radio. Off
+    /// sends "Meeting" in their place.
+    public var showMeetingTitles: Bool = true
+    /// The one display this Mac talks to, set the first time one is found.
+    public var peripheralID: String?
+    public var peripheralName: String?
+
+    public init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case enabled, showMeetingTitles, peripheralID, peripheralName
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = DeviceSettings()
+        enabled = (try? c.decode(Bool.self, forKey: .enabled)) ?? d.enabled
+        showMeetingTitles = (try? c.decode(Bool.self, forKey: .showMeetingTitles)) ?? d.showMeetingTitles
+        peripheralID = try? c.decode(String.self, forKey: .peripheralID)
+        peripheralName = try? c.decode(String.self, forKey: .peripheralName)
+    }
+}
+
 // MARK: - Hotkey
 
 public struct HotkeySetting: Codable, Equatable, Sendable {
@@ -272,6 +302,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     /// Let the break count move the interval: sooner when behind for the time
     /// of day, later when ahead. Always inside the range set above.
     public var paceBreaks: Bool = true
+    /// Suggest the standing desk or the walking pad for every call that no
+    /// rule excludes. What you did in earlier meetings decides which one.
+    public var moveDuringCalls: Bool = true
 
     // Equipment and exercises
     public var equipment: [Equipment] = Equipment.defaults
@@ -279,9 +312,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var disabledExerciseIDs: [String] = []
     /// Per-exercise length and rhythm overrides, keyed by exercise ID.
     public var exerciseCustomizations: [String: ExerciseCustomization] = [:]
-    /// How much of each activity the user wants, per day or per week. The
-    /// engine pulls whatever is behind its pace ahead of the normal rotation.
+    /// Before activities: targets per activity. Read once by the migration
+    /// and kept in the file for one release, so a downgrade still opens.
     public var activityTargets: [ActivityTarget] = []
+    /// What I want of each activity: one session, how often, and when it can
+    /// happen. The one list behind the menu, the forecast and the sessions.
+    public var activities: [Activity] = []
 
     // Calendar
     /// Empty means "all calendars". Turning the last one off needs a stored
@@ -327,6 +363,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     // Garmin
     public var garmin: GarminSettings = GarminSettings()
 
+    // Desk display
+    public var device: DeviceSettings = DeviceSettings()
+
     // General
     public var launchAtLogin: Bool = false
     public var sounds: Bool = true
@@ -336,7 +375,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var hasCompletedOnboarding: Bool = false
     public var breakHotkey: HotkeySetting = .breakDefault
 
-    public init() {}
+    public init() {
+        activities = ActivityMigration.activities(from: self)
+    }
 
     /// Repair values that a free-form number field (or a hand-edited file) can
     /// push outside a usable range. Called after every settings mutation, so a
@@ -384,11 +425,9 @@ public struct AppSettings: Codable, Equatable, Sendable {
         s.customEquipment = s.customEquipment.filter {
             !$0.id.isEmpty && seenCustom.insert($0.id).inserted
         }
-        // One target per activity, and never a zero that could not be met or missed.
-        var seenTargets = Set<String>()
-        s.activityTargets = s.activityTargets
-            .filter { !$0.activity.isEmpty && seenTargets.insert($0.activity).inserted }
-            .map { $0.clamped() }
+        // One row per activity, every built-in present, every amount usable.
+        s.activities = ActivityMigration.completed(s.activities)
+        s.mergeDuplicateEquipment()
         var seen = Set<Int>()
         s.focusLengths = s.focusLengths
             .map { max(1, min(480, $0)) }
@@ -471,56 +510,26 @@ public struct AppSettings: Codable, Equatable, Sendable {
     }
 
     public var targets: DayTargets {
-        DayTargets(standingMinutes: standingTargetMinutes, breaks: breaksTarget,
-                   breathing: breathingTarget, lunchMinutes: lunchTargetMinutes, reflection: 1,
-                   activities: activityTargets)
+        // The breathing goal is box breathing's own count now.
+        let breathing = activities
+            .filter { $0.kind == .boxBreathing && $0.isOn && $0.period == .day && isAvailable($0) }
+            .reduce(0) { $0 + $1.count }
+        return DayTargets(standingMinutes: standingTargetMinutes, breaks: breaksTarget,
+                          breathing: breathing, lunchMinutes: lunchTargetMinutes, reflection: 1,
+                          activities: {
+                              // One target per activity, however many options it has.
+                              var seen = Set<String>()
+                              return activities.filter(isAvailable).compactMap(\.target)
+                                  .filter { seen.insert($0.activity).inserted }
+                          }())
     }
 
-    // MARK: Activity targets
+    // MARK: Exercises
 
-    public func activityTarget(for key: String) -> ActivityTarget? {
-        activityTargets.first { $0.activity == key }
-    }
-
-    /// Adds the target or replaces the one this activity already has.
-    public mutating func setActivityTarget(_ target: ActivityTarget) {
-        if let index = activityTargets.firstIndex(where: { $0.activity == target.activity }) {
-            activityTargets[index] = target
-        } else {
-            activityTargets.append(target)
-        }
-    }
-
-    public mutating func removeActivityTarget(_ key: String) {
-        activityTargets.removeAll { $0.activity == key }
-    }
-
-    // MARK: Exercise tuning
-
-    public func customization(for exerciseID: String) -> ExerciseCustomization {
-        exerciseCustomizations[exerciseID] ?? ExerciseCustomization()
-    }
-
-    public func isCustomized(_ exerciseID: String) -> Bool {
-        guard let customization = exerciseCustomizations[exerciseID] else { return false }
-        return !customization.isEmpty
-    }
-
-    /// The exercise as the engine and the session should see it.
+    /// The exercise as the engine and the session should see it: the one its
+    /// activity describes. Lunch has no activity and stays as the library has it.
     public func resolved(_ exercise: ExerciseDef) -> ExerciseDef {
-        exercise.customized(by: exerciseCustomizations[exercise.id])
-    }
-
-    /// Applies an edit and drops the entry again once every override is cleared.
-    public mutating func customize(_ exerciseID: String,
-                                   _ mutate: (inout ExerciseCustomization) -> Void) {
-        var customization = exerciseCustomizations[exerciseID] ?? ExerciseCustomization()
-        mutate(&customization)
-        if customization.isEmpty {
-            exerciseCustomizations.removeValue(forKey: exerciseID)
-        } else {
-            exerciseCustomizations[exerciseID] = customization
-        }
+        activity(exercise.id)?.exercise ?? exercise
     }
 
     // MARK: Tolerant decoding
@@ -532,15 +541,15 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case escalationNotificationAfter, escalationOverlayAfter, snoozeLimit, snoozeMinutes, headsUpMinutes
         case micIgnoreBundleIDs, openMicCapMinutes, pauseOnMedia, focusLengths
         case compactSessions, standingLeadMinutes, extendWorkMinutes, lunchReminderMinutes
-        case adaptToHabits, paceBreaks
+        case adaptToHabits, paceBreaks, moveDuringCalls
         case equipment, customEquipment, disabledExerciseIDs, exerciseCustomizations
-        case activityTargets
+        case activityTargets, activities
         case selectedCalendarIDs, calendarAccessRequested, lunchHoldEnabled, lunchHoldCalendarID
         case longMeetingMinutes, backToBackMinutes, standingRules, ignoreAllDay
         case meetingWarningHours, meetingWarningLoadPercent
         case meetingCountDetectedCalls, meetingMinimumCallMinutes
         case checkInMorning, checkInAfterLunch, checkInEndOfDay, prompts, hotkey, lastExportFolder
-        case ai, garmin, launchAtLogin, sounds, showDemoData, breathingSound, appearance
+        case ai, garmin, device, launchAtLogin, sounds, showDemoData, breathingSound, appearance
         case hasCompletedOnboarding, breakHotkey
     }
 
@@ -603,12 +612,21 @@ public struct AppSettings: Codable, Equatable, Sendable {
         lunchReminderMinutes = (try? c.decode(Int.self, forKey: .lunchReminderMinutes)) ?? d.lunchReminderMinutes
         adaptToHabits = (try? c.decode(Bool.self, forKey: .adaptToHabits)) ?? d.adaptToHabits
         paceBreaks = (try? c.decode(Bool.self, forKey: .paceBreaks)) ?? d.paceBreaks
+        moveDuringCalls = (try? c.decode(Bool.self, forKey: .moveDuringCalls)) ?? d.moveDuringCalls
         equipment = lossy(Equipment.self, .equipment, fallback: d.equipment)
         customEquipment = lossy(CustomEquipment.self, .customEquipment, fallback: d.customEquipment)
         disabledExerciseIDs = lossy(String.self, .disabledExerciseIDs, fallback: d.disabledExerciseIDs)
         exerciseCustomizations = lossyMap(ExerciseCustomization.self, .exerciseCustomizations,
                                           fallback: d.exerciseCustomizations)
         activityTargets = lossy(ActivityTarget.self, .activityTargets, fallback: d.activityTargets)
+        if c.contains(.activities) {
+            activities = ActivityMigration.completed(lossy(Activity.self, .activities, fallback: []))
+        } else {
+            // A file from before activities: build the list from what it had.
+            var legacy = self
+            legacy.activities = []
+            activities = ActivityMigration.activities(from: legacy)
+        }
         let storedCalendars = (try? c.decode([String].self, forKey: .selectedCalendarIDs)) ?? d.selectedCalendarIDs
         // Older builds stored an empty string for "none selected", and could
         // leave it beside real IDs after re-enabling one.
@@ -639,6 +657,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         lastExportFolder = (try? c.decode(String.self, forKey: .lastExportFolder)) ?? d.lastExportFolder
         ai = (try? c.decode(AISettings.self, forKey: .ai)) ?? d.ai
         garmin = (try? c.decode(GarminSettings.self, forKey: .garmin)) ?? d.garmin
+        device = (try? c.decode(DeviceSettings.self, forKey: .device)) ?? d.device
         launchAtLogin = (try? c.decode(Bool.self, forKey: .launchAtLogin)) ?? d.launchAtLogin
         sounds = (try? c.decode(Bool.self, forKey: .sounds)) ?? d.sounds
         showDemoData = (try? c.decode(Bool.self, forKey: .showDemoData)) ?? d.showDemoData

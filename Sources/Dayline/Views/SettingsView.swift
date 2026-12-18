@@ -16,18 +16,14 @@ final class SettingsUI: ObservableObject {
     @Published var aiTestFailed = false
     @Published var newPrompt = ""
     @Published var showKey = false
-    @Published var expandedExerciseID: String?
-    /// The steps as typed. The stored list drops blank lines, so binding the
+    /// The activity whose details are open under the Activities list.
+    @Published var selectedActivityID: String?
+    /// Its steps as typed. The stored list drops blank lines, so binding the
     /// editor to it would swallow every Return.
-    @Published var equipmentStepsDraft = ""
-    /// The same, for built-in exercises, by exercise id.
-    @Published var exerciseStepsDrafts: [String: String] = [:]
+    @Published var activityStepsDraft = ""
     @Published var confirmSeedDemo = false
     @Published var confirmClearDemo = false
     @Published var confirmRestoreBackup = false
-    /// Whose details are open under the Equipment list: `builtin.<kind>` or
-    /// the id of equipment of your own.
-    @Published var selectedEquipmentID: String?
 }
 
 /// The Settings window: a sidebar of panes, each a grouped form, as in System
@@ -64,16 +60,21 @@ struct SettingsView: View {
                 case .general: generalTab
                 case .schedule: scheduleTab
                 case .breaks: breaksTab
+                case .activities: activitiesTab
                 case .equipment: equipmentTab
                 case .calendar: calendarTab
                 case .garmin: garminTab
+                case .device: deviceTab
                 case .journal: journalTab
                 case .ai: aiTab
                 }
                 Section {
-                    Label(model.settings.lunchHoldEnabled
-                          ? "Dayline keeps everything on this Mac. Garmin is read-only. The only thing written to your calendar is the lunch hold you switched on."
-                          : "Dayline keeps everything on this Mac. Calendar events and Garmin readings are read-only; nothing is written back.",
+                    Label((model.settings.lunchHoldEnabled
+                           ? "Dayline keeps everything on this Mac. Garmin is read-only. The only thing written to your calendar is the lunch hold you switched on."
+                           : "Dayline keeps everything on this Mac. Calendar events and Garmin readings are read-only; nothing is written back.")
+                          + (model.settings.device.enabled
+                             ? " The desk display you switched on gets the next break and meeting over Bluetooth."
+                             : ""),
                           systemImage: "lock")
                         .font(.dlCaption)
                         .foregroundStyle(DL.muted)
@@ -150,9 +151,11 @@ struct SettingsView: View {
         switch model.settingsTab {
         case .schedule: return "When the day runs"
         case .breaks: return "How breaks work"
+        case .activities: return "What you want to do"
         case .equipment: return "What you have"
         case .calendar: return "Read-only calendar"
         case .garmin: return "Read-only Garmin"
+        case .device: return "Desk display"
         case .journal: return "Journal and check-ins"
         case .ai: return "AI insights"
         case .general: return "General"
@@ -163,9 +166,11 @@ struct SettingsView: View {
         switch model.settingsTab {
         case .schedule: return "Work hours, lunch window and wind-down. Breaks are only planned inside these hours."
         case .breaks: return "Intervals, targets, escalation and how a break is verified."
+        case .activities: return "One list for everything a break can offer: what one session is, how often you want it, and when it can happen."
         case .equipment: return "Only exercises you can do get suggested."
         case .calendar: return "Dayline reads busy blocks to find gaps. It never edits an event."
         case .garmin: return "Stress, Body Battery and sleep set the intensity of the day."
+        case .device: return "A small round screen that shows what is next and starts, snoozes or ends a break."
         case .journal: return "Private notes, the 4×4 mood grid and the guided prompts."
         case .ai: return "Only the aggregates you allow leave this Mac. Keys live in the Keychain."
         case .general: return "Startup, sounds, backups and data."
@@ -281,10 +286,8 @@ struct SettingsView: View {
         movementSection
         learningSection
         dailyTargetsSection
-        activityTargetsCard
         escalationSection
         callsSection
-        exercisesSection
     }
 
     private var movementSection: some View {
@@ -307,7 +310,7 @@ struct SettingsView: View {
     private var learningSection: some View {
         Section("Learning") {
             FormSwitch(title: "Adapt to what you take and skip",
-                       subtitle: "Exercises you keep turning down are suggested last, and breaks are spaced further apart in hours you usually skip as busy. Uses the last four weeks, on this Mac only.",
+                       subtitle: "What you start when it is shown scores higher in the menu, and breaks are spaced further apart in hours you usually skip as busy. Uses the last four weeks, on this Mac only.",
                        isOn: bind(\.adaptToHabits))
             FormSwitch(title: "Catch up on breaks",
                        subtitle: "Behind on the break target for the time of day, the next break comes at the short end of your range. Ahead or done, at the long end. Never outside the range.",
@@ -315,7 +318,7 @@ struct SettingsView: View {
             if model.settings.adaptToHabits {
                 let notes = model.habits.notes()
                 if notes.isEmpty {
-                    caption("Nothing to adapt yet. Dayline needs at least \(BreakHabits.minimumSamples) answers for an exercise or an hour before it changes anything.")
+                    caption("No busy hours yet. An hour needs at least \(BreakHabits.minimumSamples) answers before breaks are spaced out in it. What you take is shown per activity, under Activities.")
                 } else {
                     ForEach(notes, id: \.self) { note in
                         caption(note, color: DL.ink)
@@ -329,7 +332,6 @@ struct SettingsView: View {
         Section("Daily Targets") {
             targetRow("Standing / walking", value: bind(\.standingTargetMinutes), unit: "min")
             targetRow("Breaks", value: bind(\.breaksTarget), unit: "taken")
-            targetRow("Breathing", value: bind(\.breathingTarget), unit: "sessions")
             targetRow("Lunch", value: bind(\.lunchTargetMinutes), unit: "min")
             FormRow("Lunch window", subtitle: "No break is booked over this window.") {
                 HStack(spacing: Space.xs) {
@@ -421,189 +423,10 @@ struct SettingsView: View {
         }
     }
 
-    private var exercisesSection: some View {
-        Section {
-            ForEach(ExerciseLibrary.everything(settings: model.settings)) { exercise in
-                exerciseRow(exercise)
-            }
-        } header: {
-            Text("Exercises")
-        } footer: {
-            Text("\(ExerciseLibrary.available(settings: model.settings).count) of \(ExerciseLibrary.everything(settings: model.settings).count) available. Lengths and rhythms are yours to adjust. A shorter box-breathing session still follows the same square; only the four phases and the total length change. Reset brings the library default back.")
-        }
-    }
-
-    private func exerciseRow(_ exercise: ExerciseDef) -> some View {
-        let resolved = model.settings.resolved(exercise)
-        let expanded = ui.expandedExerciseID == exercise.id
-        return VStack(alignment: .leading, spacing: Space.xs) {
-            HStack(spacing: Space.xs) {
-                Toggle(exercise.name, isOn: Binding(
-                    get: { !model.settings.disabledExerciseIDs.contains(exercise.id) },
-                    set: { on in
-                        model.updateSettings { settings in
-                            if on {
-                                settings.disabledExerciseIDs.removeAll { $0 == exercise.id }
-                            } else if !settings.disabledExerciseIDs.contains(exercise.id) {
-                                settings.disabledExerciseIDs.append(exercise.id)
-                            }
-                        }
-                    }
-                ))
-                .toggleStyle(.checkbox)
-                if let equipment = exercise.equipment {
-                    Chip(text: model.settings.equipmentName(equipment), style: .plain)
-                }
-                if exercise.kind == .custom {
-                    Chip(text: "Your equipment", style: .plain)
-                }
-                if model.settings.isCustomized(exercise.id) {
-                    Chip(text: "Custom", style: .calm)
-                }
-                Spacer()
-                Text("\(resolved.minutesLow)–\(resolved.minutesHigh) min")
-                    .font(.dlCaption.monospacedDigit())
-                    .foregroundStyle(DL.muted)
-                Button(expanded ? "Done" : "Adjust") {
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.15)) {
-                        ui.expandedExerciseID = expanded ? nil : exercise.id
-                    }
-                }
-                .buttonStyle(LinkButtonStyle())
-                .fixedSize()
-                .accessibilityLabel(expanded ? "Close the settings for \(exercise.name)" : "Adjust \(exercise.name)")
-            }
-            if expanded {
-                exerciseEditor(exercise)
-            }
-        }
-    }
-
-    /// Labels sit in a grid column that is as wide as the longest one, so a
-    /// longer word in another language still fits.
-    func exerciseEditor(_ exercise: ExerciseDef) -> some View {
-        let resolved = model.settings.resolved(exercise)
-        return Grid(alignment: .leading, horizontalSpacing: Space.sm, verticalSpacing: Space.xs) {
-            GridRow {
-                fieldLabel("Length")
-                HStack(spacing: Space.xs) {
-                    exerciseDurationField(exercise, low: true)
-                    unitLabel("to")
-                    exerciseDurationField(exercise, low: false)
-                    unitLabel("min")
-                    Spacer()
-                    if model.settings.isCustomized(exercise.id) {
-                        Button("Reset") {
-                            ui.exerciseStepsDrafts[exercise.id] = nil
-                            model.updateSettings {
-                                $0.exerciseCustomizations.removeValue(forKey: exercise.id)
-                            }
-                        }
-                        .buttonStyle(LinkButtonStyle())
-                        .fixedSize()
-                    }
-                }
-            }
-            if let breath = resolved.breath {
-                GridRow {
-                    fieldLabel("Breath")
-                    HStack(spacing: Space.xs) {
-                        exerciseParameterField(exercise, \.inhaleSeconds, fallback: breath.inhale)
-                        unitLabel("in")
-                        exerciseParameterField(exercise, \.holdSeconds, fallback: breath.hold)
-                        unitLabel("hold")
-                        exerciseParameterField(exercise, \.exhaleSeconds, fallback: breath.exhale)
-                        unitLabel("out")
-                        exerciseParameterField(exercise, \.holdAfterExhaleSeconds, fallback: breath.holdAfterExhale)
-                        unitLabel("hold (s)")
-                    }
-                }
-            }
-            if let target = resolved.targetReps {
-                GridRow {
-                    fieldLabel("Reps")
-                    HStack(spacing: Space.xs) {
-                        exerciseParameterField(exercise, \.targetReps, fallback: target)
-                        unitLabel("per set")
-                    }
-                }
-            }
-            if let sets = resolved.sets {
-                GridRow {
-                    fieldLabel("Sets")
-                    HStack(spacing: Space.xs) {
-                        exerciseParameterField(exercise, \.sets, fallback: sets)
-                        unitLabel("with")
-                        exerciseParameterField(exercise, \.restSeconds, fallback: resolved.restSeconds ?? 30,
-                                               minimum: 0)
-                        unitLabel("s rest")
-                    }
-                }
-            }
-            if let interval = resolved.interval {
-                GridRow {
-                    fieldLabel("Rounds")
-                    HStack(spacing: Space.xs) {
-                        exerciseParameterField(exercise, \.intervalWorkSeconds, fallback: interval.work)
-                        unitLabel("s on")
-                        exerciseParameterField(exercise, \.intervalRestSeconds, fallback: interval.rest)
-                        unitLabel("s off")
-                        exerciseParameterField(exercise, \.intervalRounds, fallback: interval.rounds)
-                        unitLabel("rounds")
-                    }
-                }
-            }
-        }
-        .padding(Space.sm)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(DL.field))
-        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
-    }
-
     func fieldLabel(_ text: String) -> some View {
         Text(text)
             .font(.dlCaption.weight(.semibold))
             .foregroundStyle(DL.muted)
-    }
-
-    private func exerciseDurationField(_ exercise: ExerciseDef, low: Bool) -> some View {
-        numberField(Binding(
-            get: {
-                let resolved = model.settings.resolved(exercise)
-                return low ? resolved.minutesLow : resolved.minutesHigh
-            },
-            set: { value in
-                model.updateSettings { settings in
-                    let newValue = max(1, value)
-                    let resolved = settings.resolved(exercise)
-                    settings.customize(exercise.id) { customization in
-                        if low {
-                            customization.minutesLow = newValue
-                            customization.minutesHigh = max(resolved.minutesHigh, newValue)
-                        } else {
-                            customization.minutesHigh = newValue
-                            customization.minutesLow = min(resolved.minutesLow, newValue)
-                        }
-                    }
-                }
-            }
-        ), width: 42)
-    }
-
-    private func exerciseParameterField(_ exercise: ExerciseDef,
-                                        _ keyPath: WritableKeyPath<ExerciseCustomization, Int?>,
-                                        fallback: Int,
-                                        minimum: Int = 1) -> some View {
-        numberField(Binding(
-            get: { model.settings.customization(for: exercise.id)[keyPath: keyPath] ?? fallback },
-            set: { value in
-                model.updateSettings { settings in
-                    settings.customize(exercise.id) {
-                        $0[keyPath: keyPath] = max(minimum, value)
-                    }
-                }
-            }
-        ), width: 42)
     }
 
     // MARK: - Health
