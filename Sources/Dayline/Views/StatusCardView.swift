@@ -2,6 +2,28 @@ import AppKit
 import DaylineCore
 import SwiftUI
 
+/// Seconds left in the running session. It is the only part of the status
+/// card that follows the one-second clock.
+struct SessionLiveCountdown: View {
+    var session: BreakSession
+    @ObservedObject private var clock = AppModel.shared.sessionClock
+
+    var body: some View {
+        let pausedNow = session.pausedAt.map { max(0, clock.now.timeIntervalSince($0)) } ?? 0
+        let elapsed = max(0, clock.now.timeIntervalSince(session.startedAt) - session.pausedSeconds - pausedNow)
+        let remaining = max(0, Int(session.endTime(at: clock.now).timeIntervalSince(clock.now).rounded(.up)))
+        let total = max(1, remaining + Int(elapsed))
+        HStack(spacing: Space.xs) {
+            Text(String(format: "%d:%02d", remaining / 60, remaining % 60))
+                .font(.dlBody.weight(.semibold).monospacedDigit())
+                .foregroundStyle(DL.ink)
+            Meter(progress: min(1, elapsed / Double(total)), tint: DL.calm, height: 4)
+        }
+        .accessibilityLabel(session.isPaused ? "Paused" : "Time left")
+        .accessibilityValue("\(remaining / 60) minutes \(remaining % 60) seconds")
+    }
+}
+
 /// The one status card. It answers "what should I do now?" with one label,
 /// one title, one line of why and one primary action. The popover and the
 /// Overview show the same card, so the two never disagree.
@@ -11,7 +33,8 @@ import SwiftUI
 /// for a call, snoozed, and idle with the next break.
 struct StatusCardView: View {
     @EnvironmentObject private var model: AppModel
-    /// The clock publishes separately so the countdown stays live.
+    /// The general clock, on the ten-second pass. The running countdown is
+    /// `SessionLiveCountdown`, which has the one-second clock to itself.
     @ObservedObject private var clock = AppModel.shared.clock
 
     var body: some View {
@@ -69,6 +92,13 @@ struct StatusCardView: View {
         .padding(Space.sm)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(tone.fill))
+        .overlay(alignment: .leading) {
+            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                .fill(tone == .neutral ? Color.accentPrimary : tone.text)
+                .frame(width: 3)
+                .padding(.vertical, Space.sm)
+                .accessibilityHidden(true)
+        }
         .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous)
             .strokeBorder(tone.border, lineWidth: 1))
         .accessibilityElement(children: .contain)
@@ -209,6 +239,9 @@ struct StatusCardView: View {
                     .buttonStyle(LinkButtonStyle())
                 Button("Stop Without Credit") { model.abandonSession() }
                     .buttonStyle(GhostDestructiveButtonStyle())
+            }
+            if let session = model.session {
+                SessionLiveCountdown(session: session)
             }
         }
     }

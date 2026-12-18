@@ -52,6 +52,19 @@ extension Color {
     static let bgInput             = Color(light: 0xFAF9F6, dark: 0x1C1B18)
     static let borderHairline      = Color(light: 0xE8E5DE, dark: 0x35322D)
     static let borderStrong        = Color(light: 0xD8D3C8, dark: 0x4A463F)
+    /// Shadow under a card. Light is a faint ink drop; dark is a real shadow,
+    /// never a glow from the light text colour.
+    static let cardShadow          = Color(nsColor: NSColor(name: nil) { appearance in
+        let dark = appearance.bestMatch(from: [.aqua, .darkAqua, .vibrantLight, .vibrantDark])
+            .map { $0 == .darkAqua || $0 == .vibrantDark } ?? false
+        return dark ? NSColor(hex: 0x000000, alpha: 0.30) : NSColor(hex: 0x14213D, alpha: 0.05)
+    })
+    /// A one-point line along the top of a card, so the edge reads in both modes.
+    static let cardEdgeHighlight   = Color(nsColor: NSColor(name: nil) { appearance in
+        let dark = appearance.bestMatch(from: [.aqua, .darkAqua, .vibrantLight, .vibrantDark])
+            .map { $0 == .darkAqua || $0 == .vibrantDark } ?? false
+        return dark ? NSColor(hex: 0xFFFFFF, alpha: 0.08) : NSColor(hex: 0x14213D, alpha: 0.06)
+    })
 
     // Text: four levels that look different side by side. Primary for body
     // and titles, secondary for supporting text and section headers, muted
@@ -336,7 +349,14 @@ struct DaylineCard: ViewModifier {
                 RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
                     .strokeBorder(Color.borderHairline, lineWidth: 1)
             )
-            .shadow(color: Color.textPrimary.opacity(0.04), radius: 1, x: 0, y: 1)
+            .overlay(alignment: .top) {
+                Rectangle()
+                    .fill(Color.cardEdgeHighlight)
+                    .frame(height: 1)
+                    .padding(.horizontal, Radius.card)
+                    .allowsHitTesting(false)
+            }
+            .shadow(color: Color.cardShadow, radius: 2, x: 0, y: 1)
     }
 }
 
@@ -344,39 +364,60 @@ extension View {
     func daylineCard() -> some View { modifier(DaylineCard()) }
 }
 
+/// Pointer hover for a control. `@State` does not compile in this build, so
+/// the flag lives on a tiny object, one per control.
+@MainActor
+final class HoverFlag: ObservableObject {
+    @Published var inside = false
+}
+
+struct HoverRegion<Content: View>: View {
+    @StateObject private var hover = HoverFlag()
+    @ViewBuilder var content: (Bool) -> Content
+
+    var body: some View {
+        content(hover.inside)
+            .onHover { hover.inside = $0 }
+    }
+}
+
 struct PrimaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.dlBody.weight(.semibold))
-            .foregroundStyle(Color.textOnAccent)
-            .padding(.horizontal, Space.md)
-            .frame(height: 32)
-            .background(configuration.isPressed ? Color.accentActionHover : Color.accentAction)
-            .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-            .opacity(isEnabled ? 1 : 0.4)
-            .contentShape(Rectangle())
-            .pressFeedback(configuration.isPressed)
+        HoverRegion { hovering in
+            configuration.label
+                .font(.dlBody.weight(.semibold))
+                .foregroundStyle(Color.textOnAccent)
+                .padding(.horizontal, Space.md)
+                .frame(height: 32)
+                .background((configuration.isPressed || hovering) ? Color.accentActionHover : Color.accentAction)
+                .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+                .opacity(isEnabled ? 1 : 0.4)
+                .contentShape(Rectangle())
+                .pressFeedback(configuration.isPressed)
+        }
     }
 }
 
 struct SecondaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.dlBody.weight(.semibold))
-            .foregroundStyle(Color.textPrimary)
-            .padding(.horizontal, Space.md)
-            .frame(height: 32)
-            .background(configuration.isPressed ? Color.bgCanvas : Color.bgCard)
-            .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
-                    .strokeBorder(Color.borderStrong, lineWidth: 1)
-            )
-            .opacity(isEnabled ? 1 : 0.4)
-            .contentShape(Rectangle())
-            .pressFeedback(configuration.isPressed)
+        HoverRegion { hovering in
+            configuration.label
+                .font(.dlBody.weight(.semibold))
+                .foregroundStyle(Color.textPrimary)
+                .padding(.horizontal, Space.md)
+                .frame(height: 32)
+                .background((configuration.isPressed || hovering) ? Color.bgCanvas : Color.bgCard)
+                .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                        .strokeBorder(Color.borderStrong, lineWidth: 1)
+                )
+                .opacity(isEnabled ? 1 : 0.4)
+                .contentShape(Rectangle())
+                .pressFeedback(configuration.isPressed)
+        }
     }
 }
 
@@ -385,36 +426,40 @@ struct SecondaryButtonStyle: ButtonStyle {
 struct DestructiveButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.dlBody.weight(.semibold))
-            .foregroundStyle(Color.semanticAlertText)
-            .padding(.horizontal, Space.md)
-            .frame(height: 32)
-            .background(configuration.isPressed ? Color.semanticAlertTint : Color.bgCard)
-            .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
-                    .strokeBorder(Color.semanticAlertBorder, lineWidth: 1)
-            )
-            .opacity(isEnabled ? 1 : 0.4)
-            .contentShape(Rectangle())
-            .pressFeedback(configuration.isPressed)
+        HoverRegion { hovering in
+            configuration.label
+                .font(.dlBody.weight(.semibold))
+                .foregroundStyle(Color.semanticAlertText)
+                .padding(.horizontal, Space.md)
+                .frame(height: 32)
+                .background((configuration.isPressed || hovering) ? Color.semanticAlertTint : Color.bgCard)
+                .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                        .strokeBorder(Color.semanticAlertBorder, lineWidth: 1)
+                )
+                .opacity(isEnabled ? 1 : 0.4)
+                .contentShape(Rectangle())
+                .pressFeedback(configuration.isPressed)
+        }
     }
 }
 
 struct GhostDestructiveButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.dlBody.weight(.semibold))
-            .foregroundStyle(Color.semanticAlertText)
-            .padding(.horizontal, Space.sm)
-            .frame(height: 32)
-            .background(configuration.isPressed ? Color.semanticAlertTint : Color.clear)
-            .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-            .opacity(isEnabled ? 1 : 0.4)
-            .contentShape(Rectangle())
-            .pressFeedback(configuration.isPressed)
+        HoverRegion { hovering in
+            configuration.label
+                .font(.dlBody.weight(.semibold))
+                .foregroundStyle(Color.semanticAlertText)
+                .padding(.horizontal, Space.sm)
+                .frame(height: 32)
+                .background((configuration.isPressed || hovering) ? Color.semanticAlertTint : Color.clear)
+                .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+                .opacity(isEnabled ? 1 : 0.4)
+                .contentShape(Rectangle())
+                .pressFeedback(configuration.isPressed)
+        }
     }
 }
 

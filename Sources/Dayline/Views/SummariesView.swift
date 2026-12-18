@@ -36,8 +36,8 @@ final class SummariesUI: ObservableObject {
 
 struct SummariesView: View {
     @EnvironmentObject private var model: AppModel
-    /// The clock publishes separately so this screen redraws every second
-    /// only when it shows live time, not on the model's 10-second tick.
+    /// The general clock. It ticks on the ten-second pass, not every second
+    /// of a running session.
     @ObservedObject private var clock = AppModel.shared.clock
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var ui = SummariesUI.shared
@@ -1055,6 +1055,18 @@ struct SummariesView: View {
                 .labelsHidden()
                 .fixedSize()
             }
+            if ui.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !model.aiBusy
+                && !model.settings.showDemoData {
+                HStack(spacing: Space.xs) {
+                    ForEach(["Lighter afternoon", "Protect deep work", "Low energy today"], id: \.self) { starter in
+                        Button(starter) {
+                            ask(starter)
+                        }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .disabled(model.aiBusy)
+                    }
+                }
+            }
             HStack(spacing: Space.xs) {
                 TextField("What has been draining me lately?", text: $ui.question)
                     .textFieldStyle(.plain)
@@ -1065,14 +1077,7 @@ struct SummariesView: View {
                 Button(model.aiBusy ? "Thinking…" : "Ask") {
                     let question = ui.question.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !question.isEmpty else { return }
-                    let period: InsightPeriod
-                    switch ui.insightRange {
-                    case .week: period = .week(containing: model.now)
-                    case .last7: period = .lastDays(7, endingAt: model.now)
-                    case .last30: period = .lastDays(30, endingAt: model.now)
-                    }
-                    model.runInsights(period: period, question: question)
-                    ui.question = ""
+                    ask(question)
                 }
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(model.aiBusy || ui.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -1081,6 +1086,26 @@ struct SummariesView: View {
         .padding(Space.sm)
         .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.panel))
         .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+    }
+
+    private func ask(_ question: String) {
+        let period: InsightPeriod
+        switch ui.insightRange {
+        case .week: period = .week(containing: model.now)
+        case .last7: period = .lastDays(7, endingAt: model.now)
+        case .last30: period = .lastDays(30, endingAt: model.now)
+        }
+        model.runInsights(period: period, question: question)
+        ui.question = ""
+    }
+
+    /// Bold and inline code in an insight. A line that is not markdown stays plain.
+    private func insightText(_ string: String) -> Text {
+        if let parsed = try? AttributedString(markdown: string,
+                                              options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
+            return Text(parsed)
+        }
+        return Text(string)
     }
 
     private func insightCard(_ insight: Insight) -> some View {
@@ -1105,7 +1130,7 @@ struct SummariesView: View {
                         .foregroundStyle(DL.accentInk)
                         .frame(width: 16, height: 16)
                         .background(Circle().fill(DL.accent))
-                    Text(observation)
+                    insightText(observation)
                         .font(.dlBody)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1116,7 +1141,7 @@ struct SummariesView: View {
                     ForEach(insight.suggestions, id: \.self) { suggestion in
                         HStack(alignment: .top, spacing: Space.xs) {
                             Image(systemName: "arrow.right").font(.system(size: 9.5)).foregroundStyle(DL.calm)
-                            Text(suggestion).font(.dlCaption).fixedSize(horizontal: false, vertical: true)
+                            insightText(suggestion).font(.dlCaption).fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }

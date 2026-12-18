@@ -72,6 +72,18 @@
 - When lunch opens before the next break, the menu bar says "Lunch at 11:30"
   and counts down to lunch. The break follows it in the plan.
 
+### Polish and hardening
+
+- Esc while dragging a break on the calendar no longer stays installed after the drag is cancelled or the calendar leaves the screen.
+- A balance interval with a zero length, and a grip target of zero, no longer divide by zero. Rest between grip sets follows the session timer, so pause freezes the countdown, and the rest shows the seconds left.
+- Sweeping across the mood grid keeps the hover ring on the tile under the pointer.
+- Return on the break overlay starts the first option on the page you are looking at. Keys 1, 2 and 3 start those options. Space counts a rep, and minus takes one back.
+- A running session no longer redraws the journal, the plan or the summaries every second. The session window and the status-card countdown keep the one-second clock.
+- Today's calendar is reused until the minute or the day changes. The menu bar icon is read from disk once. Camera and microphone checks run off the main thread. The daily backup encodes on the save queue.
+- Cards in dark mode cast a dark shadow. Buttons, break choices, Next Up rows and movable calendar blocks respond to the pointer. The breathing square has a halo that follows the breath, and Reduce Motion holds it still.
+- The week chart marks today. The stress chart has a soft fill, 0/50/100 labels, and a readout under the pointer.
+- Closing the window is described as leaving Dayline in the menu bar. Quit is the Dayline menu.
+
 ### Symbols that answer back
 
 - The tick bounces once when a break or session finishes and when a check-in

@@ -13,6 +13,10 @@ final class AppModel: ObservableObject {
     /// internal reads stay unchanged, without publishing a change every tick.
     var now: Date { clock.now }
     let clock = AppClock()
+    /// One-second clock for a running session. Only the session window and
+    /// the live countdown on the status card observe it, so a break does not
+    /// redraw the journal, the plan or the summaries every second.
+    let sessionClock = AppClock()
     @Published private(set) var decision: BreakDecision
     @Published private(set) var health = HealthSnapshot()
     @Published private(set) var media = MediaState.clear
@@ -148,6 +152,8 @@ final class AppModel: ObservableObject {
     private var dirty = false
     private var saveErrorShown = false
     private var lastMediaSample: Date = .distantPast
+    /// A slow CoreAudio or camera query must not queue a second one behind it.
+    private var mediaBusy = false
     private var lastMorningCheckInDay: String?
     private var activityStreak = ActivityStreak()
     private var dayStartSnoozedUntil: Date?
@@ -183,6 +189,11 @@ final class AppModel: ObservableObject {
     /// Bumped whenever the planner runs, so the plan with moves applied knows
     /// when its base changed.
     private var planGeneration = 0
+    /// Read by the calendar cache. Bumped only when the planner runs.
+    var calendarPlanGeneration: Int { planGeneration }
+    private var dayCalendarCacheKey: String?
+    private var dayCalendarItemsCache: [DayCalendarItem]?
+    private var dayCalendarLayoutCache: DayCalendarLayout?
     private var cachedApplied: BreakMove.Applied?
     private var cachedAppliedGeneration = -1
     private var cachedAppliedMoves: [BreakMove] = []
@@ -791,11 +802,23 @@ final class AppModel: ObservableObject {
 
     private func refreshMedia() {
         guard now.timeIntervalSince(lastMediaSample) >= 10 else { return }
+        guard !mediaBusy else { return }
         lastMediaSample = now
+        mediaBusy = true
         let inEvent = todayPlan?.currentMeeting(at: now) != nil
-        let nextMedia = mediaMonitor.sample(now: now, hasCalendarEvent: inEvent)
-        if nextMedia != media { media = nextMedia }
-        trackTalkSession()
+        let moment = now
+        // Workspace queries stay on the main thread. The audio and camera
+        // queries below do not.
+        let frontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
+        let monitor = mediaMonitor
+        Task { @MainActor in
+            let nextMedia = await monitor.sampleOffMain(now: moment, hasCalendarEvent: inEvent,
+                                                        frontmost: frontmost, runningBundleIDs: running)
+            self.mediaBusy = false
+            if nextMedia != self.media { self.media = nextMedia }
+            self.trackTalkSession()
+        }
     }
 
     /// Calls are recorded from the camera/mic signal in known conferencing
@@ -870,11 +893,18 @@ final class AppModel: ObservableObject {
     private func updateSession() {
         if let active = session {
             // The session countdown is the one place that needs a one-second
-            // clock; publish it here rather than redrawing every screen.
-            clock.tick()
-            let transition = SessionReducer.reduce(active.snapshot, .tick, now: now)
-            let remaining = active.secondsRemaining(at: now)
-            if remaining != sessionSecondsRemaining { sessionSecondsRemaining = remaining }
+            // clock. The general clock stays on the ten-second evaluate, so
+            // screens that are not the session do not redraw every second.
+            let moment = Date()
+            sessionClock.tick(moment)
+            let transition = SessionReducer.reduce(active.snapshot, .tick, now: moment)
+            let remaining = active.secondsRemaining(at: moment)
+            let minute = (remaining + 59) / 60
+            let publishedMinute = (sessionSecondsRemaining + 59) / 60
+            if minute != publishedMinute || (remaining == 0 && sessionSecondsRemaining != 0) {
+                sessionSecondsRemaining = remaining
+                onDecisionChanged?()
+            }
             if transition.outcome == .timeUp {
                 finishSessionTimeUp()
             }
@@ -891,6 +921,7 @@ final class AppModel: ObservableObject {
         let running = session != nil && session?.pausedAt == nil
         if running {
             guard sessionTicker == nil else { return }
+            sessionClock.tick()
             let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
                 Task { @MainActor in self?.updateSession() }
             }
@@ -4304,9 +4335,9 @@ extension AppModel {
         lastSaved = now
         settingsSaveTask?.cancel()
         settingsSaveTask = nil
-        // Rotate the backup first, so the timestamp is part of the same save.
-        // Never rotate the real backup onto sample data. This runs at most once
-        // a day and keeps its own synchronous write.
+        // Queue the backup before the save, on the same write queue, so the
+        // backup lands first. Never rotate the real backup onto sample data.
+        // This runs at most once a day and does not encode on the main thread.
         if !state.settings.showDemoData, store.backupIfNeeded(state, now: now) {
             state.lastBackupAt = now
         }
@@ -4431,6 +4462,18 @@ extension AppModel {
         updateDay(day, markDirty: true)
     }
 
+    func lookupDayCalendarCache(_ signature: String) -> (items: [DayCalendarItem], layout: DayCalendarLayout?)? {
+        guard dayCalendarCacheKey == signature, let items = dayCalendarItemsCache else { return nil }
+        return (items, dayCalendarLayoutCache)
+    }
+
+    func storeDayCalendarCache(_ signature: String,
+                               _ snapshot: (items: [DayCalendarItem], layout: DayCalendarLayout?)) {
+        dayCalendarCacheKey = signature
+        dayCalendarItemsCache = snapshot.items
+        dayCalendarLayoutCache = snapshot.layout
+    }
+
     func invalidateMetricsCache() {
         cachedTodayMetrics = nil
         cachedMetricsKey = nil
@@ -4447,6 +4490,9 @@ extension AppModel {
         cachedHabits = nil
         cachedEffects = nil
         cachedFindings = nil
+        dayCalendarCacheKey = nil
+        dayCalendarItemsCache = nil
+        dayCalendarLayoutCache = nil
     }
 
     // MARK: Learning

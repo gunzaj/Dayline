@@ -16,7 +16,8 @@ final class SessionUI: ObservableObject {
     /// the target when I keep going.
     @Published var doneReps = 0
     @Published var sets = 1
-    @Published var restUntil: Date?
+    /// Rest ends when session elapsed reaches this, so pausing freezes it.
+    @Published var restEndsAtElapsed: TimeInterval?
     /// Which activity the rep counters belong to. Reopening the window keeps
     /// them; a different activity starts from zero.
     var sessionID: String?
@@ -24,9 +25,8 @@ final class SessionUI: ObservableObject {
 
 struct SessionView: View {
     @EnvironmentObject private var model: AppModel
-    /// The clock publishes separately so this screen redraws every second
-    /// only when it shows live time, not on the model's 10-second tick.
-    @ObservedObject private var clock = AppModel.shared.clock
+    /// The session clock. It ticks once a second only while a session runs.
+    @ObservedObject private var clock = AppModel.shared.sessionClock
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var ui = SessionUI.shared
 
@@ -64,7 +64,7 @@ struct SessionView: View {
                 ui.reps = 0
                 ui.doneReps = 0
                 ui.sets = 1
-                ui.restUntil = nil
+                ui.restEndsAtElapsed = nil
             }
             // Seed from the model instead of resetting, so reopening the
             // window does not flash a zeroed timer.
@@ -83,7 +83,7 @@ struct SessionView: View {
             ui.reps = 0
             ui.doneReps = 0
             ui.sets = 1
-            ui.restUntil = nil
+            ui.restEndsAtElapsed = nil
         }
         .onChange(of: clock.now) { _, date in
             ui.clock = date
@@ -93,8 +93,27 @@ struct SessionView: View {
             let pausedNow = session.pausedAt.map { max(0, date.timeIntervalSince($0)) } ?? 0
             ui.elapsed = max(0, date.timeIntervalSince(session.startedAt)
                                 - session.pausedSeconds - pausedNow)
-            if let rest = ui.restUntil, date >= rest {
-                ui.restUntil = nil
+            if RestCountdown.finished(elapsed: ui.elapsed, endsAtElapsed: ui.restEndsAtElapsed) {
+                ui.restEndsAtElapsed = nil
+                if session.exercise.guidance == .setsReps {
+                    SoundPlayer.tick(enabled: model.settings.sounds)
+                }
+            }
+        }
+        .onKeyPress(.space) {
+            guard let session = model.session else { return .ignored }
+            switch session.exercise.guidance {
+            // Counting goes past the target, as the buttons do.
+            case .repCounter:
+                ui.reps += 1
+                if ui.reps % 3 == 0 { SoundPlayer.tick(enabled: model.settings.sounds) }
+                return .handled
+            case .setsReps:
+                guard ui.restEndsAtElapsed == nil else { return .ignored }
+                ui.reps += 1
+                return .handled
+            default:
+                return .ignored
             }
         }
     }
@@ -369,6 +388,11 @@ struct SessionView: View {
                 .frame(width: 260)
             HStack(spacing: Space.xs) {
                 // Counting goes past the target, so extra reps reach the log.
+                Button("−") { ui.reps = max(0, ui.reps - 1) }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .disabled(ui.reps == 0)
+                    .help("Remove one rep")
+                    .accessibilityLabel("Remove one rep")
                 Button("＋ One Rep") {
                     ui.reps += 1
                     if ui.reps % 3 == 0 { SoundPlayer.tick(enabled: model.settings.sounds) }
@@ -469,13 +493,11 @@ struct SessionView: View {
 
     private func intervalContent(_ session: BreakSession) -> some View {
         let pattern = session.exercise.interval ?? .balance
-        let work = Double(pattern.work)
-        let rest = Double(pattern.rest)
-        let cycle = work + rest
-        let inCycle = ui.elapsed.truncatingRemainder(dividingBy: cycle)
-        let isWork = inCycle < work
-        let round = min(pattern.rounds, Int(ui.elapsed / cycle) + 1)
-        let remaining = isWork ? work - inCycle : cycle - inCycle
+        let phase = IntervalPhase(elapsed: ui.elapsed, work: pattern.work,
+                                  rest: pattern.rest, rounds: pattern.rounds)
+        let isWork = phase.isWork
+        let round = phase.round
+        let remaining = phase.remaining
         return VStack(spacing: Space.sm) {
             HStack {
                 Chip(text: isWork ? "Rock" : "Rest", style: isWork ? .accent : .calm)
@@ -491,7 +513,7 @@ struct SessionView: View {
             Text(isWork ? "Small circles, knees soft." : "Step off if you need to.")
                 .font(.dlCaption)
                 .foregroundStyle(DL.muted)
-            Meter(progress: isWork ? inCycle / work : (inCycle - work) / rest,
+            Meter(progress: phase.progress,
                   tint: isWork ? DL.accent : DL.calm, height: 7)
         }
         .padding(Space.md)
@@ -501,10 +523,15 @@ struct SessionView: View {
     }
 
     private func gripsContent(_ session: BreakSession) -> some View {
-        let target = session.exercise.targetReps ?? 10
+        let target = max(1, session.exercise.targetReps ?? 10)
         let totalSets = max(1, session.exercise.sets ?? 3)
         let rest = max(0, session.exercise.restSeconds ?? 30)
-        let resting = ui.restUntil != nil
+        let resting = ui.restEndsAtElapsed != nil
+        let restLeft = Int(ceil(RestCountdown.remaining(elapsed: ui.elapsed,
+                                                        endsAtElapsed: ui.restEndsAtElapsed)))
+        let restProgress = resting
+            ? 1 - RestCountdown.remaining(elapsed: ui.elapsed, endsAtElapsed: ui.restEndsAtElapsed) / max(1, TimeInterval(rest))
+            : Double(ui.reps) / Double(target)
         return VStack(spacing: Space.sm) {
             HStack {
                 ForEach(1...totalSets, id: \.self) { set in
@@ -518,9 +545,9 @@ struct SessionView: View {
                     }
                 }
                 Spacer()
-                Text(resting ? "Rest" : "\(target) reps per hand")
-                    .font(.dlCaption)
-                    .foregroundStyle(DL.muted)
+                Text(resting ? "Rest · \(restLeft) s" : "\(target) reps per hand")
+                    .font(.dlCaption.monospacedDigit())
+                    .foregroundStyle(resting ? DL.calmText : DL.muted)
             }
             HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
                 Text("\(ui.reps)")
@@ -530,8 +557,14 @@ struct SessionView: View {
                     .font(.dlBody)
                     .foregroundStyle(DL.muted)
             }
-            Meter(progress: Double(ui.reps) / Double(target), tint: ui.reps >= target ? DL.calm : DL.accent, height: 7)
+            Meter(progress: resting ? restProgress : Double(ui.reps) / Double(target),
+                  tint: resting || ui.reps >= target ? DL.calm : DL.accent, height: 7)
             HStack(spacing: Space.xs) {
+                Button("−") { ui.reps = max(0, ui.reps - 1) }
+                    .buttonStyle(SecondaryButtonStyle())
+                    .disabled(resting || ui.reps == 0)
+                    .help("Remove one rep")
+                    .accessibilityLabel("Remove one rep")
                 Button("＋ Rep") {
                     guard !resting else { return }
                     ui.reps += 1
@@ -540,7 +573,7 @@ struct SessionView: View {
                 .disabled(resting)
                 Button(resting ? "Skip Rest" : (ui.reps >= target ? "Finish Set" : "Rest \(rest) s")) {
                     if resting {
-                        ui.restUntil = nil
+                        ui.restEndsAtElapsed = nil
                     } else if ui.reps >= target {
                         if ui.sets >= totalSets {
                             model.endSession()
@@ -548,10 +581,10 @@ struct SessionView: View {
                             ui.doneReps += ui.reps
                             ui.reps = 0
                             ui.sets += 1
-                            ui.restUntil = Date().addingTimeInterval(TimeInterval(rest))
+                            ui.restEndsAtElapsed = ui.elapsed + TimeInterval(rest)
                         }
                     } else {
-                        ui.restUntil = Date().addingTimeInterval(TimeInterval(rest))
+                        ui.restEndsAtElapsed = ui.elapsed + TimeInterval(rest)
                     }
                 }
                 .buttonStyle(PrimaryButtonStyle())

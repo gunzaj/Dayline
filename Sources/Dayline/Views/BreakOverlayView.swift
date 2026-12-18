@@ -45,8 +45,21 @@ struct BreakOverlayView: View {
         }
         .onAppear { ui.shown = true }
         .onExitCommand { model.dismissBreakPrompt() }
+        // Return starts the first card on the page that is showing, the
+        // same card a click on its Start would. 1, 2 and 3 start those cards.
         .onKeyPress(.return) {
-            answer { model.startBreakNow() }
+            if showsMenu, let first = model.menuCards.first {
+                answer { model.startFromMenu(first) }
+            } else {
+                answer { model.startBreakNow() }
+            }
+            return .handled
+        }
+        .onKeyPress(characters: .decimalDigits) { press in
+            let cards = model.menuCards
+            guard showsMenu, let number = Int(String(press.characters.prefix(1))),
+                  (1...3).contains(number), cards.indices.contains(number - 1) else { return .ignored }
+            answer { model.startFromMenu(cards[number - 1]) }
             return .handled
         }
         .accessibilityAddTraits(.isModal)
@@ -154,7 +167,7 @@ struct BreakOverlayView: View {
         var parts: [String] = []
         if model.decision.seatedMinutes > 0 { parts.append("\(model.decision.seatedMinutes) min seated.") }
         if let end = model.decision.gapEnd { parts.append("Free until \(Fmt.time.string(from: end)).") }
-        parts.append("Return starts the best fit.")
+        parts.append(model.menuPage == 0 ? "Return starts the best fit." : "Return starts the first option.")
         return parts.joined(separator: " ")
     }
 
@@ -235,15 +248,35 @@ struct BreakOverlayView: View {
 /// A key drawn as a small cap, for the one or two shortcuts worth showing on
 /// a button.
 struct Keycap: View {
-    var symbol: String
+    var symbol: String?
+    var text: String?
     var label: String
 
+    init(symbol: String, label: String) {
+        self.symbol = symbol
+        self.text = nil
+        self.label = label
+    }
+
+    init(text: String, label: String) {
+        self.symbol = nil
+        self.text = text
+        self.label = label
+    }
+
     var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 9, weight: .bold))
-            .frame(width: 18, height: 16)
-            .background(RoundedRectangle(cornerRadius: 4, style: .continuous)
-                .fill(Color.textOnAccent.opacity(0.22)))
-            .accessibilityLabel(label)
+        Group {
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 9, weight: .bold))
+            } else {
+                Text(text ?? "")
+                    .font(.system(size: 10, weight: .bold).monospacedDigit())
+            }
+        }
+        .frame(width: 18, height: 16)
+        .background(RoundedRectangle(cornerRadius: 4, style: .continuous)
+            .fill(Color.textOnAccent.opacity(0.22)))
+        .accessibilityLabel(label)
     }
 }

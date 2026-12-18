@@ -20,6 +20,8 @@ draws in. A view never checks which mode it is in.
 | `bgInput` | `#FAF9F6` | `#1C1B18` | Text fields |
 | `borderHairline` | `#E8E5DE` | `#35322D` | Card and row borders |
 | `borderStrong` | `#D8D3C8` | `#4A463F` | Button outlines |
+| `cardShadow` | `#14213D` at 5% | `#000000` at 30% | Drop under a card, radius 2, y 1. Dark is a shadow, not a glow |
+| `cardEdgeHighlight` | `#14213D` at 6% | `#FFFFFF` at 8% | One-point line along the top edge of a card |
 
 ### Text
 
@@ -132,6 +134,8 @@ Motion is feedback, not decoration.
 | What | How |
 |---|---|
 | Any button, while pressed | Scale to 0.97 over 120 ms |
+| Any button, while hovered | Primary shifts to `accentActionHover`. Secondary fills with `bgCanvas`. Destructive and its ghost take a `semanticAlertTint` wash. A link shifts to `accentText` |
+| Breathing square | A soft square behind the count opens on the inhale (0.55 to 0.86), holds, and closes on the exhale. Reduce Motion holds it at 0.72 |
 | Break overlay arriving | Backdrop fades in over 200 ms; the card rises from 0.96 scale and fades in over 320 ms. One entrance, no stagger |
 | Heads-up pill arriving | Drops from the top edge on a spring; shrinks to its countdown over 200 ms after six seconds |
 | Dragging a planned break | The block follows the pointer and snaps to five minutes; the landing times are tinted |
@@ -146,7 +150,7 @@ Motion is feedback, not decoration.
 - One curve everywhere: `Motion.curve`, a strong ease-out
   (`0.23, 1, 0.32, 1`).
 - Nothing a person does tens of times a day fades.
-- With Reduce Motion on, nothing scales or moves. The overlay keeps its fade,
+- With Reduce Motion on, nothing scales or moves, including the breathing halo. The overlay keeps its fade,
   and the heads-up pill fades in instead of dropping. Symbols do not bounce,
   the target morph becomes a cross-fade, and the AI pulse stays (it only
   changes opacity).
@@ -339,7 +343,7 @@ A state that needs nothing done has no button.
 | Pattern | Use instead |
 |---|---|
 | ALL-CAPS kickers and eyebrows | A Title Case section header, or fold the text into the subtitle |
-| A coloured stripe down the side of a quote or card | A filled block (`bgSidebar`, radius 8) |
+| A coloured stripe down the side of a quote or card | A filled block (`bgSidebar`, radius 8). The status card is the exception: a 3 pt bar in the card's text colour (accent on a neutral card) marks the one "what to do now" card |
 | Monospaced times and counters | SF Pro with `.monospacedDigit()` |
 | Rings standing in for content | Labelled bars with the number beside them |
 | Fades on frequent actions | An instant swap |

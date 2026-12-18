@@ -65,6 +65,8 @@ struct MenuCardView: View {
     var start: () -> Void
     /// Starts another way of doing the same activity.
     var startOption: (Scored) -> Void = { _ in }
+    /// The key that starts this card on the overlay: "1", "2" or "3".
+    var key: String? = nil
 
     /// "or Push-ups · 3 × 10 reps": the other options that fit this moment.
     @ViewBuilder
@@ -121,11 +123,23 @@ struct MenuCardView: View {
     }
 
     @ViewBuilder
+    private var startLabel: some View {
+        if let key, !compact {
+            HStack(spacing: Space.xs) {
+                Text("Start")
+                Keycap(text: key, label: "Key \(key)")
+            }
+        } else {
+            Text("Start")
+        }
+    }
+
+    @ViewBuilder
     private var startButton: some View {
         if isBest {
-            Button("Start", action: start).buttonStyle(PrimaryButtonStyle())
+            Button(action: start) { startLabel }.buttonStyle(PrimaryButtonStyle())
         } else {
-            Button("Start", action: start).buttonStyle(SecondaryButtonStyle())
+            Button(action: start) { startLabel }.buttonStyle(SecondaryButtonStyle())
         }
     }
 
@@ -139,6 +153,7 @@ struct MenuCardView: View {
             Spacer(minLength: Space.xs)
             startButton
                 .accessibilityLabel("Start \(card.activity.name)")
+                .accessibilityHint(key.map { "Or press \($0)" } ?? "")
         }
         .padding(Space.sm)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -195,7 +210,8 @@ struct BreakMenuCards: View {
                 MenuCardView(card: card, rank: rank(index),
                              isBest: model.menuPage == 0 && index == 0, compact: compact,
                              start: { model.startFromMenu(card); afterStart() },
-                             startOption: { model.startFromMenu($0); afterStart() })
+                             startOption: { model.startFromMenu($0); afterStart() },
+                             key: compact ? nil : "\(index + 1)")
             }
         }
         // The tiles are as tall as the tallest one needs, not as the screen allows.

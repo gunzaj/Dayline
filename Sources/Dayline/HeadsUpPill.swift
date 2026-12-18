@@ -288,10 +288,15 @@ struct HeadsUpPillView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                pill(now: context.date, size: proxy.size)
+            // No periodic timer while the pill is hidden. The panel stays
+            // allocated, so a timer wrapped around an empty `if` would keep
+            // firing after the first time the pill is shown.
+            if let headsUp = ui.headsUp {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    pill(headsUp: headsUp, now: context.date, size: proxy.size)
+                }
+                .offset(y: ui.dropped ? 0 : -proxy.size.height)
             }
-            .offset(y: ui.dropped ? 0 : -proxy.size.height)
         }
         .clipped()
     }
@@ -301,21 +306,18 @@ struct HeadsUpPillView: View {
     private var ink: Color { onNotch ? .white : DL.ink }
     private var secondaryInk: Color { onNotch ? .white.opacity(0.72) : DL.muted }
 
-    @ViewBuilder
-    private func pill(now: Date, size: CGSize) -> some View {
-        if let headsUp = ui.headsUp {
-            VStack(spacing: 0) {
-                if let notch = ui.notchHeight { Color.clear.frame(height: notch) }
-                content(headsUp, now: now)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .frame(width: size.width, height: size.height)
-            .background(background)
-            .overlay(border)
-            .contentShape(Rectangle())
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel(headsUp.announcement(now: now))
+    private func pill(headsUp: BreakHeadsUp, now: Date, size: CGSize) -> some View {
+        VStack(spacing: 0) {
+            if let notch = ui.notchHeight { Color.clear.frame(height: notch) }
+            content(headsUp, now: now)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .frame(width: size.width, height: size.height)
+        .background(background)
+        .overlay(border)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(headsUp.announcement(now: now))
     }
 
     @ViewBuilder

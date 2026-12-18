@@ -73,8 +73,8 @@ struct OnboardingView: View {
                    "Calendar and activity only suggest. Nothing is credited automatically, and a skipped break is never a failure.")
             bullet("lock", "Local-first",
                    "No account. Your journal, calendar and health data stay on this Mac. AI summaries are optional and use your own key.")
-            NoticeCard(title: "One window, one copy",
-                       message: "Dayline lives in the menu bar. The first time you quit, look for the dot in the menu bar rather than the Dock.",
+            NoticeCard(title: "Always in the menu bar",
+                       message: "Closing the window keeps Dayline running in the menu bar so break prompts still arrive. Quit from the Dayline menu when you want to stop it completely.",
                        tone: .accent)
         }
     }
