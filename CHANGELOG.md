@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.2.4 — 2026-12-08
+## 1.2.4 — 2026-12-18
 
 ### A desk display
 
@@ -9,8 +9,9 @@
 - Four pages to swipe between: the time and next break, the current or next
   meeting, the next break with Start Now, and actions (box breathing, focus).
 - A due break, a running session, box breathing and a finished timer take over
-  the screen with their own buttons. The breathing square runs in step with
-  the one on the Mac.
+  the screen with their own buttons. A due break shows the menu's best card,
+  with Start and Not Now. The breathing square runs in step with the one on
+  the Mac.
 - It connects over Bluetooth and reconnects by itself. Off by default, under
   Settings › Desk Display; Bluetooth is not used until it is switched on.
 - Meeting titles can be replaced with "Meeting". The display gets no journal,
@@ -19,6 +20,42 @@
   every screen without the hardware.
 - Not yet tried on the hardware: the firmware compiles and its screens are
   checked in a simulator, but the first flash is still to come.
+
+### Activities you set up once
+
+- Settings › Activities is one list of what you want to do. It replaces the
+  Activity Targets card, the per-exercise settings and the activity half of
+  Equipment. Your targets and settings move over by themselves.
+- An activity is a session and how often: 3 × 10 reps three times a day, or
+  10 minutes twice a week. Switched off, it can still be started by hand but
+  is never suggested.
+- A session comes due as the day or week passes, so a once-a-day activity no
+  longer takes the first break of the morning. Daily targets start fresh each
+  morning. A weekly shortfall carries to the end of the week.
+- A break offers the three activities that fit the moment best, the first
+  marked Best fit. Each card gives two short reasons and its score as one
+  bar. Not Now asks again in 15 minutes. Show Three More pages on.
+- The amount you did is logged. 20 of 30 reps counts as part of a session,
+  and more than planned counts up to one and a half.
+- 1:1s and small calls count as camera on, so only activities set for any
+  call come up in them. Camera Off in This Meeting changes that per meeting.
+- Today's plan forecasts the rest of the day with the same scores and names
+  what will fall short.
+- Pins, Keep This Pick and the fixed exercise rotation are gone. The pick
+  happens at the break.
+
+### A coach for today
+
+- Coach (⌘3) is a conversation about today with the AI provider set up in
+  Settings › AI. It sees what the break planner sees: today's breaks, the
+  free times, the latest check-in and insight.
+- It asks back with answers you tap, and keeps a What Matters Today list that
+  the break planner also reads.
+- It can offer to add, move, skip or restore a break, or to start a focus
+  block or an activity. Nothing changes until you tap Apply.
+- One conversation a day, kept for two weeks. It works with Anthropic, OpenAI
+  and custom endpoints. `dayline://open/coach` opens it.
+- The sections of the window are now ⌘1 to ⌘7, in sidebar order.
 
 ### Every call is a chance to move
 
@@ -38,33 +75,17 @@
   minutes, which you can change first. Don't Count records nothing and treats
   the call as taken sitting. Picking what Dayline already suggested now counts
   as your pick.
-- Settings › Calendar › Suggest moving in every call turns this off.
-
-### Breaks that fit the rest of the day
-
-- A break is as long as you usually make it, or the exercise's own default.
-  Widening a range to 3–30 minutes no longer turns a mobility break into a
-  30-minute session just because the gap was long.
-- A walk during a meeting does not count as your usual break length.
-- When the walking and standing calls still ahead close the standing goal, a
-  break is not a walk. No more walking-pad session straight after a walking
-  1:1.
-- When you are half an hour or more behind on standing and the calls ahead
-  will not close it, the next break that has room is a walking or standing
-  block, never two in a row and never longer than 30 minutes.
-- Exercises you do often win a tie in the rotation. They still never come up
-  twice before everything else has had its turn.
 - The AI plan is told which calls you will take on your feet.
+- Settings › Calendar › Suggest moving in every call turns this off.
 
 ### More control over today's plan
 
-- Each break's menu in the plan, and the right-click menu, now has Activity,
-  Length, Start Now, Move To and Skip This Break. Keep This Pick pins what
-  Dayline suggested.
+- Each break's menu in the plan, and the right-click menu, now has Start Now,
+  Move To and Skip This Break.
 - Add Break, next to The Day, puts a break into today's plan at a quarter
-  hour you choose, with an activity or left to Dayline. It comes due at that
-  time, can be moved like any other, and Remove This Break takes it out.
-- Reset Changes undoes today's picks, skips, moves, added breaks and meeting
+  hour you choose. It comes due at that time, can be moved like any other,
+  and Remove This Break takes it out.
+- Reset Changes undoes today's skips, moves, added breaks and meeting
   choices. Always choices stay.
 
 ### The plan and the menu bar agree
