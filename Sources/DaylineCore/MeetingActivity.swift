@@ -192,7 +192,7 @@ public struct MeetingHabits: Equatable, Sendable {
                 if let override = overrides[event.id] {
                     vote = (override.choice, 3)
                 } else if let session = sessions.first(where: { $0.sourceEventID == event.id })
-                            ?? sessions.first(where: { overlaps($0, event) }) {
+                            ?? sessions.first(where: { covers($0, event) }) {
                     vote = (session.kind == .walkingPad ? .pad : .desk, 2)
                 } else if dismissed.contains(event.id) {
                     vote = (.sitting, 1)
@@ -207,7 +207,9 @@ public struct MeetingHabits: Equatable, Sendable {
         return habits
     }
 
-    private static func overlaps(_ session: BreakEvent, _ event: CalendarEvent) -> Bool {
+    /// True when the session ran through enough of the meeting to say where
+    /// it was taken.
+    static func covers(_ session: BreakEvent, _ event: CalendarEvent) -> Bool {
         guard let start = session.startedAt else { return false }
         let end = session.endedAt ?? start.adding(minutes: session.minutes)
         guard end > start, let shared = TimeRange(start: start, end: end).intersection(event.range) else {

@@ -33,6 +33,11 @@
   Always Sit. It holds until you change it.
 - Each call in the plan says why it got its suggestion, such as "What you
   usually do here, 4 times".
+- A call you picked for walking or standing, today or with Always, that ends
+  with nothing logged asks "Did you walk during …?". Log It counts the call's
+  minutes, which you can change first. Don't Count records nothing and treats
+  the call as taken sitting. Picking what Dayline already suggested now counts
+  as your pick.
 - Settings › Calendar › Suggest moving in every call turns this off.
 
 ### Breaks that fit the rest of the day

@@ -5342,6 +5342,76 @@ do {
           "\(afterWalk.exercise?.id ?? "nil")")
 }
 
+// MARK: - Asking about a call picked for walking
+
+do {
+    let key = "2026-12-18"
+    func meeting(_ id: String, _ title: String, _ hour: Int, minutes: Int = 50) -> CalendarEvent {
+        CalendarEvent(id: id, title: title, start: at(key, hour), end: at(key, hour, minutes),
+                      attendeeCount: 2)
+    }
+    let walkCall = meeting("m", "Matúš / Gunther", 10)
+    let standCall = meeting("s", "Design sync", 11)
+    let plain = meeting("p", "Roadmap", 13)
+    let events = [standCall, walkCall, plain]
+    let choices: [String: StandingChoice] = ["m": .pad]
+    func asks(at now: Date, choices: [String: StandingChoice] = choices,
+              remembered: [String: StandingChoice] = [:], breaks: [BreakEvent] = [],
+              dismissed: Set<String> = []) -> [String] {
+        CallFollowUp.unlogged(events: events, choices: choices, remembered: remembered,
+                              breaks: breaks, dismissed: dismissed, now: now).map(\.event.id)
+    }
+
+    equal(asks(at: at(key, 10, 30)), [], "a call picked for walking is not asked about while it runs")
+    equal(asks(at: at(key, 10, 50)), ["m"], "it is asked about once it ends with nothing logged")
+    equal(CallFollowUp.unlogged(events: events, choices: choices, remembered: [:], breaks: [],
+                                dismissed: [], now: at(key, 10, 50)).first?.verb, "walk",
+          "and the question says walk")
+    equal(asks(at: at(key, 14)), ["m"], "a call nobody picked is never asked about")
+    equal(asks(at: at(key, 14), choices: ["m": .pad, "p": .sitting]), ["m"],
+          "nor one picked for sitting")
+    equal(asks(at: at(key, 14), remembered: [MeetingHabits.titleKey("Design sync"): .desk]), ["m", "s"],
+          "\"Always stand\" is a pick too, oldest call first")
+    equal(asks(at: at(key, 14), choices: ["m": .pad, "s": .sitting],
+               remembered: [MeetingHabits.titleKey("Design sync"): .desk]), ["m"],
+          "today's \"Sitting\" beats \"Always stand\"")
+
+    let started = BreakEvent(dayKey: key, exerciseID: "walking-pad", kind: .walkingPad,
+                             plannedAt: at(key, 10), startedAt: at(key, 10, 5), endedAt: at(key, 10, 50),
+                             outcome: .done, minutes: 45, sourceEventID: "m")
+    equal(asks(at: at(key, 11), breaks: [started]), [], "a session started for the call is enough")
+    var question = started
+    question.outcome = .planned
+    question.needsConfirmation = true
+    question.askedAfterCall = true
+    equal(asks(at: at(key, 11), breaks: [question]), [], "a call already asked about is not asked twice")
+    let alongside = BreakEvent(dayKey: key, exerciseID: "walking-pad", kind: .walkingPad,
+                               plannedAt: at(key, 9, 50), startedAt: at(key, 9, 50),
+                               endedAt: at(key, 10, 40), outcome: .done, minutes: 50)
+    equal(asks(at: at(key, 11), breaks: [alongside]), [], "a session that covered the call is enough")
+    let pushups = BreakEvent(dayKey: key, exerciseID: "pushups", kind: .custom,
+                             plannedAt: at(key, 10, 20), startedAt: at(key, 10, 20),
+                             endedAt: at(key, 10, 22), outcome: .done, minutes: 2)
+    equal(asks(at: at(key, 11), breaks: [pushups]), ["m"], "two minutes of pushups in the call are not")
+    var skipped = alongside
+    skipped.outcome = .skipped
+    skipped.sourceEventID = nil
+    equal(asks(at: at(key, 11), breaks: [skipped]), ["m"], "nor is a session that was not counted")
+    equal(asks(at: at(key, 11), dismissed: ["m"]), [], "\"Not this one\" means it was taken sitting")
+    let short = CalendarEvent(id: "x", title: "Ping", start: at(key, 9), end: at(key, 9, 3),
+                              attendeeCount: 2)
+    equal(CallFollowUp.unlogged(events: [short], choices: ["x": .pad], remembered: [:], breaks: [],
+                                dismissed: [], now: at(key, 11)).count, 0,
+          "a three-minute call is not worth asking about")
+
+    // The marker survives a save, and older records load without it.
+    let decoded = try? JSONDecoder().decode(BreakEvent.self, from: JSONEncoder().encode(question))
+    check(decoded?.askedAfterCall == true, "a call question stays one after a save")
+    check(decoded?.awaitsConfirmation == true, "and waits for confirmation like a finished session")
+    check((try? JSONDecoder().decode(BreakEvent.self, from: JSONEncoder().encode(started)))?
+            .askedAfterCall == false, "a session started for the call is not a question")
+}
+
 // MARK: - Break lengths
 
 do {

@@ -636,7 +636,7 @@ struct PlanView: View {
             switch event.outcome {
             case .done: return ("Taken · \(event.minutes) min", .calm)
             case .skipped: return ("Skipped", .plain)
-            default: return ("In progress", .warn)
+            default: return event.awaitsConfirmation ? ("Waiting to be counted", .warn) : ("In progress", .warn)
             }
         }
         if model.state.isStandingEventDismissed(suggestion.event.id) {

@@ -317,8 +317,72 @@ final class AppModel: ObservableObject {
         pendingConfirmation = PendingConfirmation(
             eventID: event.id, kind: event.kind, title: event.displayTitle,
             startedAt: startedAt, endedAt: endedAt, minutes: event.minutes,
-            prompt: endPrompt(kind: event.kind, at: endedAt),
+            prompt: event.askedAfterCall ? callQuestion(event) : endPrompt(kind: event.kind, at: endedAt),
             activity: log?.activity, amount: log?.amount)
+    }
+
+    // MARK: Calls picked for walking or standing
+
+    /// A call I picked for the walking pad or the standing desk counts only
+    /// once a session is logged for it. When one ends with nothing logged,
+    /// it waits as a confirmation over the call's window, the same card a
+    /// finished session shows, so I can count it, change the minutes, or say
+    /// it did not happen.
+    private func askAboutUnloggedCalls() {
+        let key = todayKey()
+        guard let day = today, day.start != nil, day.end == nil else { return }
+        let asks = CallFollowUp.unlogged(events: state.events(on: key),
+                                         choices: state.standingChoices,
+                                         remembered: state.meetingChoices,
+                                         breaks: state.breaks(on: key),
+                                         dismissed: Set(state.dismissedStandingEventIDs),
+                                         now: now)
+        for ask in asks {
+            let settings = state.settings
+            guard let option = settings.callOption(ask.choice == .pad ? .walking : .standing)
+                    ?? settings.callOption(.standing) ?? settings.callOption(.walking) else { continue }
+            let event = BreakEvent(dayKey: key, exerciseID: option.exercise.id, kind: option.kind,
+                                   plannedAt: ask.event.start,
+                                   startedAt: ask.event.start, endedAt: ask.event.end,
+                                   outcome: .planned,
+                                   minutes: ask.event.minutes,
+                                   needsConfirmation: true,
+                                   sourceEventID: ask.event.id,
+                                   title: option.kind == .custom ? option.exercise.name : nil,
+                                   countsAsStanding: customCountsAsStanding(exerciseID: option.exercise.id),
+                                   askedAfterCall: true)
+            state.breaks.append(event)
+            dirty = true
+            notifications.clearStandingNotification(eventID: ask.event.id)
+            notifications.postSessionConfirmation(
+                title: callQuestion(event),
+                body: "\(event.minutes) min, if you did the whole call. Count it, or open Dayline to change the minutes.",
+                eventID: event.id)
+        }
+    }
+
+    /// "Did you walk during Matúš / Gunther?"
+    private func callQuestion(_ event: BreakEvent) -> String {
+        let posture = state.settings.activity(event.exerciseID)?.resolvedPosture
+        let verb = posture == .walking || event.kind == .walkingPad ? "walk" : "stand"
+        let title = event.sourceEventID.flatMap { id in
+            state.events(on: event.dayKey).first { $0.id == id }?.title
+        }
+        return title.map { "Did you \(verb) during \($0)?" } ?? "Did you \(verb) during that call?"
+    }
+
+    /// "No" to a call question: there was never a session, so nothing is
+    /// recorded as skipped. The call is remembered as taken sitting, which
+    /// also keeps it from being asked about again.
+    private func dropCallQuestion(_ event: BreakEvent) {
+        armUndo(UndoState(kind: .discarded(event), event: event))
+        state.breaks.removeAll { $0.id == event.id }
+        if let call = event.sourceEventID, !state.dismissedStandingEventIDs.contains(call) {
+            state.dismissedStandingEventIDs.append(call)
+            state.dismissedStandingEventIDs = Array(state.dismissedStandingEventIDs.suffix(200))
+        }
+        cachedMeetingContext = nil
+        toast = "Not counted."
     }
 
     var unresolvedConfirmations: [BreakEvent] {
@@ -582,6 +646,7 @@ final class AppModel: ObservableObject {
         if forceTick || now.timeIntervalSince(lastCalendarRefresh) > 180 {
             refreshCalendar(force: false)
         }
+        askAboutUnloggedCalls()
         restorePendingConfirmation()
         recomputeDecision()
         escalateIfNeeded()
@@ -1600,11 +1665,9 @@ extension AppModel {
     /// the rules. Only this occurrence changes; the rules stay as they are.
     func setStandingChoice(_ choice: StandingChoice?, eventID: String) {
         guard let event = state.events(on: todayKey()).first(where: { $0.id == eventID }) else { return }
-        // A choice that says what the rules already say is not worth keeping:
-        // it would pin this meeting when the rules change later in the day.
-        let ruled = standingRuleTarget(eventID: eventID)
-        let kept = choice.flatMap { $0.target == ruled ? nil : $0 }
-        state.setStandingChoice(kept, for: eventID, at: now)
+        // Kept even when it says what Dayline would suggest anyway: a call I
+        // picked by hand is one I am asked about if it ends with nothing logged.
+        state.setStandingChoice(choice, for: eventID, at: now)
         if choice == .sitting {
             notifications.clearStandingNotification(eventID: eventID)
         } else if choice != nil {
@@ -2318,6 +2381,9 @@ extension AppModel {
                           minutes: pending.minutes, kind: pending.kind,
                           endedAt: pending.endedAt, amount: pending.amount)
             toast = "\(pending.title) · \(pending.amountText ?? "\(pending.minutes) min") logged."
+        } else if let event = state.breaks.first(where: { $0.id == pending.eventID }),
+                  event.askedAfterCall {
+            dropCallQuestion(event)
         } else {
             if let event = state.breaks.first(where: { $0.id == pending.eventID }) {
                 armUndo(UndoState(kind: .discarded(event), event: event))
@@ -2346,6 +2412,8 @@ extension AppModel {
                           minutes: event.minutes, kind: event.kind, endedAt: endedAt,
                           pausedSeconds: event.pausedSeconds ?? 0)
             toast = "\(event.displayTitle) · \(event.minutes) min counted."
+        } else if event.askedAfterCall {
+            dropCallQuestion(event)
         } else {
             resolveBreak(eventID: eventID, outcome: .skipped, verifiedBy: nil,
                          minutes: 0, kind: event.kind, skipReason: .unconfirmed,
@@ -2399,6 +2467,11 @@ extension AppModel {
             }
             toast = "Skip undone."
         case .discarded, .deleted:
+            if event.askedAfterCall, let call = event.sourceEventID {
+                // The "no" also marked the call as taken sitting.
+                state.dismissedStandingEventIDs.removeAll { $0 == call }
+                cachedMeetingContext = nil
+            }
             if let idx = state.breaks.firstIndex(where: { $0.id == event.id }) {
                 state.breaks[idx] = event
             } else {

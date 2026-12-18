@@ -1071,6 +1071,10 @@ public struct BreakEvent: Codable, Identifiable, Hashable, Sendable {
     /// full session, less for a short one, at most 1.5. Missing means a full
     /// session, so old records keep counting.
     public var credit: Double?
+    /// Made when a call picked for walking or standing ended with nothing
+    /// logged, to ask whether it happened. A "no" removes it instead of
+    /// recording a skip, because no session was ever started.
+    public var askedAfterCall: Bool
 
     /// What this session counts for toward its activity's target.
     public var sessionCredit: Double {
@@ -1086,9 +1090,10 @@ public struct BreakEvent: Codable, Identifiable, Hashable, Sendable {
                 sourceEventID: String? = nil, pausedSeconds: TimeInterval? = nil,
                 isManual: Bool = false, title: String? = nil,
                 countsAsStanding: Bool? = nil, planItemID: String? = nil,
-                amount: Int? = nil, credit: Double? = nil) {
+                amount: Int? = nil, credit: Double? = nil, askedAfterCall: Bool = false) {
         self.amount = amount
         self.credit = credit
+        self.askedAfterCall = askedAfterCall
         self.title = title
         self.countsAsStanding = countsAsStanding
         self.id = id
@@ -1143,6 +1148,7 @@ public struct BreakEvent: Codable, Identifiable, Hashable, Sendable {
         planItemID = try? c.decode(String.self, forKey: .planItemID)
         amount = try? c.decode(Int.self, forKey: .amount)
         credit = try? c.decode(Double.self, forKey: .credit)
+        askedAfterCall = (try? c.decode(Bool.self, forKey: .askedAfterCall)) ?? false
     }
 
     public var isDone: Bool { outcome == .done }
