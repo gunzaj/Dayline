@@ -1057,8 +1057,12 @@ struct SummariesView: View {
             }
             if ui.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !model.aiBusy
                 && !model.settings.showDemoData {
-                HStack(spacing: Space.xs) {
-                    ForEach(["Lighter afternoon", "Protect deep work", "Low energy today"], id: \.self) { starter in
+                // Questions about the range picked above, answerable from
+                // breaks, calendar load and check-ins even without Garmin or
+                // journal text. Planning today is the coach's job.
+                FlowLayout(spacing: Space.xs) {
+                    ForEach(["What drains me most?", "When do I skip breaks?", "What makes a good day?"],
+                            id: \.self) { starter in
                         Button(starter) {
                             ask(starter)
                         }

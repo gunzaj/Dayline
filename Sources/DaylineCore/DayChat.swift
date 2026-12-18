@@ -424,7 +424,8 @@ extension AIPrompt {
 
         Rules:
         - Short: 1 to 4 sentences. Plain language, addressed as "you". No emojis, no headings, no \
-        markdown.
+        lists. In "reply" you may wrap the one time or number that matters most in **double \
+        asterisks**, at most once. No other markdown.
         - Only use what is in the context. If something is not there, say so. Never invent meetings, \
         times or numbers.
         - Never moralise, diagnose, or give medical, injury or safety advice. No productivity clichés.

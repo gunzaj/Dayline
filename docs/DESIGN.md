@@ -242,9 +242,14 @@ nothing takes no room. The tooltip gives each part's points, and they add up
 to the score.
 
 **Coach**: my turns are accent bubbles on the right; the coach's are cards on
-the left with a sparkles badge, and draw bold and inline code. An empty
-conversation offers Start and three starters that send at a tap. With sample
-data on, the starters are disabled.
+the left with a sparkles badge, and draw bold and inline code. The coach is
+asked to bold at most one thing per reply: the time or number that matters
+most. An empty conversation offers Start and three starters that send at a
+tap. With sample data on, the starters are disabled.
+
+**Ask Your Own Question** (Summaries): while the field is empty, three starter
+questions about the chosen range ask at a tap. They are about patterns, not
+about planning today, which is the coach's job.
 
 **Day calendar** (`DayCalendarLayout` in `DaylineCore`, drawn by
 `DayCalendarView`):

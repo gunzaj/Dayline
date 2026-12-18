@@ -84,7 +84,8 @@
 - The week chart marks today. The stress chart has a soft fill, 0/50/100 labels, and a readout under the pointer.
 - Closing the window is described as leaving Dayline in the menu bar. Quit is the Dayline menu.
 - On Today, the list of what is not in the top three starts folded to one row, with Show Why to open it. A score bar's parts sit 1 pt apart, and its tooltip gives each part's points.
-- Coach replies show bold and inline code, the coach's turns carry a sparkles badge, and an empty conversation offers three starters that send with one tap.
+- The coach can bold the one time or number that matters most in a reply, its turns carry a sparkles badge, and an empty conversation offers three starters that send with one tap.
+- Ask Your Own Question in Summaries offers three starter questions about the chosen range, such as "When do I skip breaks?".
 
 ### Symbols that answer back
 
