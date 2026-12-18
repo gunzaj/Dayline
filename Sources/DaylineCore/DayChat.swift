@@ -323,10 +323,10 @@ public struct ChatReply: Equatable, Sendable {
             guard let data = json.data(using: .utf8),
                   let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let reply = root["reply"] as? String else { continue }
-            let text = clean(reply)
+            let text = clean(reply, keepInline: true)
             var question: ChatQuestion?
             if let ask = root["ask"] as? [String: Any],
-               let q = (ask["question"] as? String).map(clean), !q.isEmpty {
+               let q = (ask["question"] as? String).map({ clean($0) }), !q.isEmpty {
                 let choices = ((ask["choices"] as? [Any]) ?? [])
                     .compactMap { $0 as? String }
                     .map { String(clean($0).prefix(60)) }
@@ -351,7 +351,7 @@ public struct ChatReply: Equatable, Sendable {
             return ChatReply(text: text, question: question, priorities: priorities, actions: actions)
         }
         // Prose, or JSON that never closed: show what can be read.
-        let prose = clean(raw)
+        let prose = clean(raw, keepInline: true)
         guard !prose.isEmpty, !prose.hasPrefix("{") else { return nil }
         return ChatReply(text: prose)
     }
@@ -371,11 +371,16 @@ public struct ChatReply: Equatable, Sendable {
                           exerciseID: (dict["exerciseId"] as? String) ?? (dict["exerciseID"] as? String))
     }
 
-    /// Chat keeps its line breaks, but not the markdown a model adds anyway.
-    static func clean(_ raw: String) -> String {
+    /// Chat keeps its line breaks, but not the markdown a model adds anyway:
+    /// headings and code fences go. `keepInline` keeps bold and inline code
+    /// for the reply, which the coach page draws; questions, answers and
+    /// priorities show as plain text and lose them.
+    static func clean(_ raw: String, keepInline: Bool = false) -> String {
         var text = raw.replacingOccurrences(of: "\r", with: "\n")
-        for marker in ["**", "__", "`"] {
-            text = text.replacingOccurrences(of: marker, with: "")
+        if !keepInline {
+            for marker in ["**", "__", "`"] {
+                text = text.replacingOccurrences(of: marker, with: "")
+            }
         }
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
             .map { line -> String in

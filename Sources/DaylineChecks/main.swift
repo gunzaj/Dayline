@@ -3188,6 +3188,28 @@ equal(scDue.fit, 12, "a free gap is worth 12")
 equal(scDue.fresh, 5, "Fresh is the minutes since its last session ÷ 12")
 equal(scDue.take, 10, "an activity not shown often enough counts as 50%")
 equal(scDue.total, 57, "the parts add up to one score out of 100")
+equal(scDue.breakdown, "Score 57 / 100: Due 30, Fits now 12, Fresh 5, You take it 10",
+      "the score bar's tooltip names each part")
+
+// The score bar: the four parts on a 100-point scale, 1 pt apart.
+let sbSegments = ScoreBarLayout.segments([30, 12, 5, 10], width: 100)
+equal(sbSegments.map(\.part), [0, 1, 2, 3], "every part that earned points is drawn")
+equal(sbSegments.first?.x, 0, "the first part starts at the start of the bar")
+check(zip(sbSegments, sbSegments.dropFirst()).allSatisfy { $1.x == $0.x + $0.width + 1 },
+      "each part starts 1 pt after the one before it")
+equal(sbSegments.last.map { $0.x + $0.width }, 57, "and the bar still ends at the score")
+equal(ScoreBarLayout.segments([30, 0, 5, 0], width: 100).map(\.part), [0, 2], "a part worth nothing takes no room")
+equal(ScoreBarLayout.segments([30, 0, 5, 0], width: 100).last?.x, 31,
+      "and leaves one gap, not two")
+let sbOver = ScoreBarLayout.segments([40, 25, 15, 40], width: 90)
+check(sbOver.allSatisfy { $0.x >= 0 && $0.width > 0 && $0.x + $0.width <= 90 + 1e-9 },
+      "parts worth more than 100 stay inside the bar")
+check(abs((sbOver.last.map { $0.x + $0.width } ?? 0) - 90) < 1e-9, "and fill it to the end")
+check(ScoreBarLayout.segments([30, 12, 5, 10], width: 0).isEmpty, "a bar with no width draws nothing")
+equal(ScoreBarLayout.segments([-5, 10, 0, 0], width: 100).map(\.part), [1], "a negative part is drawn as nothing")
+equal(ScoreBarLayout.rounded([10.5, 10.5, 0, 0]), [11, 10, 0, 0],
+      "the parts' whole numbers add up to the rounded score")
+equal(ScoreBarLayout.rounded([33.4, 33.3, 33.3, 0]), [34, 33, 33, 0], "the largest remainder takes the point left")
 equal(scDue.why, "Due: 1 of 3 today · You take it 50% of the time before noon",
       "the card says why in two short facts, from the two strongest parts")
 check(scDue.heldBackBy.hasPrefix("Last done at"), "and the weakest part is what holds it back")
@@ -5470,16 +5492,16 @@ do {
     // The envelope: reply, question, priorities and actions checked against the plan.
     let raw = """
     Sure. {"reply": "Your afternoon is **open**.",
-     "ask": {"question": "What matters most?", "choices": ["The release", "Rest", "", "A", "B"]},
-     "priorities": ["Ship release notes before 14:00", "ship release notes before 14:00", "Keep breaks gentle"],
+     "ask": {"question": "What **matters** most?", "choices": ["The release", "Rest", "", "A", "B"]},
+     "priorities": ["Ship release notes before `14:00`", "ship release notes before 14:00", "Keep breaks gentle"],
      "actions": [{"type": "addBreak", "at": "14:15"},
                  {"type": "moveBreak", "from": "10:30", "to": "11:00"},
                  {"type": "moveBreak", "from": "10:30", "to": "12:00"},
                  {"type": "teleport", "at": "10:00"}]}
     """
     let reply = ChatReply.parse(raw, snapshot: snapshot)
-    equal(reply?.text, "Your afternoon is open.", "the coach's reply loses its markdown")
-    equal(reply?.question?.text, "What matters most?", "the coach can ask back")
+    equal(reply?.text, "Your afternoon is **open**.", "the coach's reply keeps its bold for the page to draw")
+    equal(reply?.question?.text, "What matters most?", "the coach can ask back, in plain text")
     equal(reply?.question?.choices, ["The release", "Rest", "A", "B"], "empty answers are dropped, four at most")
     equal(reply?.priorities, ["Ship release notes before 14:00", "Keep breaks gentle"],
           "priorities are kept once, whatever the case")
@@ -5492,6 +5514,8 @@ do {
     // Prose instead of JSON still reaches the screen.
     equal(ChatReply.parse("Happy to help.\n\n\n\nWhat matters today?", snapshot: snapshot)?.text,
           "Happy to help.\n\nWhat matters today?", "a prose answer becomes the reply")
+    equal(ChatReply.parse("## Today\n**Walk** at `14:00`.\n```\nnotes\n```", snapshot: snapshot)?.text,
+          "Today\n**Walk** at `14:00`.\nnotes", "headings and code fences go; bold and inline code stay")
     check(ChatReply.parse("{\"reply\": \"cut", snapshot: snapshot) == nil, "a cut-off JSON answer is not shown")
     equal(ChatReply.parse(#"{"reply": "Ok"}"#, snapshot: snapshot)?.priorities, nil,
           "an answer without priorities leaves the list alone")

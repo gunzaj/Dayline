@@ -1099,15 +1099,6 @@ struct SummariesView: View {
         ui.question = ""
     }
 
-    /// Bold and inline code in an insight. A line that is not markdown stays plain.
-    private func insightText(_ string: String) -> Text {
-        if let parsed = try? AttributedString(markdown: string,
-                                              options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
-            return Text(parsed)
-        }
-        return Text(string)
-    }
-
     private func insightCard(_ insight: Insight) -> some View {
         VStack(alignment: .leading, spacing: Space.xs) {
             HStack(spacing: Space.xs) {
@@ -1130,7 +1121,7 @@ struct SummariesView: View {
                         .foregroundStyle(DL.accentInk)
                         .frame(width: 16, height: 16)
                         .background(Circle().fill(DL.accent))
-                    insightText(observation)
+                    Text(inlineMarkdown: observation)
                         .font(.dlBody)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -1141,7 +1132,7 @@ struct SummariesView: View {
                     ForEach(insight.suggestions, id: \.self) { suggestion in
                         HStack(alignment: .top, spacing: Space.xs) {
                             Image(systemName: "arrow.right").font(.system(size: 9.5)).foregroundStyle(DL.calm)
-                            insightText(suggestion).font(.dlCaption).fixedSize(horizontal: false, vertical: true)
+                            Text(inlineMarkdown: suggestion).font(.dlCaption).fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }

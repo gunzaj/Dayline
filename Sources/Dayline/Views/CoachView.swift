@@ -23,11 +23,16 @@ struct CoachView: View {
                             setupCard
                         } else if messages.isEmpty && !coach.busy && coach.error == nil {
                             DlCard {
-                                EmptyStateView(symbol: "bubble.left.and.text.bubble.right",
-                                               title: "Shape Today",
-                                               message: "The coach looks at your day and asks what matters most.",
-                                               actionTitle: coach.isBlockedByDemo ? nil : "Start",
-                                               action: { coach.opened() }, compact: true)
+                                VStack(spacing: 0) {
+                                    EmptyStateView(symbol: "bubble.left.and.text.bubble.right",
+                                                   title: "Shape Today",
+                                                   message: "The coach looks at your day and asks what matters most.",
+                                                   actionTitle: coach.isBlockedByDemo ? nil : "Start",
+                                                   action: { coach.opened() }, compact: true)
+                                    if coach.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                        starters.padding(.bottom, Space.md)
+                                    }
+                                }
                             }
                         }
                         ForEach(messages) { message in
@@ -115,9 +120,28 @@ struct CoachView: View {
         }
     }
 
+    /// Three ways to open the conversation with one tap. Each is sent as if
+    /// typed. Hidden while a draft is being written, so a tap never replaces
+    /// it; off with sample data, as the coach is.
+    private static let starterPrompts = ["Lighter afternoon", "Protect deep work", "Low energy today"]
+
+    private var starters: some View {
+        HStack(spacing: Space.xs) {
+            ForEach(Self.starterPrompts, id: \.self) { prompt in
+                CoachChip(text: prompt) {
+                    coach.draft = prompt
+                    coach.send()
+                }
+                .disabled(coach.isBlockedByDemo)
+                .help(coach.isBlockedByDemo ? "Sample data is on. The coach only talks about your own days."
+                      : "Send this to the coach")
+            }
+        }
+    }
+
     private var thinking: some View {
         HStack(spacing: Space.xs) {
-            ProgressView().controlSize(.small)
+            CoachBadge(thinking: true)
             Text("Thinking…")
                 .font(.dlBody)
                 .foregroundStyle(DL.muted)
@@ -234,10 +258,11 @@ private struct MessageRow: View {
                         .strokeBorder(DL.accentBorder, lineWidth: 1))
             }
         } else {
-            HStack(alignment: .top) {
+            HStack(alignment: .top, spacing: Space.xs) {
+                CoachBadge()
                 VStack(alignment: .leading, spacing: Space.sm) {
                     if !message.text.isEmpty {
-                        Text(message.text)
+                        Text(inlineMarkdown: message.text)
                             .font(.dlBody)
                             .foregroundStyle(DL.ink)
                             .textSelection(.enabled)
@@ -269,22 +294,47 @@ private struct MessageRow: View {
             if showChoices, !question.choices.isEmpty {
                 FlowLayout(spacing: Space.xs) {
                     ForEach(question.choices, id: \.self) { choice in
-                        Button {
-                            coach.answer(choice)
-                        } label: {
-                            Text(choice)
-                                .font(.dlBody)
-                                .foregroundStyle(DL.accentText)
-                                .padding(.horizontal, Space.sm)
-                                .padding(.vertical, Space.xxs + 2)
-                                .background(Capsule().fill(DL.accentSoft))
-                                .overlay(Capsule().strokeBorder(DL.accentBorder, lineWidth: 1))
-                        }
-                        .buttonStyle(PressableIconStyle())
+                        CoachChip(text: choice) { coach.answer(choice) }
                     }
                 }
             }
         }
+    }
+}
+
+/// The coach's mark beside each of its turns, so its words never read as
+/// mine. While it is thinking, the sparkles pulse, as they do for an insight.
+private struct CoachBadge: View {
+    var thinking = false
+
+    var body: some View {
+        Image(systemName: "sparkles")
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(DL.accentText)
+            .symbolPulse(while: thinking)
+            .frame(width: 24, height: 24)
+            .background(Circle().fill(DL.accentSoft))
+            .overlay(Circle().strokeBorder(DL.accentBorder, lineWidth: 1))
+            .accessibilityLabel("Coach")
+    }
+}
+
+/// A short answer or starter to tap instead of typing.
+private struct CoachChip: View {
+    var text: String
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(text)
+                .font(.dlBody)
+                .foregroundStyle(DL.accentText)
+                .padding(.horizontal, Space.sm)
+                .padding(.vertical, Space.xxs + 2)
+                .background(Capsule().fill(DL.accentSoft))
+                .overlay(Capsule().strokeBorder(DL.accentBorder, lineWidth: 1))
+        }
+        .buttonStyle(PressableIconStyle())
     }
 }
 

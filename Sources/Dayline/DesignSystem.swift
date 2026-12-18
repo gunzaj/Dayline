@@ -141,6 +141,19 @@ struct Chip: View {
     }
 }
 
+extension Text {
+    /// An AI answer with its bold, italics and inline code drawn. Text that
+    /// is not markdown, or does not parse, shows as it came.
+    init(inlineMarkdown string: String) {
+        if let parsed = try? AttributedString(markdown: string,
+                                              options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
+            self.init(parsed)
+        } else {
+            self.init(verbatim: string)
+        }
+    }
+}
+
 struct DlCard<Content: View>: View {
     var padding: CGFloat = 16
     @ViewBuilder var content: Content

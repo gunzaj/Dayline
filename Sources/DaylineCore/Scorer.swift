@@ -235,6 +235,72 @@ public struct Scored: Identifiable, Hashable, Sendable {
         if let filter { return filter }
         return "Fits. Held back by: " + heldBackBy.prefix(1).lowercased() + heldBackBy.dropFirst()
     }
+
+    /// Due, fits now, fresh and you take it, in the order the bar draws them.
+    public var parts: [Double] { [due, fit, fresh, take] }
+
+    /// "Due 30, Fits now 12, Fresh 5, You take it 10". The whole numbers add
+    /// up to `total`.
+    public var partsLine: String {
+        zip(ScoreBarLayout.names, ScoreBarLayout.rounded(parts))
+            .map { "\($0) \($1)" }
+            .joined(separator: ", ")
+    }
+
+    /// The score bar's tooltip: "Score 57 / 100: Due 30, Fits now 12, …".
+    public var breakdown: String { "Score \(total) / 100: \(partsLine)" }
+}
+
+/// How a score bar draws the four parts of a score. The bar stands for 100
+/// points, so its empty tail is the score that was not earned.
+public enum ScoreBarLayout {
+    /// The legend's words for the four parts, in the bar's order.
+    public static let names = ["Due", "Fits now", "Fresh", "You take it"]
+
+    public struct Segment: Equatable, Sendable {
+        /// Which part: 0 due, 1 fits now, 2 fresh, 3 you take it.
+        public var part: Int
+        public var x: Double
+        public var width: Double
+    }
+
+    /// Where each part sits on a bar `width` wide. A part keeps its place on
+    /// the 100-point scale, so the bar still ends at the score. One that
+    /// earned nothing takes no room, and one that follows another gives up
+    /// `gap` at its start, so two colours never touch. Nothing runs past the
+    /// end of the bar, whatever the parts add up to.
+    public static func segments(_ parts: [Double], width: Double, gap: Double = 1) -> [Segment] {
+        guard width > 0 else { return [] }
+        let unit = width / 100
+        var segments: [Segment] = []
+        var start = 0.0
+        for (index, part) in parts.enumerated() {
+            let end = min(width, start + max(0, part) * unit)
+            let x = segments.isEmpty ? start : min(end, start + gap)
+            if end - x > 0 {
+                segments.append(Segment(part: index, x: x, width: end - x))
+            }
+            start = end
+        }
+        return segments
+    }
+
+    /// The parts as whole numbers that add up to the rounded total. Each is
+    /// rounded down, and the points left go to the largest remainders, so
+    /// 10.5 and 10.5 show as 11 and 10 under a score of 21, not 11 and 11.
+    public static func rounded(_ parts: [Double]) -> [Int] {
+        let clamped = parts.map { max(0, $0) }
+        var whole = clamped.map { Int($0.rounded(.down)) }
+        let target = Int(clamped.reduce(0, +).rounded())
+        let left = min(whole.count, max(0, target - whole.reduce(0, +)))
+        // The larger remainder first; on a tie, the part drawn first.
+        let byRemainder = clamped.indices.sorted {
+            let a = clamped[$0] - Double(whole[$0]), b = clamped[$1] - Double(whole[$1])
+            return a != b ? a > b : $0 < $1
+        }
+        for index in byRemainder.prefix(left) { whole[index] += 1 }
+        return whole
+    }
 }
 
 public enum Scorer {

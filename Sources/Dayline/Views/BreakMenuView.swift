@@ -7,28 +7,33 @@ import SwiftUI
 // never disagree.
 
 /// One score as a bar split into its four parts. The bar is 100 wide, so an
-/// empty tail is the score that was not earned.
+/// empty tail is the score that was not earned. The parts sit 1 pt apart, and
+/// the tooltip gives each one's points.
 struct ScoreBar: View {
     var card: Scored
     var height: CGFloat = 8
 
+    /// Due, fits now, fresh, you take it: `ScoreBarLayout`'s order.
+    static let colors: [Color] = [.accentPrimary, .semanticCalm, .semanticCool, .semanticWarm]
+
     var body: some View {
         GeometryReader { proxy in
-            let unit = proxy.size.width / 100
-            HStack(spacing: 0) {
-                Color.accentPrimary.frame(width: unit * card.due)
-                Color.semanticCalm.frame(width: unit * card.fit)
-                Color.semanticCool.frame(width: unit * card.fresh)
-                Color.semanticWarm.frame(width: unit * card.take)
-                Spacer(minLength: 0)
+            ZStack(alignment: .leading) {
+                ForEach(ScoreBarLayout.segments(card.parts, width: Double(proxy.size.width)), id: \.part) { segment in
+                    Self.colors[segment.part]
+                        .frame(width: CGFloat(segment.width))
+                        .offset(x: CGFloat(segment.x))
+                }
             }
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .leading)
         }
         .frame(height: height)
         .background(Color.chartMeetingBand)
         .clipShape(Capsule())
+        .help(card.breakdown)
         .accessibilityElement()
         .accessibilityLabel("Score \(card.total) of 100")
-        .accessibilityValue("Due \(Int(card.due.rounded())), fits now \(Int(card.fit.rounded())), fresh \(Int(card.fresh.rounded())), you take it \(Int(card.take.rounded()))")
+        .accessibilityValue(card.partsLine)
     }
 }
 
@@ -36,10 +41,9 @@ struct ScoreBar: View {
 struct ScoreLegend: View {
     var body: some View {
         HStack(spacing: Space.sm) {
-            item("Due", .accentPrimary)
-            item("Fits now", .semanticCalm)
-            item("Fresh", .semanticCool)
-            item("You take it", .semanticWarm)
+            ForEach(ScoreBarLayout.names.indices, id: \.self) { index in
+                item(ScoreBarLayout.names[index], ScoreBar.colors[index])
+            }
         }
         .font(.dlCaption)
         .foregroundStyle(DL.muted)
@@ -283,10 +287,17 @@ struct LogAmountControl: View {
     }
 }
 
+@MainActor
+final class MenuRestListUI: ObservableObject {
+    @Published var expanded = false
+}
+
 /// Everything below the top three: what fits with the part holding it back,
-/// then what a filter removed.
+/// then what a filter removed. It starts folded to one row, so it never
+/// pushes the rest of Today down the page.
 struct MenuRestList: View {
     @EnvironmentObject private var model: AppModel
+    @StateObject private var ui = MenuRestListUI()
 
     var body: some View {
         let rest = model.menuRest
@@ -294,38 +305,70 @@ struct MenuRestList: View {
             DlCard {
                 VStack(alignment: .leading, spacing: Space.xs) {
                     HStack {
-                        SectionHeader(text: "Not in the Top Three Right Now, and Why")
-                        Spacer()
-                        ScoreLegend()
+                        disclosure(count: rest.count)
+                        Spacer(minLength: Space.xs)
+                        if ui.expanded { ScoreLegend() }
                     }
-                    ForEach(rest) { item in
-                        HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
-                            Text(item.activity.activityName)
-                                .font(.dlBody.weight(.semibold))
-                                .foregroundStyle(item.fits ? DL.ink : DL.muted)
-                                .frame(width: 170, alignment: .leading)
-                                .lineLimit(1)
-                            Text(item.restLine)
-                                .font(.dlCaption)
-                                .foregroundStyle(DL.muted)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Spacer(minLength: Space.xs)
-                            if item.fits {
-                                ScoreBar(card: item, height: 6).frame(width: 90)
-                                Text("\(item.total) / 100")
-                                    .font(.dlCaption.monospacedDigit())
-                                    .foregroundStyle(DL.muted)
-                                    .frame(width: 56, alignment: .trailing)
-                            } else {
-                                Text("Not now")
-                                    .font(.dlCaption)
-                                    .foregroundStyle(DL.muted)
-                                    .frame(width: 56, alignment: .trailing)
-                            }
-                        }
-                        .accessibilityElement(children: .combine)
+                    if ui.expanded { list(rest) }
+                }
+            }
+        }
+    }
+
+    /// "› Not in the Top Three Right Now (6) · Show Why". Opening it is
+    /// instant, like every other swap.
+    private func disclosure(count: Int) -> some View {
+        Button {
+            ui.expanded.toggle()
+        } label: {
+            HoverRegion { hovering in
+                HStack(spacing: Space.xs) {
+                    Image(systemName: ui.expanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(hovering ? DL.accentText : DL.faint)
+                        .frame(width: 12)
+                    SectionHeader(text: "Not in the Top Three Right Now (\(count))")
+                    Text("·").font(.dlBody).foregroundStyle(DL.faint)
+                    Text(ui.expanded ? "Hide Why" : "Show Why")
+                        .font(.dlBody.weight(.semibold))
+                        .foregroundStyle(hovering ? DL.accentText : DL.ink)
+                }
+            }
+        }
+        .buttonStyle(PressableIconStyle())
+        .accessibilityLabel("Not in the top three right now, \(count)")
+        .accessibilityValue(ui.expanded ? "Shown" : "Hidden")
+        .accessibilityHint(ui.expanded ? "Hides the list" : "Shows each one and what holds it back")
+    }
+
+    private func list(_ rest: [Scored]) -> some View {
+        VStack(alignment: .leading, spacing: Space.xs) {
+            ForEach(rest) { item in
+                HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+                    Text(item.activity.activityName)
+                        .font(.dlBody.weight(.semibold))
+                        .foregroundStyle(item.fits ? DL.ink : DL.muted)
+                        .frame(width: 170, alignment: .leading)
+                        .lineLimit(1)
+                    Text(item.restLine)
+                        .font(.dlCaption)
+                        .foregroundStyle(DL.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: Space.xs)
+                    if item.fits {
+                        ScoreBar(card: item, height: 6).frame(width: 90)
+                        Text("\(item.total) / 100")
+                            .font(.dlCaption.monospacedDigit())
+                            .foregroundStyle(DL.muted)
+                            .frame(width: 56, alignment: .trailing)
+                    } else {
+                        Text("Not now")
+                            .font(.dlCaption)
+                            .foregroundStyle(DL.muted)
+                            .frame(width: 56, alignment: .trailing)
                     }
                 }
+                .accessibilityElement(children: .combine)
             }
         }
     }

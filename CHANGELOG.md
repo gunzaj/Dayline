@@ -83,6 +83,8 @@
 - Cards in dark mode cast a dark shadow. Buttons, break choices, Next Up rows and movable calendar blocks respond to the pointer. The breathing square has a halo that follows the breath, and Reduce Motion holds it still.
 - The week chart marks today. The stress chart has a soft fill, 0/50/100 labels, and a readout under the pointer.
 - Closing the window is described as leaving Dayline in the menu bar. Quit is the Dayline menu.
+- On Today, the list of what is not in the top three starts folded to one row, with Show Why to open it. A score bar's parts sit 1 pt apart, and its tooltip gives each part's points.
+- Coach replies show bold and inline code, the coach's turns carry a sparkles badge, and an empty conversation offers three starters that send with one tap.
 
 ### Symbols that answer back
 

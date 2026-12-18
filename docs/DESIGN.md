@@ -112,7 +112,7 @@ Four sizes. SF Pro throughout.
 | `Space.lg` | 24 |
 | `Space.xl` | 32 |
 
-A 1 pt gap between hairlines is allowed. Control heights (28 and 32) and fixed frame sizes are sizes, not
+A 1 pt gap between hairlines, and between the parts of a score bar, is allowed. Control heights (28 and 32) and fixed frame sizes are sizes, not
 spacing, and stay as numbers.
 
 ## Corner radii
@@ -142,9 +142,10 @@ Motion is feedback, not decoration.
 | Toast | Slides in |
 | Switching section, Settings pane or Summaries tab | Instant |
 | Popover status card changing | Instant |
+| Opening or folding Not in the Top Three Right Now | Instant |
 | A finish moment (break or session done, check-in saved) | The tick bounces once, 150 ms after it appears |
 | Break overlay arriving, heads-up pill shrinking to its countdown | The activity figure bounces once |
-| An AI insight being generated | The sparkles symbol pulses until the answer arrives |
+| An AI insight being generated, or the coach answering | The sparkles symbol pulses until the answer arrives |
 | An activity target being met | Its symbol morphs into the tick |
 
 - One curve everywhere: `Motion.curve`, a strong ease-out
@@ -231,7 +232,19 @@ collapse.
   column of labels that must line up goes in a `Grid`.
 
 **Overview**: the day calendar on the left; the same status card, Goals Today
-and streaks on the right.
+and streaks on the right. Under them, what is not in the top three right now
+starts folded to one row: "Not in the Top Three Right Now (6) · Show Why".
+Opened, it lists each one with what holds it back, and the score legend.
+
+**Score bar**: the four parts of a score (Due, Fits now, Fresh, You take it)
+on a 100-point bar, 1 pt apart, so the bar ends at the score. A part worth
+nothing takes no room. The tooltip gives each part's points, and they add up
+to the score.
+
+**Coach**: my turns are accent bubbles on the right; the coach's are cards on
+the left with a sparkles badge, and draw bold and inline code. An empty
+conversation offers Start and three starters that send at a tap. With sample
+data on, the starters are disabled.
 
 **Day calendar** (`DayCalendarLayout` in `DaylineCore`, drawn by
 `DayCalendarView`):
