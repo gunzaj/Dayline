@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.2.4 — 2026-12-18
+## 1.2.4 — 2026-12-22
 
 ### A desk display
 
@@ -112,6 +112,7 @@
 - On Today, the list of what is not in the top three starts folded to one row, with Show Why to open it. A score bar's parts sit 1 pt apart, and its tooltip gives each part's points.
 - The coach can bold the one time or number that matters most in a reply, its turns carry a sparkles badge, and an empty conversation offers three starters that send with one tap.
 - Ask Your Own Question in Summaries offers three starter questions about the chosen range, such as "When do I skip breaks?".
+- Box breathing and other break sessions start when you click, not up to ten seconds earlier. The breathing square no longer opens partway into its first cycle.
 
 ### Symbols that answer back
 
