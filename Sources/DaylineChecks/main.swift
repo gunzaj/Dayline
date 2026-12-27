@@ -3289,15 +3289,17 @@ let menuOpen = scMenu(scMorning)
 check(menuOpen.cards.count > 3 && menuOpen.cards.allSatisfy { $0.minutes <= 20 },
       "everything that fits the moment gets a score")
 check(zip(menuOpen.cards, menuOpen.cards.dropFirst()).allSatisfy { $0.total >= $1.total }, "best first")
-equal(menuOpen.page(0).map(\.id), Array(menuOpen.cards.prefix(3)).map(\.id), "I see the top three")
-equal(menuOpen.page(1).first?.id, menuOpen.cards[3].id, "\"Show three more\" pages on")
-equal(menuOpen.page(menuOpen.pageCount).map(\.id), menuOpen.page(0).map(\.id), "and comes back round")
-equal(menuOpen.shown(through: 1).count, min(6, menuOpen.cards.count), "what was shown is every card up to that page")
+equal(menuOpen.suggestion(0)?.id, menuOpen.best?.id, "a break suggests the best fit")
+equal(menuOpen.suggestion(1)?.id, menuOpen.cards[1].id, "\"Something Else\" is the next best")
+equal(menuOpen.suggestion(menuOpen.cards.count)?.id, menuOpen.best?.id, "and comes back round")
+equal(menuOpen.shown(through: 1), menuOpen.cards.prefix(2).map(\.id), "what was shown is every suggestion up to that one")
+equal(menuOpen.shown(through: 99).count, menuOpen.cards.count, "going round twice shows nothing twice")
+equal(menuOpen.rest.count, menuOpen.cards.count - 1 + menuOpen.out.count, "everything else is under Why This")
 check(menuOpen.cards.contains { $0.activity.group == "standing" && $0.id == "balance-intervals" }
         && !menuOpen.out.contains { $0.activity.group == "standing" },
       "an activity stays in while one of its options fits: standing offers the balance board")
 check(menuOpen.rest.first?.restLine.hasPrefix("Fits. Held back by: ") == true,
-      "and what fits below the top three with the part holding it back")
+      "and what fits below the best one with the part holding it back")
 equal(scMenu(scMorning).cards.map(\.id), menuOpen.cards.map(\.id), "the same inputs give the same menu")
 
 let menuCamOn = scMenu(scCamOn, event: scOneOnOne)
@@ -3330,7 +3332,7 @@ menuFewSettings.switchOff(except: ["squats-10", "eye-rest", "water-refill", "gri
 let menuMet = scMenu(scAfternoon, settings: menuFewSettings,
                      events: [rotDone("squats-10", .squats, tgtKey, 10), rotDone("eye-rest", .eyeRest, tgtKey, 10),
                               rotDone("water-refill", .water, tgtKey, 10), rotDone("grips-sets", .gripSets, tgtKey, 10)])
-check(menuMet.page(0).count == 3 && menuMet.cards.allSatisfy { $0.due == 0 },
+check(menuMet.callCards.count == 3 && menuMet.cards.allSatisfy { $0.due == 0 },
       "with every target met the menu still shows the best three, all with Due at 0")
 
 let scMonday = BreakMoment.free(at: at("2026-11-23", 11), room: 45, calendar: cal)
@@ -5707,14 +5709,6 @@ do {
     let noRest = IntervalPhase(elapsed: 4, work: 4, rest: 0, rounds: 2)
     check(noRest.progress.isFinite && !noRest.progress.isNaN, "zero rest does not produce NaN")
 
-    equal(RestCountdown.remaining(elapsed: 10, endsAtElapsed: 40), 30,
-          "rest left is measured in session elapsed time")
-    check(!RestCountdown.finished(elapsed: 12, endsAtElapsed: 40),
-          "a pause that does not advance elapsed leaves the rest running")
-    check(RestCountdown.finished(elapsed: 40, endsAtElapsed: 40),
-          "rest finishes when elapsed reaches the mark")
-    equal(RestCountdown.remaining(elapsed: 50, endsAtElapsed: nil), 0, "no rest has nothing left")
-
     check(abs(BreathHalo.scale(phaseIndex: 0, within: 0, reduceMotion: false) - 0.55) < 0.0001,
           "inhale starts small")
     check(abs(BreathHalo.scale(phaseIndex: 0, within: 1, reduceMotion: false) - 0.86) < 0.0001,
@@ -5735,6 +5729,202 @@ do {
     backupStore.flush()
     check(backupStore.loadBackup() != nil, "flush waits for a backup queued off the caller")
     try? FileManager.default.removeItem(at: backupDir)
+}
+
+// MARK: - Coming back to the Mac
+
+do {
+    let t0 = at("2026-11-27", 10)
+    func sec(_ s: Double) -> Date { t0.addingTimeInterval(s) }
+    /// Feeds the tracker every ten seconds. `idle` and `locked` are given the
+    /// seconds since the start.
+    func run(_ seconds: Int, idle: (Double) -> Double, locked: (Double) -> Bool = { _ in false },
+             call: (Double) -> Bool = { _ in false }) -> [Absence] {
+        var tracker = AwayTracker()
+        return stride(from: 0, through: seconds, by: 10).compactMap { step in
+            let s = Double(step)
+            return tracker.sample(now: sec(s), idleSeconds: idle(s), lockedOrAsleep: locked(s), inCall: call(s))
+        }
+    }
+    // Leaves at 60 s and touches the Mac again at `back`.
+    func gone(until back: Double) -> (Double) -> Double { { $0 < 60 || $0 >= back ? 0 : $0 - 60 } }
+
+    let coffee = run(1200, idle: gone(until: 780))
+    equal(coffee.count, 1, "one absence is noticed once")
+    equal(coffee.first?.minutes, 12, "and measured from the last input to the first one back")
+    check(run(1200, idle: gone(until: 480)).isEmpty, "seven minutes without a key can be reading")
+    equal(run(1200, idle: gone(until: 480), locked: { $0 > 60 && $0 < 480 }).first?.minutes, 7,
+          "seven minutes with the Mac locked is being away")
+    check(run(1200, idle: gone(until: 200), locked: { $0 > 60 && $0 < 200 }).isEmpty,
+          "a two-minute lock is nothing")
+    check(run(3000, idle: gone(until: 2400), call: { _ in true }).isEmpty,
+          "sitting still in a call is not being away")
+    equal(run(3000, idle: gone(until: 2400), call: { $0 < 1200 }).first?.minutes, 20,
+          "being away starts when the call ends, not when it began")
+
+    var slept = AwayTracker()
+    _ = slept.sample(now: sec(0), idleSeconds: 0, lockedOrAsleep: false)
+    equal(slept.sample(now: sec(1800), idleSeconds: 1, lockedOrAsleep: false)?.minutes, 30,
+          "a Mac that slept was away, even when nothing said so")
+    var leaving = AwayTracker()
+    _ = leaving.sample(now: sec(0), idleSeconds: 0, lockedOrAsleep: false)
+    check(!leaving.isAway, "at the Mac")
+    _ = leaving.sample(now: sec(10), idleSeconds: 0, lockedOrAsleep: true)
+    check(leaving.isAway, "locked means away at once, so no prompt fires at an empty chair")
+
+    let settings = baseSettings()
+    var workday = WorkDay(dayKey: "2026-11-27", date: t0)
+    workday.start = at("2026-11-27", 9)
+    func outcome(_ from: Date, _ minutes: Int, day: WorkDay? = workday, breaks: [BreakEvent] = [],
+                 meetings: [TimeRange] = []) -> AwayPolicy.Outcome {
+        AwayPolicy.outcome(Absence(start: from, end: from.adding(minutes: minutes)), day: day,
+                           breaks: breaks, meetings: meetings, settings: settings, calendar: cal)
+    }
+    equal(outcome(t0, 12), .ask(.movement, minutes: 12), "twelve minutes away asks whether it counts")
+    equal(outcome(t0, 80), .ask(.movement, minutes: 30), "an errand counts as at most half an hour")
+    equal(outcome(at("2026-11-27", 12), 40), .ask(.lunch, minutes: 40), "forty minutes at noon asks about lunch")
+    equal(outcome(at("2026-11-27", 12), 8), .ask(.movement, minutes: 8), "eight minutes at noon is not lunch")
+    var fed = workday
+    fed.lunchMinutes = 45
+    equal(outcome(at("2026-11-27", 13), 20, day: fed), .ask(.movement, minutes: 20), "lunch is asked about once")
+    equal(outcome(t0, 12, day: nil), .ignore, "no day, nothing to restart")
+    equal(outcome(at("2026-11-27", 8, 50), 20), .ignore, "time before the day started is not part of it")
+    var over = workday
+    over.end = at("2026-11-27", 9, 30)
+    equal(outcome(t0, 12, day: over), .ignore, "nothing is asked once the day is closed")
+    equal(outcome(at("2026-11-27", 23, 50), 20), .ignore, "an absence across midnight belongs to no day")
+    equal(outcome(t0, 60, meetings: [TimeRange(start: t0, end: t0.adding(minutes: 50))]), .restart,
+          "away in a meeting restarts the timer without a question")
+    equal(outcome(t0, 60, meetings: [TimeRange(start: t0, end: t0.adding(minutes: 20)),
+                                     TimeRange(start: t0, end: t0.adding(minutes: 20))]),
+          .ask(.movement, minutes: 30), "a double booking does not count twice")
+    let walk = BreakEvent(dayKey: "2026-11-27", exerciseID: "walk-outside", kind: .outdoorWalk, plannedAt: t0,
+                          startedAt: t0, endedAt: t0.adding(minutes: 15), outcome: .done, minutes: 15)
+    equal(outcome(t0, 16, breaks: [walk]), .ignore, "a walk I started already covers the time")
+    equal(outcome(t0, 40, breaks: [walk]), .restart, "staying out long after it restarts the timer")
+
+    let counted = AwayPolicy.event(Absence(start: t0, end: t0.adding(minutes: 12)), credit: .movement,
+                                   minutes: 12, dayKey: "2026-11-27")
+    var credited = workday
+    BreakAccount.rebuild(day: &credited, breaks: [counted])
+    equal(credited.standingMinutes, 6, "time away counts half as moving: nobody saw what it was")
+    equal(counted.displayTitle, "Time away", "and has a name in the list")
+    check(BreakHabits.learn(breaks: [counted], now: t0.adding(minutes: 60)).isEmpty,
+          "it was never offered, so it teaches nothing")
+    let ate = AwayPolicy.event(Absence(start: t0, end: t0.adding(minutes: 40)), credit: .lunch,
+                               minutes: 40, dayKey: "2026-11-27")
+    BreakAccount.rebuild(day: &credited, breaks: [ate])
+    equal(credited.lunchMinutes, 40, "a lunch I counted reaches the lunch goal")
+
+    var sat = workday
+    sat.seatedMinutes = 50
+    sat.snoozeCount = 2
+    sat.nextBreakDue = t0
+    let before = sat.seatedClock
+    sat.restartSeatedClock(at: t0, nextBreakIn: 45)
+    equal(sat.seatedMinutes, 0, "coming back starts a fresh stretch")
+    equal(sat.nextBreakDue, t0.adding(minutes: 45), "with the next break a full interval away")
+    equal(sat.snoozeCount, 0, "and the snoozes back")
+    sat.seatedClock = before
+    check(sat.seatedMinutes == 50 && sat.snoozeCount == 2 && sat.nextBreakDue == t0,
+          "\"I Was Here\" puts all of it back")
+}
+
+// MARK: - Skipping without a reason
+
+do {
+    let noon = at("2026-11-27", 12)
+    let passes = (0..<8).map { index in
+        BreakEvent(dayKey: "2026-11-27", exerciseID: "squats-10", kind: .squats,
+                   plannedAt: at("2026-11-27", 10, index), outcome: .skipped, skipReason: .passed)
+    }
+    let habits = BreakHabits.learn(breaks: passes, now: noon, calendar: cal)
+    check(!habits.isBusyHour(10) && !habits.isAvoided(.squats), "a plain skip does not teach a busy hour")
+    check(!ExerciseHistory(events: passes, todayKey: "2026-11-27").turnedDownToday(ExerciseLibrary.find("squats-10")!),
+          "and does not hold the activity back for the day")
+    let decoder = JSONDecoder()
+    equal(try? decoder.decode([SkipReason].self, from: Data(#"["Not confirmed","passed"]"#.utf8)),
+          [.unconfirmed, .passed], "the old label still reads")
+}
+
+// MARK: - Guided sessions
+
+do {
+    func script(_ id: String, _ minutes: Double, limit: TimeInterval? = nil) -> SessionScript {
+        SessionScript.make(for: ExerciseLibrary.find(id)!, seconds: minutes * 60, limit: limit)!
+    }
+    for exercise in ExerciseLibrary.all {
+        guard let made = SessionScript.make(for: exercise, seconds: Double(exercise.minutesHigh * 60)) else { continue }
+        check(zip(made.segments, made.segments.dropFirst()).allSatisfy { abs($0.end - $1.start) < 0.001 },
+              "\(exercise.name) has no gap between steps")
+        check(made.segments.allSatisfy { $0.seconds > 0 && !$0.title.isEmpty && !$0.spoken.isEmpty },
+              "every step of \(exercise.name) has time, a line to read and a line to hear")
+    }
+    let neck = script("stretch-neck-shoulders", 2)
+    check(abs(neck.total - 120) < 0.01, "steps fill the session exactly")
+    equal(neck.segments.map(\.title), ["Get ready", "Stand tall, shoulders down", "Ear to shoulder", "Ear to shoulder",
+                                       "Roll shoulders back, 10 times", "Open the chest"],
+          "\"each side\" becomes two steps, and the countdown says the seconds")
+    equal(neck.segments[3].spoken, "Other side.", "the voice says when to change sides")
+    equal(neck.segments[2].seconds, neck.segments[3].seconds, "both sides get the same time")
+    let hip = script("stretch-hip-flexor", 2)
+    check(abs(hip.segments.last!.seconds - hip.segments[1...3].reduce(0) { $0 + $1.seconds }) < 0.01,
+          "\"Switch sides\" gets as long as the first side did")
+    check(script("mat-mobility", 10).segments.contains { $0.caption.hasPrefix("Round 2 of 2") },
+          "ten minutes on the mat is two rounds, not one slow one")
+    check(!script("mat-mobility", 5).segments.contains { $0.caption.hasPrefix("Round") }, "five is one")
+
+    let squats = script("squats-10", 2)
+    equal(squats.total, 38, "ten reps take as long as ten reps take")
+    equal(squats.repsLogged(at: 8 + 9), 3, "three seconds a rep")
+    equal(squats.repsLogged(at: 5), 0, "nothing counts while I get ready")
+    equal(squats.repsLogged(at: 999), 10, "and it stops at the target")
+    let grips = script("grips-sets", 3)
+    equal(grips.segments.filter { $0.kind == .reps }.count, 6, "three sets, one hand then the other")
+    equal(grips.repsLogged(at: grips.total), 30, "ten per hand logs ten, not twenty")
+    equal(grips.repsLogged(at: 8 + 20), 0, "a set counts with the second hand")
+    equal(grips.moment(at: 8 + 41)?.segment.kind, .rest, "a rest comes by itself")
+    equal(grips.moment(at: 8 + 41)?.secondsLeft, 29, "with its own countdown")
+    equal(grips.moment(at: grips.total + 5)?.next, nil, "nothing comes after the last set")
+    check(squats.moment(at: -3)?.segment.kind == .ready, "a clock that starts early shows the first line")
+
+    let short = script("grips-sets", 3, limit: 60)
+    check(short.total <= 60 && short.repsLogged(at: 60) == 10, "a call that ends cuts the sets, not a rep in half")
+    check(SessionScript.make(for: ExerciseLibrary.find("standing-block")!, seconds: 1800) == nil,
+          "standing at the desk needs no steps")
+
+    let said = SessionCue.cues(for: ExerciseLibrary.find("squats-10")!, script: squats, total: squats.total)
+    equal(said.first?.say, "Squats. First, 10 reps.", "the voice says what is coming")
+    equal(said.compactMap(\.say).suffix(2), ["9", "10"], "and counts the reps")
+    check(zip(said, said.dropFirst()).allSatisfy { $0.at <= $1.at }, "in order")
+    let gripsSaid = SessionCue.cues(for: ExerciseLibrary.find("grips-sets")!, script: grips, total: grips.total)
+    let handover = gripsSaid.firstIndex { $0.say == "Other hand." }!
+    equal(gripsSaid[handover - 1].say, "10", "the last rep is counted before the next word")
+    let breath = SessionCue.cues(for: ExerciseLibrary.find("breathing-box")!, script: nil, total: 32)
+    equal(breath.compactMap(\.say), ["In", "Hold", "Out", "Hold", "In", "Hold", "Out", "Hold"],
+          "breathing says each side of the square")
+    equal(SessionCue.cues(for: ExerciseLibrary.find("walking-pad")!, script: nil, total: 900).map(\.at), [840],
+          "a walk says when a minute is left")
+    equal(SessionCue.due(said, after: 10.9, upTo: 11.1).map(\.say), ["1"], "a rep is due once its time is reached")
+    check(SessionCue.due(said, after: 11.1, upTo: 11.3).isEmpty, "and is not said twice")
+    equal(SessionCue.due(said, after: 8.5, upTo: 20.2).map(\.say), ["4"], "after a jump only the newest is said")
+
+    equal(StepText("Thread the needle, 30 s each side").seconds, 30, "seconds are read from the step")
+    equal(StepText("Cat–cow, 8 breaths").seconds, 40, "a breath is five seconds")
+    equal(StepText("Cat–cow, 8 breaths").title, "Cat–cow, 8 breaths", "a count stays on screen")
+    equal(StepText("30 s").title, "30 s", "a step that is only a time keeps its text")
+    equal(StepText("Hold 999999999 s").seconds, 600, "a typing mistake cannot stall a session")
+    let bare = ExerciseDef(id: "x", kind: .custom, name: "X", minutesLow: 1, minutesHigh: 1, intensity: 1,
+                           steps: [], guidance: .stepCards)
+    equal(SessionScript.make(for: bare, seconds: 60)?.segments.count, 2, "an exercise without steps still runs")
+
+    var prefs = AppSettings()
+    prefs.voiceCues = false
+    prefs.fullScreenSessions = false
+    let back = try? JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(prefs))
+    check(back?.voiceCues == false && back?.fullScreenSessions == false, "the two session settings are kept")
+    let old = try? JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
+    check(old?.voiceCues == true && old?.fullScreenSessions == true, "and are on for an older file")
 }
 
 // MARK: - Result

@@ -258,7 +258,7 @@ public struct ExerciseHistory: Equatable, Sendable {
                     alreadyMoved.insert(event.exerciseID)
                 case .notFeelingIt:
                     turnedDown.insert(event.exerciseID)
-                case .busy, .ateAtDesk, .unconfirmed, .none:
+                case .busy, .ateAtDesk, .unconfirmed, .passed, .none:
                     continue
                 }
             case .planned, .snoozed:

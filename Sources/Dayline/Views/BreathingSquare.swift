@@ -126,10 +126,10 @@ struct BreathingSquare: View {
                 .shadow(color: accent.opacity(0.4), radius: 8)
             VStack(spacing: Space.xxs) {
                 Text(moment.phaseName)
-                    .font(.dlHeadline)
+                    .font(size > 200 ? .dlDisplay(28) : .dlHeadline)
                     .foregroundStyle(DL.ink)
                 Text("\(moment.secondsLeft)")
-                    .font(.dlDisplay(30))
+                    .font(.dlDisplay(max(30, size / 6)))
                     .monospacedDigit()
                     .foregroundStyle(accent)
             }

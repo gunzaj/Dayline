@@ -132,9 +132,11 @@ enum PlanMenus {
         // from now. A break still ahead is dropped where it stands, and the
         // reason is asked in the same gesture.
         if isDue {
-            Button("Start Now") { model.startBreakNow() }
+            Button("Start Now") { model.startSuggestion() }
                 .disabled(!model.decision.isDue || model.session != nil)
-            Button("Not Now") { model.notNow() }
+            Button("Later, in \(model.settings.snoozeMinutes) Min") { model.snoozeBreak() }
+                .disabled(!model.decision.isDue || !model.canPostpone)
+            Button("Skip This Break") { model.skipDueBreak() }
                 .disabled(!model.decision.isDue)
         } else {
             Button(pick.map { "Start \($0.exercise.name) Now" } ?? "Start Now") {

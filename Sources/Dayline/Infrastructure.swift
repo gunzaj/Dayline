@@ -578,6 +578,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, Obs
     static let windDownCategory = "DAYLINE_WINDDOWN"
     static let standingCategory = "DAYLINE_STANDING"
     static let sessionCategory = "DAYLINE_SESSION_END"
+    static let countedCategory = "DAYLINE_SESSION_COUNTED"
 
     /// Break actions carry the due time they were posted for, so a banner
     /// from an earlier break cannot start, snooze or skip the current one.
@@ -588,6 +589,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, Obs
     var onTakeStandingCall: ((String?) -> Void)?
     var onConfirmSession: ((String?) -> Void)?
     var onDiscardSession: ((String?) -> Void)?
+    var onUndoSession: ((String) -> Void)?
     var onDismissStanding: ((String?) -> Void)?
     var onWindDownEndDay: (() -> Void)?
     var onWindDownLater: (() -> Void)?
@@ -612,8 +614,8 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, Obs
         center.delegate = self
         let start = UNNotificationAction(identifier: "START", title: "Start Break", options: [.foreground])
         let snooze = UNNotificationAction(identifier: "SNOOZE",
-                                          title: "Snooze \(self.snoozeMinutes) Minutes", options: [])
-        let skip = UNNotificationAction(identifier: "SKIP", title: "Skip", options: [.foreground])
+                                          title: "Later, in \(self.snoozeMinutes) Min", options: [])
+        let skip = UNNotificationAction(identifier: "SKIP", title: "Skip This Break", options: [])
         let breakCategory = UNNotificationCategory(identifier: Self.breakCategory,
                                                    actions: [start, snooze, skip],
                                                    intentIdentifiers: [], options: [])
@@ -634,11 +636,14 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, Obs
         let discard = UNNotificationAction(identifier: "DISCARD", title: "Don't Count", options: [])
         let session = UNNotificationCategory(identifier: Self.sessionCategory,
                                              actions: [count, discard], intentIdentifiers: [], options: [])
+        let undo = UNNotificationAction(identifier: "UNCOUNT", title: "Don't Count", options: [])
+        let counted = UNNotificationCategory(identifier: Self.countedCategory,
+                                             actions: [undo], intentIdentifiers: [], options: [])
         // A lunch reminder is not a due break; its actions must not start or
         // snooze whichever break happens to be next.
         let lunch = UNNotificationCategory(identifier: Self.lunchCategory,
                                            actions: [], intentIdentifiers: [], options: [])
-        center.setNotificationCategories([breakCategory, lunch, windDown, standing, session])
+        center.setNotificationCategories([breakCategory, lunch, windDown, standing, session, counted])
         refreshStatus()
     }
 
@@ -807,6 +812,12 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, Obs
         if let posted { sessionIdentifiers.insert(posted) }
     }
 
+    /// Already counted. The one button takes it back.
+    func postSessionCounted(title: String, body: String, eventID: String) {
+        post(identifier: "counted-\(eventID)", title: title, body: body, sound: nil,
+             category: Self.countedCategory, thread: "dayline-session")
+    }
+
     func clearSessionNotifications() {
         sessionIdentifiers.removeAll()
         clearNotifications(prefix: "session-")
@@ -849,6 +860,9 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, Obs
         let identifier = response.notification.request.identifier
         let dueAt = (response.notification.request.content.userInfo["dueAt"] as? Double)
             .map(Date.init(timeIntervalSince1970:))
+        let countedID = identifier.hasPrefix("counted-")
+            ? String(identifier.dropFirst("counted-".count))
+            : nil
         let sessionID = identifier.hasPrefix("session-")
             ? String(identifier.dropFirst("session-".count))
             : nil
@@ -869,6 +883,7 @@ final class NotificationService: NSObject, UNUserNotificationCenterDelegate, Obs
             case "DISMISS": self.onDismissStanding?(standingID)
             case "COUNT": self.onConfirmSession?(sessionID)
             case "DISCARD": self.onDiscardSession?(sessionID)
+            case "UNCOUNT": if let countedID { self.onUndoSession?(countedID) }
             default:
                 if action == UNNotificationDefaultActionIdentifier {
                     NSApp.activate(ignoringOtherApps: true)
@@ -1041,5 +1056,43 @@ enum SoundPlayer {
         guard enabled, let sound = NSSound(named: "Tink") else { return }
         sound.volume = 0.22
         sound.play()
+    }
+}
+
+// MARK: - Session coach
+
+/// The voice of a guided session, and the clock it speaks by. What to say and
+/// when comes from `SessionCue`; this only says it.
+@MainActor
+final class SessionCoach {
+    private let voice = AVSpeechSynthesizer()
+    private var timer: Timer?
+
+    /// Five looks a second: on the one-second session clock, reps three
+    /// seconds apart could land two or four apart.
+    func start(_ tick: @escaping @MainActor @Sendable () -> Void) {
+        guard timer == nil else { return }
+        let t = Timer(timeInterval: 0.2, repeats: true) { _ in
+            MainActor.assumeIsolated { tick() }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    func quiet() {
+        voice.stopSpeaking(at: .immediate)
+    }
+
+    /// The newest line wins. A count that lags behind is worse than none.
+    func say(_ text: String) {
+        if voice.isSpeaking { voice.stopSpeaking(at: .immediate) }
+        let line = AVSpeechUtterance(string: text)
+        line.voice = AVSpeechSynthesisVoice(language: "en-US")
+        voice.speak(line)
     }
 }

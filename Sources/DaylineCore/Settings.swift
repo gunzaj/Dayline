@@ -371,6 +371,10 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var sounds: Bool = true
     public var showDemoData: Bool = false
     public var breathingSound: Bool = true
+    /// Speaks the steps, reps and rests of a session. Never during a call.
+    public var voiceCues: Bool = true
+    /// Opens guided sessions across the screen, readable from the mat.
+    public var fullScreenSessions: Bool = true
     public var appearance: AppearanceMode = .system
     public var hasCompletedOnboarding: Bool = false
     public var breakHotkey: HotkeySetting = .breakDefault
@@ -549,7 +553,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
         case meetingWarningHours, meetingWarningLoadPercent
         case meetingCountDetectedCalls, meetingMinimumCallMinutes
         case checkInMorning, checkInAfterLunch, checkInEndOfDay, prompts, hotkey, lastExportFolder
-        case ai, garmin, device, launchAtLogin, sounds, showDemoData, breathingSound, appearance
+        case ai, garmin, device, launchAtLogin, sounds, showDemoData, breathingSound, voiceCues, fullScreenSessions, appearance
         case hasCompletedOnboarding, breakHotkey
     }
 
@@ -662,6 +666,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         sounds = (try? c.decode(Bool.self, forKey: .sounds)) ?? d.sounds
         showDemoData = (try? c.decode(Bool.self, forKey: .showDemoData)) ?? d.showDemoData
         breathingSound = (try? c.decode(Bool.self, forKey: .breathingSound)) ?? d.breathingSound
+        voiceCues = (try? c.decode(Bool.self, forKey: .voiceCues)) ?? d.voiceCues
+        fullScreenSessions = (try? c.decode(Bool.self, forKey: .fullScreenSessions)) ?? d.fullScreenSessions
         appearance = (try? c.decode(AppearanceMode.self, forKey: .appearance)) ?? d.appearance
         hasCompletedOnboarding = (try? c.decode(Bool.self, forKey: .hasCompletedOnboarding)) ?? d.hasCompletedOnboarding
         breakHotkey = (try? c.decode(HotkeySetting.self, forKey: .breakHotkey)) ?? d.breakHotkey

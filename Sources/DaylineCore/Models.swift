@@ -436,20 +436,6 @@ public struct IntervalPhase: Equatable, Sendable {
     }
 }
 
-/// Rest between grip sets, measured in session elapsed time so a pause
-/// freezes the countdown with the session timer.
-public enum RestCountdown {
-    public static func remaining(elapsed: TimeInterval, endsAtElapsed: TimeInterval?) -> TimeInterval {
-        guard let endsAtElapsed else { return 0 }
-        return max(0, endsAtElapsed - max(0, elapsed))
-    }
-
-    public static func finished(elapsed: TimeInterval, endsAtElapsed: TimeInterval?) -> Bool {
-        guard let endsAtElapsed else { return false }
-        return max(0, elapsed) >= endsAtElapsed
-    }
-}
-
 /// The soft square behind the breathing cue. Each phase owns one scale:
 /// inhale opens it, the first hold keeps it open, exhale closes it, the
 /// second hold keeps it closed. Reduce Motion holds a single size.
@@ -993,6 +979,9 @@ public enum SkipReason: String, Codable, CaseIterable, Identifiable, Sendable {
     case alreadyMoved
     case ateAtDesk
     case unconfirmed
+    /// Skipped without saying why. It teaches nothing about the hour or the
+    /// activity, unlike `busy` and `notFeelingIt`.
+    case passed
 
     public var id: String { rawValue }
 
@@ -1002,7 +991,8 @@ public enum SkipReason: String, Codable, CaseIterable, Identifiable, Sendable {
         case .notFeelingIt: return "Not feeling it"
         case .alreadyMoved: return "Already moved"
         case .ateAtDesk: return "Ate at desk"
-        case .unconfirmed: return "Not confirmed"
+        case .unconfirmed: return "Not counted"
+        case .passed: return "Skipped"
         }
     }
 
@@ -1012,7 +1002,11 @@ public enum SkipReason: String, Codable, CaseIterable, Identifiable, Sendable {
             self = reason
             return
         }
-        // 1.2 and earlier stored the display label.
+        // 1.2 and earlier stored the display label, and this one has changed.
+        if value == "Not confirmed" {
+            self = .unconfirmed
+            return
+        }
         if let legacy = Self.allCases.first(where: { $0.label == value }) {
             self = legacy
             return

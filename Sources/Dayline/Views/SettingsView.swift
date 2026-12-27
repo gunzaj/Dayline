@@ -384,8 +384,8 @@ struct SettingsView: View {
                     unitLabel("min")
                 }
             }
-            FormRow("Session confirmation", subtitle: "Every session starts with your Start and ends with your confirmation. Suggested blocks are never counted on their own.") {
-                Text("Always")
+            FormRow("Counting", subtitle: "A session you start counts when it ends, and you can change or undo it for half an hour. Time away and calls are only counted when you say so.") {
+                Text("Sessions You Start")
             }
             FormRow("Focus lengths", subtitle: "Offered in the popover and in Day > Focus.") {
                 Text(model.settings.focusLengths

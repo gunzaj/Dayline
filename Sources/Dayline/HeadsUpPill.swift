@@ -366,7 +366,7 @@ struct HeadsUpPillView: View {
                     }
                     .buttonStyle(.plain)
                     Button(action: ui.snooze) {
-                        Text("Snooze")
+                        Text("Later")
                             .font(.dlCaption.weight(.semibold))
                             .foregroundStyle(ink)
                             .padding(.horizontal, Space.sm)

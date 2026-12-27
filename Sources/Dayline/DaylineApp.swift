@@ -83,6 +83,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     /// Loaded once. Tinted copies are kept by tint and menu-bar brightness.
     private var baseStatusGlyph: NSImage?
     private var tintedStatusGlyphs: [String: NSImage] = [:]
+    private let stageEscape = HotKeyManager(identifier: 4)
+    private var stageWindow: OverlayWindow?
+    private var stageAwake: NSObjectProtocol?
     private var noticePanel: NSPanel?
     private var noticeObservation: AnyCancellable?
     /// The heads-up pill before a break.
@@ -432,12 +435,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         // The published value arrives before the model holds it, so the
         // panel is laid out on the next turn of the run loop.
         noticeObservation = model.$dayStartQuestion.map { $0 != nil }
-            .combineLatest(model.$planReadyNotice.map { $0 != nil })
-            .map { $0 || $1 }
+            .combineLatest(model.$planReadyNotice.map { $0 != nil }, model.$awayQuestion.map { $0 != nil })
+            .map { $0 || $1 || $2 }
             .receive(on: DispatchQueue.main)
             .sink { [weak self] visible in
                 MainActor.assumeIsolated { self?.updateNoticePanel(visible: visible) }
             }
+        model.onStageChanged = { [weak self] shown in
+            if shown { self?.showStage() } else { self?.hideStage() }
+        }
         NotificationCenter.default.addObserver(forName: .daylineShowOverlay, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.showOverlay() }
         }
@@ -449,7 +455,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
-                guard let self, !self.overlayWindows.isEmpty else { return }
+                guard let self else { return }
+                if self.stageWindow != nil {
+                    self.hideStage()
+                    self.showStage()
+                }
+                guard !self.overlayWindows.isEmpty else { return }
                 self.hideOverlay()
                 self.showOverlay()
             }
@@ -493,6 +504,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         case "session": model.startBreakNow()
         case "daystart":
             model.dayStartQuestion = DayStartQuestion(activeSince: model.now.addingTimeInterval(-13 * 60))
+        case "away":
+            let back = model.now
+            model.awayQuestion = AwayQuestion(
+                absence: Absence(start: back.addingTimeInterval(-12 * 60), end: back), credit: .movement,
+                minutes: 12, clock: WorkDay(dayKey: DayKey.make(back), date: back).seatedClock)
+        case "stage":
+            model.startBreakNow()
+            model.showStage()
         case "planready":
             model.planReadyNotice = PlanReadyNotice(
                 dayKey: DayKey.make(model.now), breakCount: 6,
@@ -513,8 +532,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                 view = self.popover.contentViewController?.view
             } else if value == "overlay" {
                 view = self.overlayWindows.first?.contentView
-            } else if value == "daystart" || value == "planready" {
+            } else if value == "daystart" || value == "planready" || value == "away" {
                 view = self.noticePanel?.contentView
+            } else if value == "stage" {
+                view = self.stageWindow?.contentView
             } else if value == "headsup" {
                 view = self.headsUpPill.contentView
             } else if let window = self.windows[value] {
@@ -552,6 +573,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         for window in windows.values { window.appearance = appearance }
         for window in overlayWindows { window.appearance = appearance }
         noticePanel?.appearance = appearance
+        stageWindow?.appearance = appearance
     }
 
     // MARK: - Windows
@@ -647,8 +669,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     }
 
     private func openSessionWindow() {
-        guard model.session != nil || model.pendingConfirmation != nil else { return }
-        let title = model.session?.exercise.name ?? "Confirm the end"
+        guard model.session != nil || model.pendingConfirmation != nil || model.countedSession != nil else { return }
+        let title = model.session?.exercise.name ?? model.pendingConfirmation?.title
+            ?? model.countedSession?.title ?? "Session"
         if let existing = windows["session"] {
             existing.title = title
             present(existing)
@@ -763,6 +786,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         if !overlayEscape.register(escape) {
             DaylineLog.app.error("Esc could not be registered for the break overlay")
         }
+    }
+
+    // MARK: - Session stage
+
+    /// A guided session across the main screen. The other displays stay as
+    /// they are: I asked for this one, it is not there to stop me working.
+    private func showStage() {
+        guard stageWindow == nil, let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        let window = OverlayWindow(contentRect: screen.frame, styleMask: [.borderless],
+                                   backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = preferredAppearance
+        window.backgroundColor = .daylineCanvas
+        window.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue - 1)
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        let host = NSHostingView(rootView: SessionStageView().environmentObject(model).daylineTheme())
+        host.sizingOptions = []
+        window.contentView = host
+        window.pinnedFrame = screen.frame
+        window.setFrame(screen.frame, display: true)
+        window.setAccessibilityLabel("Dayline session")
+        window.makeKeyAndOrderFront(nil)
+        stageWindow = window
+        NSApp.activate(ignoringOtherApps: true)
+        // Nobody touches the Mac during ten minutes on the mat, and the
+        // screen must not go dark halfway through.
+        stageAwake = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiated, .idleDisplaySleepDisabled], reason: "Guided session on screen")
+        var escape = HotkeySetting()
+        escape.keyCode = 53
+        escape.command = false
+        escape.option = false
+        stageEscape.onPress = { [weak self] in
+            MainActor.assumeIsolated {
+                self?.model.leaveStage()
+                self?.hideStage()
+            }
+        }
+        if !stageEscape.register(escape) {
+            DaylineLog.app.error("Esc could not be registered for the session stage")
+        }
+    }
+
+    private func hideStage() {
+        stageEscape.unregister()
+        if let stageAwake {
+            ProcessInfo.processInfo.endActivity(stageAwake)
+            self.stageAwake = nil
+        }
+        stageWindow?.orderOut(nil)
+        stageWindow?.close()
+        stageWindow = nil
     }
 
     // MARK: - Floating notice card

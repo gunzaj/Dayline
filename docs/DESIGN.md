@@ -142,7 +142,7 @@ Motion is feedback, not decoration.
 | Toast | Slides in |
 | Switching section, Settings pane or Summaries tab | Instant |
 | Popover status card changing | Instant |
-| Opening or folding Not in the Top Three Right Now | Instant |
+| Opening or folding Not Suggested Right Now, or Why This | Instant |
 | A finish moment (break or session done, check-in saved) | The tick bounces once, 150 ms after it appears |
 | Break overlay arriving, heads-up pill shrinking to its countdown | The activity figure bounces once |
 | An AI insight being generated, or the coach answering | The sparkles symbol pulses until the answer arrives |
@@ -163,7 +163,7 @@ Motion is feedback, not decoration.
 
 | Rule | Example |
 |---|---|
-| Buttons, menu items and section headers are in Title Case | Start Break, Snooze 10 Minutes, Take Today Off |
+| Buttons, menu items and section headers are in Title Case | Start Break, Skip This Break, Take Today Off |
 | Short words stay lowercase inside a title | Back On Today is the exception: "On" is part of the verb |
 | An ellipsis means the command asks for more before it acts | Check In…, New Entry…, Add Equipment… |
 | No ellipsis when it acts at once or only opens a window | Start Break, Open Plan |
@@ -232,9 +232,23 @@ collapse.
   column of labels that must line up goes in a `Grid`.
 
 **Overview**: the day calendar on the left; the same status card, Goals Today
-and streaks on the right. Under them, what is not in the top three right now
-starts folded to one row: "Not in the Top Three Right Now (6) · Show Why".
+and streaks on the right. Under them, what is not suggested right now
+starts folded to one row: "Not Suggested Right Now (6) · Show Why".
 Opened, it lists each one with what holds it back, and the score legend.
+
+**A due break** shows one suggestion: name, amount, two facts, then Start, one
+button to put it off, and Something Else. That second button reads "Later, in
+10 Min" while there are snoozes and "Skip This Break" when there are none.
+Scores stay behind "Why This?".
+
+**Session stage**: a guided session across the main screen, on `bgCanvas`,
+read from two metres away. It is the one place where text, not only
+numerals, uses `dlDisplay`: 56 pt for the step and 160 pt for the count.
+Everything else on it is `dlTitle`. Every control has a key, shown in its
+tooltip, and none is needed: the session runs, counts and closes by itself.
+
+**Counted card**: a finished session sits above the status card for half an
+hour, with − and + for the amount and Undo.
 
 **Score bar**: the four parts of a score (Due, Fits now, Fresh, You take it)
 on a 100-point bar, 1 pt apart, so the bar ends at the score. A part worth

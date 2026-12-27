@@ -38,6 +38,16 @@ struct StatusCardView: View {
     @ObservedObject private var clock = AppModel.shared.clock
 
     var body: some View {
+        VStack(alignment: .leading, spacing: Space.sm) {
+            if let counted = model.countedSession, model.session == nil {
+                CountedRow(counted: counted)
+            }
+            current
+        }
+    }
+
+    @ViewBuilder
+    private var current: some View {
         let decision = model.decision
         if model.today?.isOff == true {
             offCard
@@ -109,79 +119,43 @@ struct StatusCardView: View {
     private var dueCard: some View {
         let decision = model.decision
         let overdue = decision.step == .overlay
-        let isLunch = decision.kind == .lunch || model.menuCards.isEmpty
+        let suggestion = model.suggestion
         return card(overdue ? .alert : .warm, label: overdue ? "Overdue" : "Due Now",
                     symbol: "bell.fill",
-                    title: isLunch ? (decision.exercise?.name ?? "Movement Break") : "Your Break · Pick One",
-                    detail: isLunch ? model.dueSummary : "", radius: Radius.overlayCard) {
-            if isLunch {
-                // Lunch keeps its own rule. It is not a card.
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: Space.xs) {
-                        startButton
-                        snoozeButton
-                        skipMenu
-                    }
-                    VStack(alignment: .leading, spacing: Space.xs) {
-                        HStack(spacing: Space.xs) {
-                            startButton
-                            skipMenu
-                        }
-                        snoozeButton
-                    }
+                    title: suggestion?.activity.name ?? decision.exercise?.name ?? "Movement Break",
+                    detail: suggestion.map { "\($0.amountLine). \($0.why)." } ?? model.dueSummary,
+                    radius: Radius.overlayCard) {
+            HStack(spacing: Space.xs) {
+                startButton
+                if suggestion != nil || model.canPostpone { postponeButton }
+                if suggestion == nil { skipMenu }
+            }
+            if let suggestion {
+                if model.hasOtherSuggestions {
+                    Button("Something Else") { model.showSomethingElse() }
+                        .buttonStyle(LinkButtonStyle())
                 }
-            } else {
-                BreakMenuCards(compact: true)
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: Space.xs) {
-                        notNowButton
-                        snoozeButton
-                        moreButton
-                    }
-                    VStack(alignment: .leading, spacing: Space.xs) {
-                        HStack(spacing: Space.xs) {
-                            notNowButton
-                            moreButton
-                        }
-                        snoozeButton
-                    }
-                }
+                SuggestionWhy(card: suggestion) { model.startFromMenu($0) }
+                    .id(suggestion.id)
             }
             adviceError
-            if decision.snoozesLeft == 0 {
-                Text(isLunch ? "No snoozes left. Start or skip." : "No snoozes left. Start one, or not now.")
+            if !model.canPostpone {
+                Text("No snoozes left. Start or skip.")
                     .font(.dlCaption)
                     .foregroundStyle(overdue ? DL.critText : DL.warn)
             }
         }
     }
 
-    private var notNowButton: some View {
-        Button("Not Now") { model.notNow() }
-            .buttonStyle(SecondaryButtonStyle())
-            .fixedSize()
-            .help("Asks again in 15 minutes")
-    }
-
-    @ViewBuilder
-    private var moreButton: some View {
-        if model.canShowMoreCards {
-            Button("Show Three More") { model.showThreeMore() }
-                .buttonStyle(LinkButtonStyle())
-                .fixedSize()
-        }
-    }
-
     private var startButton: some View {
-        Button("Start Break") { model.startBreakNow() }
+        Button("Start") { model.startSuggestion() }
             .buttonStyle(PrimaryButtonStyle())
             .fixedSize()
     }
 
-    private var snoozeButton: some View {
-        Button("Snooze \(model.settings.snoozeMinutes) Minutes") { model.snoozeBreak() }
+    private var postponeButton: some View {
+        Button(model.postponeLabel) { model.postponeBreak() }
             .buttonStyle(SecondaryButtonStyle())
-            .disabled(model.decision.snoozesLeft == 0)
             .fixedSize()
     }
 
@@ -237,6 +211,7 @@ struct StatusCardView: View {
             HStack(spacing: Space.sm) {
                 Button("Open Session") { model.requestWindow?(.session) }
                     .buttonStyle(LinkButtonStyle())
+                    .fixedSize()
                 Button("Stop Without Credit") { model.abandonSession() }
                     .buttonStyle(GhostDestructiveButtonStyle())
             }

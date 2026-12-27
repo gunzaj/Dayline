@@ -83,6 +83,8 @@ One list: Settings › Activities. It replaces the Activity Targets card, the pe
 
 ### The menu
 
+> Changed in 1.3: a break suggests one activity, with Something Else for the next best. "Not now" became Later, then Skip. The score is behind "Why This?".
+
 - Top three cards. The first is marked "Best fit".
 - **Start** runs the session. **Not now** asks again in 15 min. **Show three more** pages on.
 - Lunch keeps its own rule and comes first. It is NOT a card.

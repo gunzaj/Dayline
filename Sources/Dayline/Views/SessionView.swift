@@ -5,22 +5,8 @@ import DaylineCore
 
 @MainActor
 final class SessionUI: ObservableObject {
-    /// Kept outside the window so closing and reopening the session window
-    /// does not wipe reps, sets or the rest timer.
-    static let shared = SessionUI()
-
     @Published var elapsed: TimeInterval = 0
     @Published var clock = Date()
-    @Published var reps = 0
-    /// Reps counted in the sets already finished, which can be more than
-    /// the target when I keep going.
-    @Published var doneReps = 0
-    @Published var sets = 1
-    /// Rest ends when session elapsed reaches this, so pausing freezes it.
-    @Published var restEndsAtElapsed: TimeInterval?
-    /// Which activity the rep counters belong to. Reopening the window keeps
-    /// them; a different activity starts from zero.
-    var sessionID: String?
 }
 
 struct SessionView: View {
@@ -28,7 +14,7 @@ struct SessionView: View {
     /// The session clock. It ticks once a second only while a session runs.
     @ObservedObject private var clock = AppModel.shared.sessionClock
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ObservedObject private var ui = SessionUI.shared
+    @StateObject private var ui = SessionUI()
 
 
     var body: some View {
@@ -40,6 +26,8 @@ struct SessionView: View {
                 ScrollView { content(session) }
             } else if let pending = model.pendingConfirmation {
                 confirmation(pending)
+            } else if let counted = model.countedSession {
+                CountedView(counted: counted)
             } else {
                 VStack(spacing: Space.sm) {
                     Image(systemName: "checkmark.circle.fill").font(.system(size: 36)).foregroundStyle(DL.calm)
@@ -57,15 +45,6 @@ struct SessionView: View {
         .background(DL.window)
         .onAppear {
             ui.clock = Date()
-            // A closed window misses the onChange below, so reset the rep
-            // counters here when this is a different activity.
-            if ui.sessionID != model.session?.id {
-                ui.sessionID = model.session?.id
-                ui.reps = 0
-                ui.doneReps = 0
-                ui.sets = 1
-                ui.restEndsAtElapsed = nil
-            }
             // Seed from the model instead of resetting, so reopening the
             // window does not flash a zeroed timer.
             if let session = model.session {
@@ -74,16 +53,9 @@ struct SessionView: View {
                                     - session.pausedSeconds - pausedNow)
             }
         }
-        .onChange(of: ui.reps) { _, _ in syncCount() }
-        .onChange(of: ui.sets) { _, _ in syncCount() }
-        .onChange(of: model.session?.id) { _, id in
+        .onChange(of: model.session?.id) { _, _ in
             ui.elapsed = 0
             ui.clock = Date()
-            ui.sessionID = id
-            ui.reps = 0
-            ui.doneReps = 0
-            ui.sets = 1
-            ui.restEndsAtElapsed = nil
         }
         .onChange(of: clock.now) { _, date in
             ui.clock = date
@@ -93,28 +65,6 @@ struct SessionView: View {
             let pausedNow = session.pausedAt.map { max(0, date.timeIntervalSince($0)) } ?? 0
             ui.elapsed = max(0, date.timeIntervalSince(session.startedAt)
                                 - session.pausedSeconds - pausedNow)
-            if RestCountdown.finished(elapsed: ui.elapsed, endsAtElapsed: ui.restEndsAtElapsed) {
-                ui.restEndsAtElapsed = nil
-                if session.exercise.guidance == .setsReps {
-                    SoundPlayer.tick(enabled: model.settings.sounds)
-                }
-            }
-        }
-        .onKeyPress(.space) {
-            guard let session = model.session else { return .ignored }
-            switch session.exercise.guidance {
-            // Counting goes past the target, as the buttons do.
-            case .repCounter:
-                ui.reps += 1
-                if ui.reps % 3 == 0 { SoundPlayer.tick(enabled: model.settings.sounds) }
-                return .handled
-            case .setsReps:
-                guard ui.restEndsAtElapsed == nil else { return .ignored }
-                ui.reps += 1
-                return .handled
-            default:
-                return .ignored
-            }
         }
     }
 
@@ -174,7 +124,7 @@ struct SessionView: View {
                         .font(.dlBody)
                         .foregroundStyle(DL.ink)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text("Only the time from your start to your confirmed end counts.")
+                    Text("It counts when it ends. You can change or undo it then.")
                         .font(.dlCaption)
                         .foregroundStyle(DL.muted)
                 }
@@ -213,9 +163,28 @@ struct SessionView: View {
                         .buttonStyle(SecondaryButtonStyle())
                         .accessibilityIdentifier("session.pause")
                 }
-                Button("+5 min") { model.extendSession(minutes: 5) }
+                if session.script == nil {
+                    Button("+5 min") { model.extendSession(minutes: 5) }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .accessibilityIdentifier("session.extend")
+                } else {
+                    Button("Skip Ahead") { model.skipStep() }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .disabled(session.isPaused)
+                        .help("Goes to the next step, set or rest")
+                        .accessibilityIdentifier("session.skipStep")
+                }
+                if isGuided(session) {
+                    Button { model.toggleVoice() } label: {
+                        Image(systemName: model.settings.voiceCues ? "speaker.wave.2" : "speaker.slash")
+                            .frame(width: 16, height: 14)
+                    }
                     .buttonStyle(SecondaryButtonStyle())
-                    .accessibilityIdentifier("session.extend")
+                    .help(model.settings.voiceCues ? "Mute the voice" : "Turn the voice on")
+                    .accessibilityLabel(model.settings.voiceCues ? "Mute the voice" : "Turn the voice on")
+                    Button("Full Screen") { model.showStage() }
+                        .buttonStyle(SecondaryButtonStyle())
+                }
                 Spacer()
                 Button("Stop Without Credit") { model.abandonSession() }
                     .buttonStyle(GhostDestructiveButtonStyle())
@@ -257,7 +226,7 @@ struct SessionView: View {
             let reps = exercise.targetReps ?? 10
             let sets = exercise.sets ?? 3
             let rest = exercise.restSeconds ?? 30
-            return ["\(reps) reps per hand", "Rest \(rest) s", "\(sets) sets"]
+            return ["\(reps) reps\(exercise.kind == .gripSets ? " per hand" : "")", "Rest \(rest) s", "\(sets) sets"]
         default:
             return exercise.steps
         }
@@ -343,110 +312,27 @@ struct SessionView: View {
                             pausedAt: session.pausedAt,
                             pattern: session.exercise.breath ?? .box,
                             accent: DL.calm,
-                            soundsEnabled: model.settings.sounds)
+                            soundsEnabled: model.breathTones)
                 .frame(height: 230)
-        case .repCounter:
-            repContent(session)
-        case .stepCards, .poseSequence:
-            stepsContent(session)
+        case .repCounter, .stepCards, .poseSequence, .setsReps:
+            if let script = session.script {
+                SessionGuide(session: session, script: script)
+                    .padding(Space.md)
+                    .daylineCard()
+            }
         case .countdown, .lunchTimer:
             countdownContent(session)
         case .intervalTimer:
-            intervalContent(session)
-        case .setsReps:
-            gripsContent(session)
+            IntervalGuide(session: session, elapsed: ui.elapsed)
+                .padding(Space.md)
+                .daylineCard()
         }
     }
 
-    /// Tells the model what the counter stands at, so the log starts there.
-    private func syncCount() {
-        guard let session = model.session else { return }
-        switch session.exercise.guidance {
-        case .repCounter:
-            model.countedReps = ui.reps
-        case .setsReps:
-            model.countedReps = ui.doneReps + ui.reps
-        default:
-            break
-        }
-    }
-
-    private func repContent(_ session: BreakSession) -> some View {
-        let target = session.exercise.targetReps ?? 10
-        return VStack(spacing: Space.sm) {
-            HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
-                Text("\(ui.reps)")
-                    .font(.dlDisplay(58))
-                    .monospacedDigit()
-                    .contentTransition(reduceMotion ? .identity : .numericText())
-                    .foregroundStyle(ui.reps >= target ? DL.calm : DL.ink)
-                Text("of \(target) reps")
-                    .font(.dlBody)
-                    .foregroundStyle(DL.muted)
-            }
-            Meter(progress: Double(ui.reps) / Double(max(1, target)), tint: ui.reps >= target ? DL.calm : DL.accent, height: 8)
-                .frame(width: 260)
-            HStack(spacing: Space.xs) {
-                // Counting goes past the target, so extra reps reach the log.
-                Button("−") { ui.reps = max(0, ui.reps - 1) }
-                    .buttonStyle(SecondaryButtonStyle())
-                    .disabled(ui.reps == 0)
-                    .help("Remove one rep")
-                    .accessibilityLabel("Remove one rep")
-                Button("＋ One Rep") {
-                    ui.reps += 1
-                    if ui.reps % 3 == 0 { SoundPlayer.tick(enabled: model.settings.sounds) }
-                }
-                .buttonStyle(PrimaryButtonStyle())
-                Button("Reset") { ui.reps = 0 }
-                    .buttonStyle(SecondaryButtonStyle())
-            }
-            Text(ui.reps > target ? "\(ui.reps - target) more than planned. Nice."
-                 : ui.reps == target ? "All reps done. Keep tapping if you do more."
-                 : "Slow down on the way down. Two seconds up.")
-                .font(.dlCaption)
-                .foregroundStyle(DL.muted)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(Space.md)
-        .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.panel))
-        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
-    }
-
-    private func stepsContent(_ session: BreakSession) -> some View {
-        let steps = session.exercise.steps
-        let total = max(1, session.endsAt.timeIntervalSince(session.startedAt))
-        // An exercise without steps must still read "Step 1 of 1"; the old
-        // subtraction produced "Step 0 of 0" and an index of -1.
-        let count = max(1, steps.count)
-        let perStep = total / Double(count)
-        let index = min(count - 1, max(0, Int(ui.elapsed / perStep)))
-        let stepElapsed = ui.elapsed - Double(index) * perStep
-        let stepRemaining = max(0, perStep - stepElapsed)
-        return VStack(alignment: .leading, spacing: Space.sm) {
-            HStack {
-                Chip(text: "Step \(index + 1) of \(count)", style: .accent)
-                Spacer()
-                Text("\(Int(ceil(stepRemaining)))s on this one")
-                    .font(.dlCaption.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(DL.muted)
-            }
-            Text(steps.indices.contains(index) ? steps[index] : "Move gently")
-                .font(.dlTitle)
-                .foregroundStyle(DL.ink)
-                .fixedSize(horizontal: false, vertical: true)
-            Meter(progress: stepElapsed / max(1, perStep), tint: DL.calm, height: 7)
-            HStack(spacing: Space.xxs) {
-                ForEach(0..<steps.count, id: \.self) { i in
-                    Capsule()
-                        .fill(i <= index ? DL.calm : DL.line)
-                        .frame(height: 4)
-                }
-            }
-        }
-        .padding(Space.md)
-        .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.panel))
-        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
+    /// What the voice and the full screen have something to say about.
+    private func isGuided(_ session: BreakSession) -> Bool {
+        session.script != nil || session.exercise.guidance == .breathingSquare
+            || session.exercise.guidance == .intervalTimer
     }
 
     private func countdownContent(_ session: BreakSession) -> some View {
@@ -483,117 +369,12 @@ struct SessionView: View {
 
     private func countdownDetail(_ session: BreakSession) -> String {
         switch session.kind {
-        case .standingBlock: return "Shift your weight every minute. Only the time until you confirm the end counts."
-        case .walkingPad: return "2 km/h to start. Only the time until you confirm the end counts."
+        case .standingBlock: return "Shift your weight every minute. The time until you end it counts."
+        case .walkingPad: return "2 km/h to start. The time until you end it counts."
         case .lunch: return "Eat away from the screen. Come back when you are done; the welcome-back check-in follows."
-        case .outdoorWalk: return "Outside, phone in your pocket. Only the time until you confirm the end counts."
+        case .outdoorWalk: return "Outside, phone in your pocket. The time until you end it counts."
         default: return "The timer keeps running if you close this window."
         }
-    }
-
-    private func intervalContent(_ session: BreakSession) -> some View {
-        let pattern = session.exercise.interval ?? .balance
-        let phase = IntervalPhase(elapsed: ui.elapsed, work: pattern.work,
-                                  rest: pattern.rest, rounds: pattern.rounds)
-        let isWork = phase.isWork
-        let round = phase.round
-        let remaining = phase.remaining
-        return VStack(spacing: Space.sm) {
-            HStack {
-                Chip(text: isWork ? "Rock" : "Rest", style: isWork ? .accent : .calm)
-                Spacer()
-                Text("Round \(round) of \(pattern.rounds)")
-                    .font(.dlCaption.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(DL.muted)
-            }
-            Text("\(Int(ceil(remaining)))")
-                .font(.dlDisplay(46))
-                .monospacedDigit()
-                .foregroundStyle(isWork ? DL.ink : DL.calm)
-            Text(isWork ? "Small circles, knees soft." : "Step off if you need to.")
-                .font(.dlCaption)
-                .foregroundStyle(DL.muted)
-            Meter(progress: phase.progress,
-                  tint: isWork ? DL.accent : DL.calm, height: 7)
-        }
-        .padding(Space.md)
-        .frame(maxWidth: .infinity)
-        .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.panel))
-        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
-    }
-
-    private func gripsContent(_ session: BreakSession) -> some View {
-        let target = max(1, session.exercise.targetReps ?? 10)
-        let totalSets = max(1, session.exercise.sets ?? 3)
-        let rest = max(0, session.exercise.restSeconds ?? 30)
-        let resting = ui.restEndsAtElapsed != nil
-        let restLeft = Int(ceil(RestCountdown.remaining(elapsed: ui.elapsed,
-                                                        endsAtElapsed: ui.restEndsAtElapsed)))
-        let restProgress = resting
-            ? 1 - RestCountdown.remaining(elapsed: ui.elapsed, endsAtElapsed: ui.restEndsAtElapsed) / max(1, TimeInterval(rest))
-            : Double(ui.reps) / Double(target)
-        return VStack(spacing: Space.sm) {
-            HStack {
-                ForEach(1...totalSets, id: \.self) { set in
-                    HStack(spacing: Space.xxs) {
-                        Circle()
-                            .fill(set < ui.sets ? DL.calm : (set == ui.sets ? DL.accentSoft : DL.line))
-                            .frame(width: 9, height: 9)
-                        Text("Set \(set)")
-                            .font(.dlCaption.weight(set == ui.sets ? .semibold : .regular))
-                            .foregroundStyle(set == ui.sets ? DL.ink : DL.muted)
-                    }
-                }
-                Spacer()
-                Text(resting ? "Rest · \(restLeft) s" : "\(target) reps per hand")
-                    .font(.dlCaption.monospacedDigit())
-                    .foregroundStyle(resting ? DL.calmText : DL.muted)
-            }
-            HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
-                Text("\(ui.reps)")
-                    .font(.dlDisplay(44))
-                    .monospacedDigit()
-                Text("of \(target)")
-                    .font(.dlBody)
-                    .foregroundStyle(DL.muted)
-            }
-            Meter(progress: resting ? restProgress : Double(ui.reps) / Double(target),
-                  tint: resting || ui.reps >= target ? DL.calm : DL.accent, height: 7)
-            HStack(spacing: Space.xs) {
-                Button("−") { ui.reps = max(0, ui.reps - 1) }
-                    .buttonStyle(SecondaryButtonStyle())
-                    .disabled(resting || ui.reps == 0)
-                    .help("Remove one rep")
-                    .accessibilityLabel("Remove one rep")
-                Button("＋ Rep") {
-                    guard !resting else { return }
-                    ui.reps += 1
-                }
-                .buttonStyle(SecondaryButtonStyle())
-                .disabled(resting)
-                Button(resting ? "Skip Rest" : (ui.reps >= target ? "Finish Set" : "Rest \(rest) s")) {
-                    if resting {
-                        ui.restEndsAtElapsed = nil
-                    } else if ui.reps >= target {
-                        if ui.sets >= totalSets {
-                            model.endSession()
-                        } else {
-                            ui.doneReps += ui.reps
-                            ui.reps = 0
-                            ui.sets += 1
-                            ui.restEndsAtElapsed = ui.elapsed + TimeInterval(rest)
-                        }
-                    } else {
-                        ui.restEndsAtElapsed = ui.elapsed + TimeInterval(rest)
-                    }
-                }
-                .buttonStyle(PrimaryButtonStyle())
-            }
-        }
-        .padding(Space.md)
-        .frame(maxWidth: .infinity)
-        .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(DL.panel))
-        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(DL.line, lineWidth: 1))
     }
 
     // MARK: Copy
@@ -607,8 +388,8 @@ struct SessionView: View {
                 + "\(pattern.inhale) in on the top, \(pattern.hold) hold on the right, "
                 + "\(pattern.exhale) out on the bottom, \(pattern.holdAfterExhale) hold on the left."
         case .repCounter:
-            return "Tap after each rep. \(exercise.targetReps ?? 10) slow reps is the whole set."
-        case .stepCards: return "One card at a time. The timer moves you on."
+            return "\(exercise.targetReps ?? 10) reps at a steady pace. Two seconds down, one up."
+        case .stepCards: return "One step at a time. It moves on by itself."
         case .countdown: return "A countdown you can leave running. Come back when it ends."
         case .poseSequence: return "A pose at a time, with a timer for each."
         case .intervalTimer:
@@ -617,7 +398,7 @@ struct SessionView: View {
         case .setsReps:
             let sets = exercise.sets ?? 3
             let rest = exercise.restSeconds ?? 30
-            return "\(exercise.targetReps ?? 10) reps per hand, \(rest) seconds rest, \(sets) sets."
+            return "\(exercise.targetReps ?? 10) reps\(exercise.kind == .gripSets ? " per hand" : ""), \(rest) seconds rest, \(sets) sets."
         case .lunchTimer: return "Thirty minutes away. The Mac stays here."
         }
     }

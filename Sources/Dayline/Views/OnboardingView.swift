@@ -57,7 +57,7 @@ struct OnboardingView: View {
 
     private var subtitle: String {
         switch step {
-        case 0: return "A menu bar coach that gets you out of the chair. Nothing is counted until you confirm it."
+        case 0: return "A menu bar coach that gets you out of the chair. Only what you start is counted."
         case 1: return "Three optional signals. All are read-only, and all stay on this Mac."
         default: return "You can change all of this later in Settings."
         }
@@ -68,9 +68,9 @@ struct OnboardingView: View {
     private var welcome: some View {
         VStack(alignment: .leading, spacing: Space.sm) {
             bullet("figure.stand", "Move, don't measure",
-                   "Standing, walking and breaks land in one moving bucket. A session counts only after you start it and confirm the end.")
+                   "Standing, walking and breaks land in one moving bucket. A session you start counts when it ends, and you can undo it.")
             bullet("checkmark.seal", "You are the source of truth",
-                   "Calendar and activity only suggest. Nothing is credited automatically, and a skipped break is never a failure.")
+                   "Calendar and activity only suggest. Nothing you did not start is counted without asking, and a skipped break is never a failure.")
             bullet("lock", "Local-first",
                    "No account. Your journal, calendar and health data stay on this Mac. AI summaries are optional and use your own key.")
             NoticeCard(title: "Always in the menu bar",

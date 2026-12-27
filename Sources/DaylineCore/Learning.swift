@@ -138,7 +138,7 @@ public struct BreakHabits: Equatable, Sendable {
                     habits.hours[hour, default: Tally()].declined += 1
                 case .busy:
                     habits.hours[hour, default: Tally()].busy += 1
-                case .alreadyMoved, .ateAtDesk, .unconfirmed, .none:
+                case .alreadyMoved, .ateAtDesk, .unconfirmed, .passed, .none:
                     continue
                 }
             case .planned, .snoozed:

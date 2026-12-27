@@ -16,8 +16,9 @@ the lunch hold. Everything except optional AI requests stays on the Mac.
   Space. Pauses while the mic, camera or a conferencing app is in use.
 - **Guided breaks.** Box breathing with a moving square, rep counters, step
   cards, pose sequences, balance intervals, grip sets with rest, a walk
-  outside, eye rest, a water refill and a 30-minute lunch away from the desk. Every session starts and ends with your explicit
-  confirmation; a suggestion never counts on its own. Standing and walking
+  outside, eye rest, a water refill and a 30-minute lunch away from the desk. Steps, reps
+  and rests are paced, spoken and shown full screen. A session you start
+  counts when it ends, with Undo; a suggestion never counts on its own. Standing and walking
   share one moved-minutes bucket, so a session is never counted twice.
 - **Learns from you.** Exercises you keep turning down are suggested last, and
   breaks are spaced further apart in hours you usually skip as busy. Four weeks

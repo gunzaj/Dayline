@@ -1,8 +1,8 @@
 import DaylineCore
 import SwiftUI
 
-// The menu a break offers: the three things worth doing right now, each with
-// its score split into the four parts and two short facts on why. The
+// What a break offers: one suggestion, with two short facts on why. How it
+// was scored, and what lost to it, is one click away under Why This. The
 // overlay, the popover and Today all draw it from these pieces, so the three
 // never disagree.
 
@@ -58,118 +58,66 @@ struct ScoreLegend: View {
     }
 }
 
-/// One card of the menu.
-struct MenuCardView: View {
+/// "or Push-ups · 3 × 10 reps": other ways of doing the same activity.
+struct SuggestionAlternatives: View {
     var card: Scored
-    /// "Best fit", "Also good", "Option 4".
-    var rank: String
-    var isBest: Bool
-    /// A row for the popover and the status card; a tile for the overlay.
-    var compact: Bool
-    var start: () -> Void
-    /// Starts another way of doing the same activity.
-    var startOption: (Scored) -> Void = { _ in }
-    /// The key that starts this card on the overlay: "1", "2" or "3".
-    var key: String? = nil
+    var start: (Scored) -> Void
 
-    /// "or Push-ups · 3 × 10 reps": the other options that fit this moment.
-    @ViewBuilder
-    private var alternatives: some View {
+    var body: some View {
         ForEach(card.alternatives) { option in
-            Button("or \(option.activity.name) · \(option.activity.dose)") { startOption(option) }
+            Button("or \(option.activity.name) · \(option.activity.dose)") { start(option) }
                 .buttonStyle(LinkButtonStyle())
-                .font(.dlCaption)
                 .accessibilityLabel("Start \(option.activity.name) instead")
         }
     }
+}
 
-    /// The activity, when this card is one of several ways of doing it.
-    private var eyebrow: String {
-        card.activity.activityName == card.activity.name ? rank : "\(rank) · \(card.activity.activityName)"
-    }
+@MainActor
+final class SuggestionUI: ObservableObject {
+    @Published var explained = false
+}
+
+/// "Why This?" and what it opens: the score, its four parts, and the other
+/// ways of doing the same thing.
+struct SuggestionWhy: View {
+    var card: Scored
+    var start: (Scored) -> Void
+    // Not private: a private one with a default would hide the initializer
+    // from the other files.
+    @StateObject var ui = SuggestionUI()
 
     var body: some View {
-        Group {
-            if compact { row } else { tile }
-        }
-        .accessibilityElement(children: .contain)
-    }
-
-    private var header: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(eyebrow)
-                .font(.dlCaption.weight(.semibold))
-                .foregroundStyle(isBest ? DL.accentText : DL.muted)
-            Spacer(minLength: Space.xs)
-            Text("\(card.total) / 100")
-                .font(.dlCaption.monospacedDigit())
-                .foregroundStyle(DL.muted)
-        }
-    }
-
-    private var titles: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(card.activity.name)
-                .font(.dlHeadline)
-                .foregroundStyle(DL.ink)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(card.amountLine)
-                .font(.dlBody.weight(.semibold))
-                .foregroundStyle(DL.accentText)
-        }
-    }
-
-    private var why: some View {
-        Text(card.why)
-            .font(.dlCaption)
-            .foregroundStyle(DL.muted)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    @ViewBuilder
-    private var startLabel: some View {
-        if let key, !compact {
-            HStack(spacing: Space.xs) {
-                Text("Start")
-                Keycap(text: key, label: "Key \(key)")
-            }
-        } else {
-            Text("Start")
-        }
-    }
-
-    @ViewBuilder
-    private var startButton: some View {
-        if isBest {
-            Button(action: start) { startLabel }.buttonStyle(PrimaryButtonStyle())
-        } else {
-            Button(action: start) { startLabel }.buttonStyle(SecondaryButtonStyle())
-        }
-    }
-
-    private var tile: some View {
         VStack(alignment: .leading, spacing: Space.xs) {
-            header
-            titles
-            ScoreBar(card: card)
-            why
-            alternatives
-            Spacer(minLength: Space.xs)
-            startButton
-                .accessibilityLabel("Start \(card.activity.name)")
-                .accessibilityHint(key.map { "Or press \($0)" } ?? "")
+            Button(ui.explained ? "Hide Why" : "Why This?") { ui.explained.toggle() }
+                .buttonStyle(LinkButtonStyle())
+                .accessibilityValue(ui.explained ? "Shown" : "Hidden")
+            if ui.explained {
+                HStack(spacing: Space.xs) {
+                    ScoreBar(card: card)
+                    Text("\(card.total) / 100")
+                        .font(.dlCaption.monospacedDigit())
+                        .foregroundStyle(DL.muted)
+                        .fixedSize()
+                }
+                ScoreLegend()
+                SuggestionAlternatives(card: card, start: start)
+            }
         }
-        .padding(Space.sm)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).fill(Color.bgCard))
-        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
-            .strokeBorder(isBest ? Color.accentAction : Color.borderHairline, lineWidth: 1))
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
+}
 
-    private var row: some View {
+/// One activity of the in-call list, as a row.
+struct MenuCardView: View {
+    var card: Scored
+    var isBest: Bool
+    var start: () -> Void
+    /// Starts another way of doing the same activity.
+    var startOption: (Scored) -> Void = { _ in }
+
+    var body: some View {
         HStack(alignment: .center, spacing: Space.xs) {
             VStack(alignment: .leading, spacing: Space.xxs) {
-                header
                 HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
                     Text(card.activity.name)
                         .font(.dlBody.weight(.semibold))
@@ -178,10 +126,13 @@ struct MenuCardView: View {
                         .font(.dlCaption.weight(.semibold))
                         .foregroundStyle(DL.accentText)
                 }
-                ScoreBar(card: card, height: 6)
-                why
-                alternatives
+                Text(card.why)
+                    .font(.dlCaption)
+                    .foregroundStyle(DL.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                SuggestionAlternatives(card: card, start: startOption)
             }
+            Spacer(minLength: Space.xs)
             startButton
                 .fixedSize()
                 .accessibilityLabel("Start \(card.activity.name)")
@@ -190,36 +141,16 @@ struct MenuCardView: View {
         .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(Color.bgCard))
         .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
             .strokeBorder(isBest ? Color.accentAction : Color.borderHairline, lineWidth: 1))
-    }
-}
-
-/// The three cards showing now.
-struct BreakMenuCards: View {
-    @EnvironmentObject private var model: AppModel
-    var compact: Bool
-    /// The overlay closes after any start, even one the model refused.
-    var afterStart: () -> Void = {}
-
-    private func rank(_ index: Int) -> String {
-        if model.menuPage == 0 { return index == 0 ? "Best fit" : "Also good" }
-        return "Option \(model.menuPage * BreakMenu.pageSize + index + 1)"
+        .accessibilityElement(children: .contain)
     }
 
-    var body: some View {
-        let cards = model.menuCards
-        let layout = compact ? AnyLayout(VStackLayout(alignment: .leading, spacing: Space.xs))
-            : AnyLayout(HStackLayout(alignment: .top, spacing: Space.sm))
-        layout {
-            ForEach(Array(cards.enumerated()), id: \.element.id) { index, card in
-                MenuCardView(card: card, rank: rank(index),
-                             isBest: model.menuPage == 0 && index == 0, compact: compact,
-                             start: { model.startFromMenu(card); afterStart() },
-                             startOption: { model.startFromMenu($0); afterStart() },
-                             key: compact ? nil : "\(index + 1)")
-            }
+    @ViewBuilder
+    private var startButton: some View {
+        if isBest {
+            Button("Start", action: start).buttonStyle(PrimaryButtonStyle())
+        } else {
+            Button("Start", action: start).buttonStyle(SecondaryButtonStyle())
         }
-        // The tiles are as tall as the tallest one needs, not as the screen allows.
-        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -242,9 +173,8 @@ struct CallMenuCards: View {
                         .foregroundStyle(DL.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                ForEach(Array(menu.page(0).enumerated()), id: \.element.id) { index, card in
-                    MenuCardView(card: card, rank: index == 0 ? "Best fit" : "Also good",
-                                 isBest: index == 0, compact: true,
+                ForEach(Array(menu.callCards.enumerated()), id: \.element.id) { index, card in
+                    MenuCardView(card: card, isBest: index == 0,
                                  start: { model.startFromCallMenu(card) },
                                  startOption: { model.startFromCallMenu($0) })
                 }
@@ -253,7 +183,7 @@ struct CallMenuCards: View {
     }
 }
 
-/// − amount + on the log card: what I actually did, before it is logged.
+/// − amount + on the question card: what I actually did, before it is logged.
 struct LogAmountControl: View {
     @EnvironmentObject private var model: AppModel
     var pending: PendingConfirmation
@@ -292,7 +222,7 @@ final class MenuRestListUI: ObservableObject {
     @Published var expanded = false
 }
 
-/// Everything below the top three: what fits with the part holding it back,
+/// Everything that is not suggested: what fits with the part holding it back,
 /// then what a filter removed. It starts folded to one row, so it never
 /// pushes the rest of Today down the page.
 struct MenuRestList: View {
@@ -300,7 +230,7 @@ struct MenuRestList: View {
     @StateObject private var ui = MenuRestListUI()
 
     var body: some View {
-        let rest = model.menuRest
+        let rest = model.otherSuggestions
         if model.decision.menu != nil, !rest.isEmpty {
             DlCard {
                 VStack(alignment: .leading, spacing: Space.xs) {
@@ -315,7 +245,7 @@ struct MenuRestList: View {
         }
     }
 
-    /// "› Not in the Top Three Right Now (6) · Show Why". Opening it is
+    /// "› Not Suggested Right Now (6) · Show Why". Opening it is
     /// instant, like every other swap.
     private func disclosure(count: Int) -> some View {
         Button {
@@ -327,7 +257,7 @@ struct MenuRestList: View {
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(hovering ? DL.accentText : DL.faint)
                         .frame(width: 12)
-                    SectionHeader(text: "Not in the Top Three Right Now (\(count))")
+                    SectionHeader(text: "Not Suggested Right Now (\(count))")
                     Text("·").font(.dlBody).foregroundStyle(DL.faint)
                     Text(ui.expanded ? "Hide Why" : "Show Why")
                         .font(.dlBody.weight(.semibold))
@@ -336,7 +266,7 @@ struct MenuRestList: View {
             }
         }
         .buttonStyle(PressableIconStyle())
-        .accessibilityLabel("Not in the top three right now, \(count)")
+        .accessibilityLabel("Not suggested right now, \(count)")
         .accessibilityValue(ui.expanded ? "Shown" : "Hidden")
         .accessibilityHint(ui.expanded ? "Hides the list" : "Shows each one and what holds it back")
     }

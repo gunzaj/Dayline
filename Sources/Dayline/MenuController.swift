@@ -223,37 +223,24 @@ final class MenuController: NSObject, NSMenuDelegate {
             breakMenu.addItem(item("Don't Count", #selector(menuDiscardPending)))
             breakMenu.addItem(item("Decide Later", #selector(menuDeferPending)))
         } else {
-            // A due break lists its three cards. The first is the best fit,
-            // and what the shortcut starts.
-            let cards = decision.isDue ? model.menuCards : []
-            if cards.isEmpty {
-                let start = item("Start Break", #selector(menuBreak), enabled: dayIsRunning)
-                showHotkey(model.settings.breakHotkey, live: model.breakHotKeys.isRegistered, on: start)
-                breakMenu.addItem(start)
-            }
-            for (index, card) in cards.enumerated() {
-                let entry = item("Start \(card.activity.name) · \(card.activity.dose)",
-                                 #selector(menuStartCard(_:)), enabled: dayIsRunning)
-                entry.representedObject = card.id
-                if index == 0, model.menuPage == 0 {
-                    showHotkey(model.settings.breakHotkey, live: model.breakHotKeys.isRegistered, on: entry)
-                }
-                breakMenu.addItem(entry)
-            }
-            if !cards.isEmpty {
-                breakMenu.addItem(item("Show Three More", #selector(menuPickSomethingElse),
-                                       enabled: model.canShowMoreCards))
-                breakMenu.addItem(item("Not Now", #selector(menuNotNow)))
-            }
-            // Before the break is due, the heads-up's Snooze lives here too.
-            breakMenu.addItem(item("Snooze \(model.settings.snoozeMinutes) Minutes", #selector(menuSnooze),
+            // A due break offers one thing, the same one as everywhere else.
+            let suggestion = decision.isDue ? model.suggestion : nil
+            let start = item(suggestion.map { "Start \($0.activity.name) · \($0.activity.dose)" } ?? "Start Break",
+                             #selector(menuBreak), enabled: dayIsRunning)
+            showHotkey(model.settings.breakHotkey, live: model.breakHotKeys.isRegistered, on: start)
+            breakMenu.addItem(start)
+            breakMenu.addItem(item("Something Else", #selector(menuPickSomethingElse),
+                                   enabled: suggestion != nil && model.hasOtherSuggestions))
+            // Before the break is due, the heads-up's Later lives here too.
+            breakMenu.addItem(item("Later, in \(model.settings.snoozeMinutes) Min", #selector(menuSnooze),
                                    enabled: (decision.isDue || model.headsUp != nil) && decision.snoozesLeft > 0))
             // Lunch keeps its own skip, with "Ate at desk".
-            if cards.isEmpty {
+            if decision.isDue, suggestion == nil {
                 let skip = NSMenuItem(title: "Skip", action: nil, keyEquivalent: "")
                 skip.submenu = skipMenu()
-                skip.isEnabled = decision.isDue
                 breakMenu.addItem(skip)
+            } else {
+                breakMenu.addItem(item("Skip This Break", #selector(menuSkipDue), enabled: decision.isDue))
             }
             breakMenu.addItem(item("Meeting Ended", #selector(menuMeetingEnded),
                                    enabled: model.endableMeeting != nil))
@@ -454,13 +441,8 @@ final class MenuController: NSObject, NSMenuDelegate {
               let reason = SkipReason(rawValue: raw) else { return }
         model.skipBreak(reason: reason)
     }
-    @objc private func menuPickSomethingElse() { model.showThreeMore() }
-    @objc private func menuNotNow() { model.notNow() }
-    @objc private func menuStartCard(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String,
-              let card = model.decision.menu?.option(id) else { return }
-        model.startFromMenu(card)
-    }
+    @objc private func menuPickSomethingElse() { model.showSomethingElse() }
+    @objc private func menuSkipDue() { model.skipDueBreak() }
     @objc private func menuCheckIn() { model.openCheckIn() }
     @objc private func menuJournal() { model.openJournal() }
 

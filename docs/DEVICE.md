@@ -21,14 +21,15 @@ Swipe left and right between four pages:
 
 Some things take over the screen by themselves and hand it back when done:
 
-- **A break is due.** The best card of the menu only, with Start and Not now.
-  Not now asks again in 15 minutes. The other cards are on the Mac.
+- **A break is due.** The one suggestion, with Start and Not now. Not now
+  skips this break; the next one is a full interval away.
 - **A session is running.** The time left on a ring, with Pause, Done and
   +5 min.
 - **Box breathing.** The same square as on the Mac, in step with it: the dot
   runs along the top to breathe in, down the right to hold, along the bottom
   to breathe out and up the left to hold.
-- **The timer ran out.** Count it or Discard.
+- **A question is waiting.** Count it or Discard, for a call or for a session
+  that ended while Dayline was not running. Other sessions count by themselves.
 
 The screen dims after 30 seconds without a touch. It stays bright during a
 session and lights up when a break comes due.

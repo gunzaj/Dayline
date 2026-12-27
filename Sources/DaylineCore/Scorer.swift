@@ -91,7 +91,7 @@ public struct BreakOffer: Codable, Identifiable, Hashable, Sendable {
     public var dayKey: String
     /// Activity ids in the order they were shown.
     public var shown: [String]
-    /// The one that was started, or `nil` for "Not now".
+    /// The one that was started, or `nil` when the break was skipped.
     public var started: String?
 
     public init(id: String = IDGen.make("offer"), at: Date, dayKey: String, shown: [String],
@@ -148,9 +148,9 @@ public struct TakeRates: Equatable, Sendable {
         return min(1, Double(tally.starts) / Double(tally.shows))
     }
 
-    /// A start counts as a show for every card that was on screen. "Not now"
-    /// counts as a show without a start for the first card only: it says the
-    /// moment was wrong, and the first card is what it answered.
+    /// A start counts as a show for every suggestion I passed on the way to
+    /// it. A skipped break counts as a show without a start for the first
+    /// one only. "Later" records nothing: it is about the moment.
     public static func learn(offers: [BreakOffer], now: Date,
                              calendar: Calendar = .current) -> TakeRates {
         var rates = TakeRates()
@@ -427,7 +427,9 @@ public enum Scorer {
 /// Everything scored for one moment: what fits, best first, and what a
 /// filter removed.
 public struct BreakMenu: Equatable, Sendable {
-    public static let pageSize = 3
+    /// How many the in-call list shows. It never prompts, so it can offer a
+    /// few; a due break suggests one.
+    public static let callCount = 3
 
     public var moment: BreakMoment
     /// Everything that fits, best first.
@@ -437,24 +439,23 @@ public struct BreakMenu: Equatable, Sendable {
 
     public var best: Scored? { cards.first }
     public var isEmpty: Bool { cards.isEmpty }
-    public var pageCount: Int { max(1, (cards.count + Self.pageSize - 1) / Self.pageSize) }
-
-    /// Three cards. "Show three more" pages on and wraps around.
-    public func page(_ index: Int) -> [Scored] {
-        guard !cards.isEmpty else { return [] }
-        let start = (max(0, index) % pageCount) * Self.pageSize
-        return Array(cards[start..<min(cards.count, start + Self.pageSize)])
+    /// The suggestion after `index` presses of "Something Else". It wraps, so
+    /// the best fit comes round again.
+    public func suggestion(_ index: Int) -> Scored? {
+        cards.isEmpty ? nil : cards[max(0, index) % cards.count]
     }
 
-    /// Everything below the top three: what fits with the part holding it
-    /// back, then what a filter removed.
-    public var rest: [Scored] { Array(cards.dropFirst(Self.pageSize)) + out }
+    /// Everything but the best fit: what fits with the part holding it back,
+    /// then what a filter removed.
+    public var rest: [Scored] { Array(cards.dropFirst()) + out }
 
-    /// The ids shown up to and including a page, in order.
-    public func shown(through page: Int) -> [String] {
-        let pages = min(pageCount, max(0, page) + 1)
-        return cards.prefix(pages * Self.pageSize).map(\.id)
+    /// The ids shown after `index` presses of "Something Else", in order.
+    public func shown(through index: Int) -> [String] {
+        cards.prefix(max(0, index) + 1).map(\.id)
     }
+
+    /// The cards of the in-call list.
+    public var callCards: [Scored] { Array(cards.prefix(Self.callCount)) }
 
     /// A card or one of its alternatives, by the option's id.
     public func option(_ id: String) -> Scored? {

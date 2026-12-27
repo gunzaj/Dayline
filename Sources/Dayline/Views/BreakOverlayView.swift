@@ -45,21 +45,9 @@ struct BreakOverlayView: View {
         }
         .onAppear { ui.shown = true }
         .onExitCommand { model.dismissBreakPrompt() }
-        // Return starts the first card on the page that is showing, the
-        // same card a click on its Start would. 1, 2 and 3 start those cards.
+        // Return starts what is showing, as a click on Start would.
         .onKeyPress(.return) {
-            if showsMenu, let first = model.menuCards.first {
-                answer { model.startFromMenu(first) }
-            } else {
-                answer { model.startBreakNow() }
-            }
-            return .handled
-        }
-        .onKeyPress(characters: .decimalDigits) { press in
-            let cards = model.menuCards
-            guard showsMenu, let number = Int(String(press.characters.prefix(1))),
-                  (1...3).contains(number), cards.indices.contains(number - 1) else { return .ignored }
-            answer { model.startFromMenu(cards[number - 1]) }
+            answer { model.startSuggestion() }
             return .handled
         }
         .accessibilityAddTraits(.isModal)
@@ -74,21 +62,16 @@ struct BreakOverlayView: View {
         model.dismissBreakPrompt()
     }
 
-    /// Lunch keeps its own rule and its own card. Everything else is the menu.
-    private var showsMenu: Bool {
-        model.decision.kind != .lunch && !model.menuCards.isEmpty
-    }
-
     private var card: some View {
         VStack(spacing: Space.md) {
-            if showsMenu {
-                menuContent
+            if let suggestion = model.suggestion {
+                suggestionContent(suggestion)
             } else {
                 singleContent
             }
             VStack(spacing: Space.xxs) {
-                if model.decision.snoozesLeft == 0 {
-                    Text(showsMenu ? "No snoozes left. Start one, or not now." : "No snoozes left. Start or skip.")
+                if !model.canPostpone {
+                    Text("No snoozes left. Start or skip.")
                         .foregroundStyle(DL.warn)
                 }
                 Text("Escalation stops while camera, microphone or screen sharing is on.")
@@ -98,7 +81,7 @@ struct BreakOverlayView: View {
             .multilineTextAlignment(.center)
         }
         .padding(Space.xl)
-        .frame(maxWidth: showsMenu ? 820 : 480)
+        .frame(maxWidth: 480)
         .background(
             RoundedRectangle(cornerRadius: Radius.overlayCard, style: .continuous)
                 .fill(DL.panel)
@@ -131,55 +114,67 @@ struct BreakOverlayView: View {
         }
     }
 
-    /// The top three, each with its score, its two facts and a Start.
+    /// One thing to do. Start it, put it off, or see the next best.
     @ViewBuilder
-    private var menuContent: some View {
+    private func suggestionContent(_ card: Scored) -> some View {
+        symbol(card.activity.kind.symbol)
         VStack(spacing: Space.xxs) {
-            Text(model.menuPage == 0 ? "Your Break · Pick One" : "Three More")
+            Text(card.activity.name)
                 .font(.dlTitle)
                 .foregroundStyle(DL.ink)
-            Text(menuSummary)
+                .multilineTextAlignment(.center)
+            Text(card.amountLine)
+                .font(.dlHeadline)
+                .foregroundStyle(DL.accentText)
+            Text(reasons(card))
                 .font(.dlBody)
                 .foregroundStyle(DL.muted)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: 400)
         }
-        BreakMenuCards(compact: false, afterStart: { model.dismissBreakPrompt() })
-        HStack(spacing: Space.sm) {
-            Button("Not Now") { answer { model.notNow() } }
-                .buttonStyle(SecondaryButtonStyle())
-                .help("Asks again in 15 minutes")
-            Button("Snooze \(model.settings.snoozeMinutes) Minutes") { answer { model.snoozeBreak() } }
-                .buttonStyle(SecondaryButtonStyle())
-                .disabled(model.decision.snoozesLeft == 0)
-            if model.canShowMoreCards {
-                Button("Show Three More") { model.showThreeMore() }
-                    .buttonStyle(LinkButtonStyle())
+        HStack(spacing: Space.xs) {
+            Button { answer { model.startSuggestion() } } label: {
+                HStack(spacing: Space.xs) {
+                    Text("Start")
+                    Keycap(symbol: "return", label: "Return")
+                }
             }
-            Spacer(minLength: Space.sm)
-            ScoreLegend()
+            .buttonStyle(PrimaryButtonStyle())
+            Button(model.postponeLabel) { answer { model.postponeBreak() } }
+                .buttonStyle(SecondaryButtonStyle())
+            if model.hasOtherSuggestions {
+                Button("Something Else") { model.showSomethingElse() }
+                    .buttonStyle(SecondaryButtonStyle())
+            }
         }
+        .padding(.top, Space.xxs)
+        SuggestionWhy(card: card) { option in answer { model.startFromMenu(option) } }
+            // A new suggestion starts folded.
+            .id(card.id)
     }
 
-    /// "75 min seated. Free until 11:00." The timing, without the best
-    /// card's own facts: each card carries its own.
-    private var menuSummary: String {
-        var parts: [String] = []
+    /// The card's two facts, then the timing.
+    private func reasons(_ card: Scored) -> String {
+        var parts = [Self.sentence(card.why)]
         if model.decision.seatedMinutes > 0 { parts.append("\(model.decision.seatedMinutes) min seated.") }
         if let end = model.decision.gapEnd { parts.append("Free until \(Fmt.time.string(from: end)).") }
-        parts.append(model.menuPage == 0 ? "Return starts the best fit." : "Return starts the first option.")
         return parts.joined(separator: " ")
     }
 
-    @ViewBuilder
-    private var singleContent: some View {
+    private func symbol(_ name: String) -> some View {
         ZStack {
             Circle().fill(DL.accentSoft).frame(width: 62, height: 62)
-            Image(systemName: model.decision.kind?.symbol ?? "figure.walk")
+            Image(systemName: name)
                 .font(.system(size: 26, weight: .medium))
                 .foregroundStyle(DL.accentText)
                 .symbolBounceOnAppear()
         }
+    }
+
+    @ViewBuilder
+    private var singleContent: some View {
+        symbol(model.decision.kind?.symbol ?? "figure.walk")
         VStack(spacing: Space.xxs) {
             Text(model.decision.exercise?.name ?? "Time to Move")
                 .font(.dlTitle)
@@ -200,9 +195,10 @@ struct BreakOverlayView: View {
                 }
             }
             .buttonStyle(PrimaryButtonStyle())
-            Button("Snooze \(model.settings.snoozeMinutes) Minutes") { answer { model.snoozeBreak() } }
-                .buttonStyle(SecondaryButtonStyle())
-                .disabled(model.decision.snoozesLeft == 0)
+            if model.canPostpone {
+                Button(model.postponeLabel) { answer { model.postponeBreak() } }
+                    .buttonStyle(SecondaryButtonStyle())
+            }
             Menu {
                 ForEach(model.decision.kind == .lunch
                         ? SkipReason.offered + [.ateAtDesk]

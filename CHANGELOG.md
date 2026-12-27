@@ -1,5 +1,44 @@
 # Changelog
 
+## 1.3.0 — 2026-12-27
+
+### It notices when you leave
+
+- Being away from the Mac restarts the sitting timer: 5 minutes locked or
+  asleep, or 10 minutes without touching it.
+- Back at the desk, a card asks whether the time counts. Around midday it asks
+  whether it was lunch. "I Was Here" puts the timer back if you were reading.
+- No break is prompted while you are away.
+
+### One suggestion
+
+- A due break shows one thing to do, not three. Something Else shows the next
+  best. The score and its parts are behind Why This.
+- Snooze and Not Now are one button: Later while you have snoozes left, then
+  Skip This Break. Skipping no longer marks the hour as busy, and the next
+  break is a full interval away.
+
+### Sessions count by themselves
+
+- A session you started counts when it ends. A card stays for half an hour
+  where you can change the amount or undo it.
+- Calls, time away and sessions that ended while Dayline was closed still ask.
+
+### Hands-free breaks
+
+- Steps, sets, reps and rests run by themselves. A voice says each step,
+  counts the reps and calls the rests.
+- Guided sessions fill the main screen, large enough to read from the mat.
+  Space pauses, the right arrow skips ahead, M mutes the voice and Esc goes
+  back to the window. Both are off during calls, and each has a switch in
+  Settings › General.
+
+### Fixed
+
+- The Breathing Sound switch had no effect.
+- A set of reps finished in under a minute counted for nothing.
+- Generic sets said "per hand".
+
 ## 1.2.4 — 2026-12-22
 
 ### A desk display

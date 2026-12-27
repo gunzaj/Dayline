@@ -38,8 +38,17 @@ extension SettingsView {
                 Text("System follows macOS, including its automatic switch at sunset.")
             }
             .pickerStyle(.segmented)
+        }
+
+        Section("Guided Sessions") {
+            FormSwitch(title: "Voice",
+                       subtitle: "Says each step, counts the reps and calls the rests. Never during a call.",
+                       isOn: bind(\.voiceCues))
+            FormSwitch(title: "Full screen",
+                       subtitle: "Steps, reps and breathing fill the main screen, so you can read them from the mat.",
+                       isOn: bind(\.fullScreenSessions))
             FormSwitch(title: "Breathing sound",
-                       subtitle: "A soft tone at each phase of box breathing.",
+                       subtitle: "A soft tone at each phase of box breathing, when the voice is off.",
                        isOn: bind(\.breathingSound))
         }
 

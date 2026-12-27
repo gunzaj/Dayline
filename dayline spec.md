@@ -24,7 +24,7 @@ The day runs as one loop: plan in the morning, nudge through the day, reflect at
 1. **Day starts.** The day starts when you say so. After five minutes of activity, from two hours before your work hours, Dayline asks "Has your workday started?" and a yes starts the day from when the activity began. Start day works at any time.
 2. **Morning plan.** The app reads today's calendar and last night's sleep, HRV and Body Battery. It sets today's targets and drafts a break plan, a protected lunch window and the calls to take standing. A quick check-in asks for mood and energy.
 3. **Through the day.** The break engine re-plans every few minutes. When a break is due and you are free, it escalates from menu bar hint to notification to full-screen overlay.
-4. **Breaks.** Each break opens a guided session. You confirm the start when you begin and the end when you finish; only that window counts.
+4. **Breaks.** Each break opens a guided session. You start it, and it counts when it ends. You can change or undo it.
 5. **Calls.** Before a call that matches a standing rule, the app suggests the standing desk or walking pad. The suggestion stays available during the call, but it does not interrupt. Start late and only the remaining time is credited.
 6. **Lunch.** The app protects a 30+ minute meeting-free window around midday and confirms you were away from the Mac.
 7. **Free notes.** A global hotkey opens a journal entry at any time.
@@ -89,30 +89,31 @@ Every break is fully guided: an on-screen session with an animation or timer, op
 
 ## Escalation and confirmation
 
-A due break gets louder in three steps until you act. A session is never counted from the plan alone: the start is your action and the end needs your confirmation.
+A due break gets louder in three steps until you act. A session is never counted from the plan alone: you start it, and it counts when it ends.
 
 **Escalation (defaults, editable)**
 
 | Step | After | What you see |
 | --- | --- | --- |
 | 1. Hint | Break due | Menu-bar icon changes colour, break name shown on hover |
-| 2. Notification | +5 min | macOS notification with Start, Snooze 10 min, Skip |
-| 3. Overlay | +10 min | Full-screen overlay on all displays: Start, Snooze, Skip with reason |
+| 2. Notification | +5 min | macOS notification with Start, Later, Skip |
+| 3. Overlay | +10 min | Full-screen overlay on all displays: one suggestion with Start, Later or Skip, Something Else |
 
 - **Meetings pause escalation.** If a call starts, the break waits until the call ends.
 - **Camera, microphone or screen sharing in use** also pauses it, so an overlay never lands in a call that is not on the calendar, including audio-only huddles and dictation. Apps that keep the microphone open all day go on an ignore list. After 90 min of open microphone with no calendar event, escalation stops at the notification instead of pausing.
 - **Focus mode (1 h or 2 h).** One click in the menu bar caps escalation at the notification, with no overlay. It ends on its own, and the time still counts towards the longest seated stretch.
 - **Snooze limit.** Up to 2 snoozes per break, then only Start or Skip.
-- **Skip asks why** (busy, not feeling it, already moved). Reasons feed the summaries.
+- **Skip asks nothing.** The next break is a full interval away. Only a skipped lunch asks why.
+- **Being away restarts the timer.** Back at the Mac, the app asks whether the time counts.
 
-**Two confirmations**
+**What counts**
 
 - **Start.** Nothing runs until you press Start, Start standing, or a notification action. A suggestion sits in the menu bar and the plan without counting.
-- **End.** When the timer ends, the app asks whether the session really ended. “Count it” credits the actual start-to-end window; “Don’t count” discards it. Pressing Done, “I’m sitting down” or “I’m back” is itself the end confirmation.
+- **End.** The session counts when the timer ends or you press Done, “I’m sitting down” or “I’m back”. For half an hour you can change the amount or undo it. Calls, time away and sessions that ended while the app was closed still ask first.
 
 A standing call started late is capped at the end of the call. A 45-minute block started at 08:15 can credit 08:15–08:45 at most. The planned block is never credited in place of that window.
 
-Idle time and Garmin steps can inform the break engine, but they cannot silently turn a suggestion into standing minutes. Closing the session window ends it with no credit.
+Idle time and Garmin steps can inform the break engine, but they cannot silently turn a suggestion into standing minutes. Closing the session window keeps the timer running.
 
 ## Calendar and standing-call rules
 
@@ -135,7 +136,7 @@ Rules decide which calls get a standing or walking-pad suggestion 2 minutes befo
 | Include | Recurring events | Only recurring meetings |
 | Exclude | Title contains | “workshop”, “design review” |
 
-Each include rule chooses standing desk, walking pad, or either. A matching call counts towards the standing target only after you start it and confirm the end; the calendar event alone never counts.
+Each include rule chooses standing desk, walking pad, or either. A matching call counts towards the standing target only after you start it or say you did; the calendar event alone never counts.
 
 ## Garmin integration
 
@@ -295,7 +296,7 @@ The app lives in the menu bar and has a desktop window with the overview, today'
 | Screen | Opens from | Shows |
 | --- | --- | --- |
 | Menu-bar popover | Click the icon | Next break and countdown, today's progress rings (standing, breaks, lunch), Garmin stress and Body Battery, Start break now, New journal entry, Start/End day, Focus mode (1 h / 2 h), Off today |
-| Break overlay | Escalation step 3 | Break name, why now (e.g. “58 min seated, stress rising”), Start, Snooze, Skip |
+| Break overlay | Escalation step 3 | Break name, why now (e.g. “58 min seated, stress rising”), Start, Later or Skip, Something Else |
 | Guided session | Start on any prompt | Animation or timer for the exercise, Done, Skip |
 | Check-in | Morning plan, some breaks | Mood grid, optional words and drivers, one-liner field |
 | Journal | Hotkey, popover | Entry editor, past entries with their context |
@@ -306,7 +307,7 @@ The app lives in the menu bar and has a desktop window with the overview, today'
 **Settings tabs**
 
 - **Schedule:** work hours per weekday, auto-detect on/off, wind-down time (default 17:15), days off.
-- **Breaks:** targets, intervals, escalation timings, snooze limit, Focus mode lengths, microphone ignore list. Session confirmation is fixed: start and end are always yours.
+- **Breaks:** targets, intervals, escalation timings, snooze limit, Focus mode lengths, microphone ignore list. Counting is fixed: only what you start, or say yes to, is counted.
 - **Equipment:** add, remove, disable items and their exercises.
 - **Calendar:** which calendars count, long-block thresholds, standing-call rules.
 - **Garmin:** sign in, sign out, sync status, stress thresholds.

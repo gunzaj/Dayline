@@ -153,6 +153,11 @@ struct BreakSession: Identifiable {
     var isLunch: Bool
     var pausedAt: Date?
     var pausedSeconds: TimeInterval = 0
+    /// The steps or sets this session walks through by itself. nil for
+    /// breathing, standing, walking and lunch.
+    var script: SessionScript?
+    /// Reps in sets I skipped. The script passes them, the log must not.
+    var skippedReps = 0
 
     var effectiveEnd: Date { endsAt.addingTimeInterval(pausedSeconds) }
     var isPaused: Bool { pausedAt != nil }
@@ -173,6 +178,23 @@ struct BreakSession: Identifiable {
     }
 
     var secondsRemaining: Int { secondsRemaining(at: Date()) }
+
+    /// Seconds of the session that have run, without the pauses.
+    func activeSeconds(at now: Date) -> TimeInterval {
+        max(0, now.timeIntervalSince(startedAt) - totalPausedSeconds(at: now))
+    }
+
+    /// Where the guidance stands. A script is read from its end, so skipping
+    /// a step is only an earlier end, and a pause or a relaunch keeps the
+    /// place without anything else to remember.
+    func guideSeconds(at now: Date) -> TimeInterval {
+        guard let script else { return activeSeconds(at: now) }
+        return script.total - endTime(at: now).timeIntervalSince(now)
+    }
+
+    func repsLogged(at now: Date) -> Int {
+        max(0, (script?.repsLogged(at: guideSeconds(at: now)) ?? 0) - skippedReps)
+    }
     /// The planned length of the block. Pauses move the wall-clock end but do
     /// not make the activity longer; extending the timer does.
     var minutes: Int { max(1, Int((endsAt.timeIntervalSince(startedAt) / 60).rounded())) }
@@ -245,6 +267,52 @@ struct PendingConfirmation: Identifiable {
     }
 
     /// One tap of − or + on the log card.
+    var amountStep: Int { activity?.measure == .reps ? 5 : 1 }
+}
+
+/// "Welcome back. 12 min away." The timer has already restarted; the answer
+/// decides whether the time counts, or puts the timer back.
+struct AwayQuestion: Equatable {
+    var absence: Absence
+    var credit: AwayPolicy.Credit
+    /// What "Count It" adds.
+    var minutes: Int
+    /// The seated timer as it was, for "I Was Here".
+    var clock: SeatedClock
+}
+
+/// A session that was just counted. It stays on the status card for a while,
+/// so the amount can be changed or the whole thing undone.
+struct CountedSession: Identifiable, Equatable {
+    var id: String { eventID }
+    var eventID: String
+    var title: String
+    var activity: Activity?
+    var minutes: Int
+    /// Reps in all, or minutes. nil for lunch, which is only minutes.
+    var amount: Int?
+    var countedAt: Date
+    var endedAt: Date?
+    /// The seated timer before it was counted, for Undo.
+    var clock: SeatedClock?
+
+    static let shownSeconds: TimeInterval = 30 * 60
+
+    /// "30 reps", "8 min".
+    var amountText: String {
+        if let activity, let amount { return activity.amountText(amount) }
+        return "\(minutes) min"
+    }
+
+    /// Only said when it was not simply a full session.
+    var creditText: String? {
+        guard let activity, let amount else { return nil }
+        let credit = activity.credit(for: amount)
+        guard abs(credit - 1) > 0.001 else { return nil }
+        return "Counts as \(Fmt.sessions(credit)) of a session."
+    }
+
+    /// One tap of − or +.
     var amountStep: Int { activity?.measure == .reps ? 5 : 1 }
 }
 

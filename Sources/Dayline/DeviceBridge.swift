@@ -398,9 +398,9 @@ extension AppModel {
         case .ended:
             status.title = "Day closed"
         case .due:
-            // The top card only: its name, its session and the first of
+            // The suggestion: its name, its session and the first of
             // its two facts. Lunch keeps its own line.
-            if decision.kind != .lunch, let best = decision.menu?.best, best.id == decision.exercise?.id {
+            if let best = suggestion {
                 status.title = best.activity.name
                 let fact = best.why.components(separatedBy: " · ").first ?? best.why
                 status.detail = "\(best.activity.dose.replacingOccurrences(of: "×", with: "x")). \(fact)."
@@ -456,8 +456,8 @@ extension AppModel {
         case .snooze:
             snoozeUpcomingBreak()
         case .skip:
-            // "Not now" on the display. Lunch is skipped as before.
-            if decision.kind == .lunch { skipBreak(reason: .busy) } else { notNow() }
+            // "Not now" on the display lets the break go, lunch included.
+            skipDueBreak()
         case .pause:
             pauseSession()
         case .resume:

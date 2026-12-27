@@ -75,12 +75,13 @@ final class AppModel: ObservableObject {
     @Published private(set) var proposalEquipmentID: String?
     @Published private(set) var proposalBusy = false
     @Published private(set) var proposalError: String?
-    /// Which three cards of the menu are showing. "Show three more" pages on.
-    /// What the rep counter of the running session stands at. Not published:
-    /// the session view writes it on every tap.
-    var countedReps = 0
-    @Published private(set) var menuPage = 0
-    private var menuPageDue: Date?
+    /// How often I pressed "Something Else" for the break that is due.
+    @Published private(set) var suggestionIndex = 0
+    private var suggestionDue: Date?
+    /// "Welcome back": time away that is waiting for an answer.
+    @Published var awayQuestion: AwayQuestion?
+    /// The session that was counted last, while it can still be changed.
+    @Published private(set) var countedSession: CountedSession?
     @Published var summaryTab: SummaryTab = .day
     /// The pane Settings shows. Remembered between launches, so reopening
     /// Settings comes back to the last one used.
@@ -157,7 +158,16 @@ final class AppModel: ObservableObject {
     private var lastMorningCheckInDay: String?
     private var activityStreak = ActivityStreak()
     private var dayStartSnoozedUntil: Date?
-    private var lastAwayCreditAt: Date?
+    private var awayTracker = AwayTracker()
+    private let coach = SessionCoach()
+    private var coachSessionID: String?
+    private var coachedUntil: TimeInterval = -1
+    private var coachTotal: TimeInterval?
+    private var coachCues: [SessionCue] = []
+    /// Whether the session has the whole screen. The app shell owns the window.
+    @Published private(set) var stageShowing = false
+    private var stageCloseTask: Task<Void, Never>?
+    var onStageChanged: ((Bool) -> Void)?
     private var lastWeeklyInsightAttemptAt: Date?
     /// Bumped whenever state is replaced, so a plan that started against the
     /// old file cannot write into the new one.
@@ -246,7 +256,10 @@ final class AppModel: ObservableObject {
         }
         notifications.onSkip = { [weak self] due in
             guard let self, self.breakActionStillApplies(due) else { return }
-            self.skipBreak(reason: .busy)
+            self.skipDueBreak()
+        }
+        notifications.onUndoSession = { [weak self] eventID in
+            self?.uncountSession(eventID: eventID)
         }
         notifications.onOpenReflection = { [weak self] in
             self?.openReflection()
@@ -634,6 +647,7 @@ final class AppModel: ObservableObject {
         checkTimeZone()
         rolloverDayIfNeeded(previous: previous)
         checkDayStartQuestion(rawDelta: rawDelta)
+        noticeAbsence()
         if idleMonitor.isLockedOrAsleep || rawDelta > Tuning.sleepGapSeconds {
             resetSeatedClock()
         } else {
@@ -746,7 +760,8 @@ final class AppModel: ObservableObject {
         lastPromptedDue = nil
         lastOverlayDue = nil
         lastStandingNoticeEventID = nil
-        lastAwayCreditAt = nil
+        awayQuestion = nil
+        countedSession = nil
         lastLunchReminderDay = nil
         windDownPrompt = false
         lunchReminder = false
@@ -835,34 +850,94 @@ final class AppModel: ObservableObject {
             return
         }
         let idle = idleMonitor.idleSeconds()
-        if idle < Tuning.idleResetSeconds {
-            lastAwayCreditAt = nil
-            seatedRemainder += delta
-            let minutes = Int(seatedRemainder / 60)
-            guard minutes > 0 else {
-                if day.seatedSince == nil {
-                    day.seatedSince = now
-                    updateDayIfChanged(day)
-                }
-                return
+        // Time without input is not sitting. What it was instead is settled
+        // when I am back, in `noticeAbsence`.
+        guard idle < Tuning.idleResetSeconds else { return }
+        seatedRemainder += delta
+        let minutes = Int(seatedRemainder / 60)
+        guard minutes > 0 else {
+            if day.seatedSince == nil {
+                day.seatedSince = now
+                updateDayIfChanged(day)
             }
-            seatedRemainder -= Double(minutes * 60)
-            day.seatedMinutes += minutes
-            if day.seatedSince == nil { day.seatedSince = now }
-            day.longestSeatedMinutes = max(day.longestSeatedMinutes, day.seatedMinutes)
-            updateDayIfChanged(day)
-        } else if idle > 10 * 60 {
-            // Away from the Mac: the time counts as moving, once per absence,
-            // and never as seated. This lands in the same bucket as standing.
-            guard lastAwayCreditAt.map({ now.timeIntervalSince($0) > 20 * 60 }) ?? true else { return }
-            lastAwayCreditAt = now
-            seatedRemainder = 0
-            let away = min(5, max(1, Int(idle / 60)))
-            day.seatedSince = now
-            day.idleStandingMinutes = (day.idleStandingMinutes ?? 0) + away
-            day.standingMinutes += away
-            updateDayIfChanged(day)
+            return
         }
+        seatedRemainder -= Double(minutes * 60)
+        day.seatedMinutes += minutes
+        if day.seatedSince == nil { day.seatedSince = now }
+        day.longestSeatedMinutes = max(day.longestSeatedMinutes, day.seatedMinutes)
+        updateDayIfChanged(day)
+    }
+
+    // MARK: Coming back
+
+    /// Being away is a break from the chair, whatever it was for, so the
+    /// timer restarts. Whether it counts is my call: away is not always moving.
+    private func noticeAbsence() {
+        if let question = awayQuestion,
+           now.timeIntervalSince(question.absence.end) > AwayPolicy.questionSeconds {
+            awayQuestion = nil
+        }
+        if let counted = countedSession,
+           now.timeIntervalSince(counted.countedAt) > CountedSession.shownSeconds {
+            countedSession = nil
+        }
+        guard let absence = awayTracker.sample(now: now, idleSeconds: idleMonitor.idleSeconds(),
+                                               lockedOrAsleep: idleMonitor.isLockedOrAsleep,
+                                               inCall: media.callDetected) else { return }
+        // A session that is still running, or one waiting for its answer,
+        // already covers the time.
+        guard session == nil, pendingConfirmation == nil, var day = today else { return }
+        let outcome = AwayPolicy.outcome(absence, day: day, breaks: state.breaks(on: day.dayKey),
+                                         meetings: (todayPlan?.events ?? []).filter(Meetings.isMeetingCandidate)
+                                             .map { TimeRange(start: $0.start, end: $0.end) },
+                                         settings: state.settings)
+        guard outcome != .ignore else { return }
+        let before = day.seatedClock
+        day.restartSeatedClock(at: now, nextBreakIn: nextBreakInterval())
+        seatedRemainder = 0
+        updateDay(day)
+        dismissOverlay()
+        notifications.clearNotifications(prefix: "break-")
+        lastPromptedDue = nil
+        lastOverlayDue = nil
+        if case .ask(let credit, let minutes) = outcome {
+            awayQuestion = AwayQuestion(absence: absence, credit: credit, minutes: minutes, clock: before)
+        }
+    }
+
+    /// "Count It": the time away goes into the day like any other session.
+    func countAway() {
+        guard let question = awayQuestion else { return }
+        awayQuestion = nil
+        let event = AwayPolicy.event(question.absence, credit: question.credit,
+                                     minutes: question.minutes, dayKey: DayKey.make(question.absence.start))
+        state.breaks.append(event)
+        if question.credit == .lunch { lunchReminder = false }
+        activitiesChanged(on: event.dayKey)
+        showCounted(event, clock: nil)
+    }
+
+    /// "Don't Count": the timer has restarted, and that is all.
+    func dismissAway() {
+        awayQuestion = nil
+    }
+
+    /// "I Was Here": reading, or on the phone at the desk. The timer goes on
+    /// from where it was, with the time in between as sitting.
+    func wasNotAway() {
+        guard let question = awayQuestion else { return }
+        awayQuestion = nil
+        guard var day = today, day.dayKey == DayKey.make(question.absence.start) else { return }
+        // A break handled since then has its own say about the timer.
+        guard day.lastBreakEnd == question.clock.lastBreakEnd else { return }
+        let sinceBack = day.seatedMinutes
+        day.seatedClock = question.clock
+        day.seatedMinutes += question.absence.minutes + sinceBack
+        day.longestSeatedMinutes = max(day.longestSeatedMinutes, day.seatedMinutes)
+        updateDay(day)
+        save()
+        recomputeDecision()
     }
 
     private func refreshMedia() {
@@ -971,7 +1046,7 @@ final class AppModel: ObservableObject {
                 onDecisionChanged?()
             }
             if transition.outcome == .timeUp {
-                finishSessionTimeUp()
+                finishSession(byHand: false)
             }
         } else if sessionSecondsRemaining != 0 {
             sessionSecondsRemaining = 0
@@ -984,6 +1059,11 @@ final class AppModel: ObservableObject {
     /// Nap could stretch that further on a background window.
     private func updateSessionTicker() {
         let running = session != nil && session?.pausedAt == nil
+        if running {
+            coach.start { [weak self] in self?.coachTick() }
+        } else {
+            coach.stop()
+        }
         if running {
             guard sessionTicker == nil else { return }
             sessionClock.tick()
@@ -1035,10 +1115,10 @@ final class AppModel: ObservableObject {
             inputs.boost = forecast.boost
             next = decide(inputs)
         }
-        // A new break starts on the first three cards.
-        if next.dueAt != menuPageDue {
-            menuPageDue = next.dueAt
-            if menuPage != 0 { menuPage = 0 }
+        // A new break starts from the best fit.
+        if next.dueAt != suggestionDue {
+            suggestionDue = next.dueAt
+            if suggestionIndex != 0 { suggestionIndex = 0 }
         }
         applyBreakAdvice(to: &next, plan: plan)
         if let suggestion = next.suggestedStandingCall {
@@ -1095,7 +1175,8 @@ final class AppModel: ObservableObject {
     }
 
     private func escalateIfNeeded() {
-        guard decision.isDue else { return }
+        // Nobody is there to see it, and leaving is the break.
+        guard decision.isDue, !awayTracker.isAway else { return }
         guard decision.dueAt != lastPromptedDue else {
             if decision.step == .overlay, lastOverlayDue != decision.dueAt {
                 lastOverlayDue = decision.dueAt
@@ -1336,6 +1417,11 @@ extension AppModel {
     }
 
     func startBreakNow() {
+        // What starts is what is showing, also after "Something Else".
+        if decision.isDue, suggestionIndex > 0, let suggestion {
+            startFromMenu(suggestion)
+            return
+        }
         guard let exercise = decision.exercise ?? ExerciseLibrary.available(settings: state.settings).first else {
             toast = "No break available right now."
             return
@@ -1346,7 +1432,7 @@ extension AppModel {
         }
         // What was on screen, and what was started from it.
         if let menu = decision.menu, decision.kind != .lunch {
-            state.recordOffer(shown: menu.shown(through: menuPage), started: exercise.id, at: now)
+            state.recordOffer(shown: orderedMenu(menu).shown(through: suggestionIndex), started: exercise.id, at: now)
         }
         startBreak(exercise: exercise, kind: exercise.kind, plannedAt: decision.dueAt ?? now,
                    minutes: nil, meetingTitle: nil, planItemID: decision.planItemID)
@@ -1354,20 +1440,21 @@ extension AppModel {
 
     // MARK: The menu
 
-    /// The three cards showing now: the menu's page, with an answer from the
-    /// model, when there is one, put first.
-    var menuCards: [Scored] {
-        guard let menu = decision.menu, decision.kind != .lunch else { return [] }
-        return orderedMenu(menu).page(menuPage)
+    /// The one thing to do now: the best fit, with an answer from the model
+    /// put first when there is one, or what "Something Else" moved on to.
+    var suggestion: Scored? {
+        guard let menu = decision.menu, decision.kind != .lunch else { return nil }
+        return orderedMenu(menu).suggestion(suggestionIndex)
     }
 
-    /// Everything under the top three, with what holds each one back.
-    var menuRest: [Scored] {
+    /// Everything that is not suggested, with what holds each one back.
+    var otherSuggestions: [Scored] {
         guard let menu = decision.menu, decision.kind != .lunch else { return [] }
-        return orderedMenu(menu).rest
+        let shown = suggestion?.id
+        return (orderedMenu(menu).cards + menu.out).filter { $0.id != shown }
     }
 
-    var canShowMoreCards: Bool { (decision.menu?.cards.count ?? 0) > BreakMenu.pageSize }
+    var hasOtherSuggestions: Bool { (decision.menu?.cards.count ?? 0) > 1 }
 
     private func orderedMenu(_ menu: BreakMenu) -> BreakMenu {
         guard let advised = breakAdvice?.exercise.id, decision.exercise?.id == advised,
@@ -1377,10 +1464,10 @@ extension AppModel {
         return ordered
     }
 
-    /// "Show three more" pages through everything that fits.
-    func showThreeMore() {
-        guard let menu = decision.menu, canShowMoreCards else { return }
-        menuPage = (menuPage + 1) % menu.pageCount
+    /// "Something Else": the next best that fits, and round again.
+    func showSomethingElse() {
+        guard let menu = decision.menu, hasOtherSuggestions else { return }
+        suggestionIndex = (suggestionIndex + 1) % menu.cards.count
     }
 
     /// Starts one card. The break moment records what was shown and what I
@@ -1390,14 +1477,32 @@ extension AppModel {
             startActivity(id: card.id, minutes: card.minutes)
             return
         }
-        state.recordOffer(shown: orderedMenu(menu).shown(through: menuPage), started: card.id, at: now)
+        state.recordOffer(shown: orderedMenu(menu).shown(through: suggestionIndex), started: card.id, at: now)
         startBreak(exercise: card.activity.exercise, kind: card.activity.kind,
                    plannedAt: decision.dueAt ?? now, minutes: card.minutes, meetingTitle: nil)
     }
 
-    /// "Not now": asks again in a quarter of an hour. It counts as a show
-    /// without a start for the first card only.
-    func notNow() {
+    /// Starts what is showing, by its button or by Return.
+    func startSuggestion() {
+        if let suggestion { startFromMenu(suggestion) } else { startBreakNow() }
+    }
+
+    /// The second button of a due break: later while there are snoozes left,
+    /// then skip. One button, so there is never a choice between two ways of
+    /// putting it off.
+    var canPostpone: Bool { decision.snoozesLeft > 0 }
+
+    var postponeLabel: String {
+        canPostpone ? "Later, in \(state.settings.snoozeMinutes) Min" : "Skip This Break"
+    }
+
+    func postponeBreak() {
+        if canPostpone { snoozeBreak() } else { skipDueBreak() }
+    }
+
+    /// Lets this break go. The next one is a full interval away, the activity
+    /// can come up again, and the hour is not marked as a busy one.
+    func skipDueBreak() {
         guard decision.isDue else {
             notifications.clearNotifications(prefix: "break-")
             return
@@ -1405,8 +1510,8 @@ extension AppModel {
         if let menu = decision.menu, decision.kind != .lunch {
             state.recordOffer(shown: orderedMenu(menu).shown(through: 0), started: nil, at: now)
         }
-        skipBreak(reason: .busy, retryMinutes: 15)
-        toast = "Not now. Asking again in 15 min."
+        let next = nextBreakInterval()
+        skipBreak(reason: .passed, retryMinutes: next, message: "Skipped. Next break in \(next) min.")
     }
 
     // MARK: In a call
@@ -1422,7 +1527,7 @@ extension AppModel {
     func startFromCallMenu(_ card: Scored) {
         guard let menu = decision.callMenu, let event = decision.waitingForMeeting,
               menu.option(card.id) != nil else { return }
-        state.recordOffer(shown: menu.shown(through: 0), started: card.id, at: now)
+        state.recordOffer(shown: menu.callCards.map(\.id), started: card.id, at: now)
         let moving = card.activity.resolvedPosture != .other
         let left = TimeRange.minutesBetween(now, event.end)
         startBreak(exercise: card.activity.exercise, kind: card.activity.kind, plannedAt: now,
@@ -1511,15 +1616,20 @@ extension AppModel {
         // measures from the real clock, so a stale start opened box breathing
         // up to ten seconds into its first cycle.
         let start = Date()
-        let endsAt = SessionTiming.end(start: start, requestedMinutes: requested, hardEnd: endAt)
+        var endsAt = SessionTiming.end(start: start, requestedMinutes: requested, hardEnd: endAt)
         guard endsAt.timeIntervalSince(start) >= 60 else {
             toast = "Not enough time left for this block."
             return
         }
+        // Steps fill the session. Reps take as long as they take, so the
+        // session ends with the last one.
+        let script = SessionScript.make(for: exercise, seconds: endsAt.timeIntervalSince(start),
+                                        limit: endAt?.timeIntervalSince(start))
+        if let script { endsAt = start.addingTimeInterval(script.total) }
         // The timer can be shorter than the requested block when a standing
         // call is started late. Only the confirmed window can be credited.
-        let length = SessionTiming.confirmedMinutes(startedAt: start, endedAt: endsAt,
-                                                    plannedMinutes: requested)
+        let length = max(1, SessionTiming.confirmedMinutes(startedAt: start, endedAt: endsAt,
+                                                           plannedMinutes: requested))
         let event = BreakEvent(dayKey: DayKey.make(start), exerciseID: exercise.id, kind: kind,
                                plannedAt: plannedAt,
                                escalationStep: decision.step.rawValue,
@@ -1542,23 +1652,31 @@ extension AppModel {
         session = BreakSession(id: event.id, eventID: event.id, exercise: exercise, kind: kind,
                                startedAt: start, endsAt: endsAt,
                                plannedAt: plannedAt, meetingTitle: meetingTitle,
-                               isLunch: kind == .lunch)
+                               isLunch: kind == .lunch, script: script)
+        awayQuestion = nil
+        countedSession = nil
         syncLiveSession()
         sessionSecondsRemaining = max(0, Int(endsAt.timeIntervalSince(start).rounded()))
         lastPromptedDue = nil
         lastOverlayDue = nil
         SoundPlayer.breakStart(enabled: state.settings.sounds)
-        if state.settings.compactSessions,
+        notifications.clearNotifications(prefix: "counted-")
+        // Guided steps need a screen. Everything else done standing, walking
+        // or away from the Mac keeps to the menu bar.
+        if state.settings.compactSessions, script == nil || isInCall,
            kind.isAwayFromMac || (state.settings.activity(exercise.id)?.resolvedPosture ?? .other) != .other {
+            // The last session's count may still be up there.
+            if stageShowing { closeStage() }
             toast = "\(exercise.displayTitle) started · \(length) min. The menu bar shows the countdown."
         } else {
-            requestWindow?(.session)
+            if canUseStage { showStage() } else { requestWindow?(.session) }
         }
+        updateSessionTicker()
         recomputeDecision()
     }
 
     func openSessionWindow() {
-        if session == nil, pendingConfirmation == nil { return }
+        if session == nil, pendingConfirmation == nil, countedSession == nil { return }
         requestWindow?(.session)
     }
 
@@ -2123,7 +2241,7 @@ extension AppModel {
     }
 
     func skipBreak(reason: SkipReason, plannedAt: Date? = nil, kind: BreakKind? = nil,
-                   retryMinutes: Int? = nil) {
+                   retryMinutes: Int? = nil, message: String? = nil) {
         // A skip of "whatever is current" only makes sense while a break is
         // due. Lunch at the desk is an explicit choice that stands on its own.
         if plannedAt == nil, kind != .lunch, !decision.isDue {
@@ -2170,7 +2288,7 @@ extension AppModel {
         save()
         lastPromptedDue = nil
         lastOverlayDue = nil
-        toast = "Skipped. \(reason.label.lowercased()) noted."
+        toast = message ?? "Skipped. \(reason.label.lowercased()) noted."
         recomputeDecision()
     }
 
@@ -2186,51 +2304,151 @@ extension AppModel {
                    minutes: state.settings.lunchTargetMinutes, meetingTitle: nil)
     }
 
-    /// The timer ending is not an end. The user confirms the end, and only then
-    /// does the confirmed window reach the statistics.
-    func finishSessionTimeUp(endedByHand: Bool = false) {
+    /// The end of a session, by the timer or by hand. I started it, so it
+    /// counts at once; the counted card can change the amount or undo it.
+    func finishSession(byHand: Bool) {
         guard let active = session else { return }
+        let moment = byHand ? Date() : max(now, active.effectiveEnd)
+        // Ending while paused must not credit the current pause either.
+        let paused = active.totalPausedSeconds(at: moment)
+        let endedAt = min(moment, active.endsAt.addingTimeInterval(paused))
+        // Half a second of grace: a session that ran to its end is whole,
+        // whatever the clock's last digit says.
+        var minutes = SessionTiming.confirmedMinutes(startedAt: active.startedAt,
+                                                     endedAt: endedAt.addingTimeInterval(0.5),
+                                                     plannedMinutes: active.minutes,
+                                                     pausedSeconds: paused)
+        var amount: Int?
+        if let activity = state.settings.activity(active.exercise.id), activity.measure == .reps {
+            let reps = active.script == nil ? activity.fullAmount : active.repsLogged(at: endedAt)
+            amount = reps
+            // Ten squats take under a minute and are still a session.
+            if reps > 0 { minutes = max(1, minutes) }
+        }
+        guard minutes > 0, amount != 0 else {
+            // Started and ended at once: there is nothing to count.
+            abandonSession(reason: .unconfirmed)
+            return
+        }
+        let before = state.breaks.first { $0.id == active.eventID }
+            .flatMap { state.day($0.dayKey)?.seatedClock }
+        let onStage = stageShowing
+        let speaks = canSpeak
         session = nil
         syncLiveSession()
         sessionSecondsRemaining = 0
-        SoundPlayer.breakEnd(enabled: state.settings.sounds)
-        let endedAt = min(now, active.effectiveEnd)
-        let minutes = SessionTiming.confirmedMinutes(startedAt: active.startedAt,
-                                                     endedAt: endedAt,
-                                                     pausedSeconds: active.pausedSeconds)
+        updateSessionTicker()
+        completeBreak(eventID: active.eventID, outcome: .done, verifiedBy: byHand ? .confirm : .auto,
+                      minutes: minutes, kind: active.kind, endedAt: endedAt,
+                      pausedSeconds: paused, amount: amount)
+        if let event = state.breaks.first(where: { $0.id == active.eventID }) {
+            showCounted(event, clock: before)
+        }
+        if speaks, let counted = countedSession {
+            coach.say(amount == nil ? "Done." : "Done. \(counted.amountText).")
+        } else {
+            SoundPlayer.breakEnd(enabled: state.settings.sounds)
+        }
+        notifications.clearSessionNotifications()
+        if byHand, amount == nil {
+            closeSessionWindow()
+        } else if onStage {
+            closeStageSoon()
+        } else if !byHand, let counted = countedSession {
+            notifications.postSessionCounted(title: "\(counted.title) finished",
+                                             body: "\(counted.amountText) counted.",
+                                             eventID: counted.eventID)
+        }
+        recomputeDecision()
+    }
+
+    private func showCounted(_ event: BreakEvent, clock: SeatedClock?) {
+        countedSession = CountedSession(eventID: event.id, title: event.displayTitle,
+                                        activity: state.settings.activity(event.exerciseID),
+                                        minutes: event.minutes, amount: event.amount,
+                                        countedAt: Date(), endedAt: event.endedAt, clock: clock)
+    }
+
+    /// − and + on the counted card.
+    func adjustCounted(by steps: Int) {
+        guard var counted = countedSession, let activity = counted.activity,
+              let amount = counted.amount else { return }
+        let most = Int((Double(activity.fullAmount) * Activity.maxCredit).rounded(.up))
+        let next = max(1, min(max(most, amount), amount + steps * counted.amountStep))
+        guard next != amount else { return }
+        updateActivity(id: counted.eventID) { event in
+            if activity.measure == .reps { event.amount = next } else { event.minutes = next }
+        }
+        counted.amount = next
+        if activity.measure == .minutes { counted.minutes = next }
+        countedSession = counted
+        if stageShowing { closeStageSoon() }
+    }
+
+    /// Undo on the counted card, or Don't Count on its notification. The
+    /// timer goes back to where it was, with a quarter of an hour to breathe.
+    func uncountSession(eventID: String? = nil) {
+        guard let id = eventID ?? countedSession?.eventID,
+              let index = state.breaks.firstIndex(where: { $0.id == id }),
+              state.breaks[index].outcome == .done else { return }
+        let counted = countedSession?.eventID == id ? countedSession : nil
+        let event = state.breaks[index]
+        if event.isManual {
+            // Time away was never a session. There is nothing to keep.
+            state.breaks.remove(at: index)
+        } else {
+            state.breaks[index].outcome = .skipped
+            state.breaks[index].skipReason = .unconfirmed
+            state.breaks[index].verifiedBy = nil
+            state.breaks[index].minutes = 0
+            state.breaks[index].amount = nil
+            state.breaks[index].credit = nil
+        }
+        if counted != nil { countedSession = nil }
+        if event.dayKey == todayKey(), var day = today, let clock = counted?.clock,
+           day.lastBreakEnd == counted?.endedAt {
+            day.seatedClock = clock
+            day.clearSnooze()
+            day.nextBreakDue = max(clock.nextBreakDue ?? now, now.adding(minutes: 15))
+            updateDay(day)
+        }
+        notifications.clearNotifications(prefix: "counted-")
+        activitiesChanged(on: event.dayKey)
+        closeSessionWindow()
+        toast = "\(event.displayTitle) not counted."
+    }
+
+    func dismissCounted() {
+        countedSession = nil
+        closeSessionWindow()
+    }
+
+    /// A session whose end Dayline was not running to see. Whether it went on
+    /// to the end is not something it can know, so it asks.
+    private func askAboutEnd(of active: BreakSession) {
+        session = nil
+        syncLiveSession()
+        sessionSecondsRemaining = 0
+        let endedAt = active.effectiveEnd
+        let minutes = max(1, SessionTiming.confirmedMinutes(startedAt: active.startedAt, endedAt: endedAt,
+                                                            pausedSeconds: active.pausedSeconds))
         if let idx = state.breaks.firstIndex(where: { $0.id == active.eventID }) {
             state.breaks[idx].endedAt = endedAt
             state.breaks[idx].minutes = minutes
             state.breaks[idx].needsConfirmation = true
             state.breaks[idx].pausedSeconds = active.pausedSeconds
         }
-        let log = logStart(exerciseID: active.exercise.id, minutes: minutes)
-        pendingConfirmation = PendingConfirmation(eventID: active.eventID, kind: active.kind,
-                                                  title: active.exercise.displayTitle,
-                                                  startedAt: active.startedAt, endedAt: endedAt,
-                                                  minutes: minutes,
-                                                  prompt: endPrompt(kind: active.kind, at: endedAt),
-                                                  activity: log?.activity, amount: log?.amount)
-        confirmationsDeferredUntil = nil
-        save()
-        // Ended by hand, the log card is already in front of me.
-        if !endedByHand {
-            notifications.postSessionConfirmation(
-                title: "\(active.exercise.displayTitle) finished",
-                body: "\(minutes) min. Confirm to count it, or discard it.",
-                eventID: active.eventID
-            )
-        }
-        recomputeDecision()
+        dirty = true
+        restorePendingConfirmation()
     }
 
-    /// The amount a finished session starts from in the log: the minutes
-    /// it ran, or for reps the counter's count, else the planned session.
+    /// The amount a session waiting for its answer starts from: the minutes
+    /// it ran, or the planned reps.
     private func logStart(exerciseID: String, minutes: Int) -> (activity: Activity, amount: Int)? {
         guard let activity = state.settings.activity(exerciseID) else { return nil }
         switch activity.measure {
         case .minutes: return (activity, max(1, minutes))
-        case .reps: return (activity, countedReps > 0 ? countedReps : activity.fullAmount)
+        case .reps: return (activity, activity.fullAmount)
         }
     }
 
@@ -2243,47 +2461,34 @@ extension AppModel {
         pendingConfirmation = pending
     }
 
-    /// Clicking Done or "I'm sitting down" is the end confirmation. It ends the
-    /// session early and counts the confirmed window so far. A session
-    /// measured in reps stops at the log card first, so the amount can be
-    /// changed before it is logged.
+    /// Done, or "I'm sitting down": counts the time or the reps so far.
     func endSession() {
-        guard let active = session else { return }
-        if state.settings.activity(active.exercise.id)?.measure == .reps {
-            finishSessionTimeUp(endedByHand: true)
-            return
-        }
-        // Ending while paused must not credit the current pause either.
-        let paused = active.totalPausedSeconds(at: now)
-        let endedAt = min(now, active.endsAt.addingTimeInterval(paused))
-        let planned = max(1, Int((active.endsAt.timeIntervalSince(active.startedAt) / 60).rounded()))
-        let minutes = SessionTiming.confirmedMinutes(startedAt: active.startedAt,
-                                                      endedAt: endedAt,
-                                                      plannedMinutes: planned,
-                                                      pausedSeconds: paused)
-        session = nil
+        finishSession(byHand: true)
+    }
+
+    /// Moves on to the next step, set or rest. Reps not done are not logged.
+    func skipStep() {
+        guard var active = session, let script = active.script else { return }
+        let elapsed = active.guideSeconds(at: Date())
+        guard let moment = script.moment(at: elapsed) else { return }
+        if moment.segment.logsReps { active.skippedReps += moment.segment.reps - moment.reps }
+        active.endsAt = active.endsAt.addingTimeInterval(-max(0, moment.segment.end - max(0, elapsed)))
+        session = active
         syncLiveSession()
-        sessionSecondsRemaining = 0
-        SoundPlayer.breakEnd(enabled: state.settings.sounds)
-        completeBreak(eventID: active.eventID, outcome: .done, verifiedBy: .confirm,
-                      minutes: minutes, kind: active.kind, endedAt: endedAt,
-                      pausedSeconds: paused)
-        toast = "\(active.exercise.displayTitle) · \(minutes) min counted."
-        countedReps = 0
-        notifications.clearSessionNotifications()
-        closeSessionWindow()
-        recomputeDecision()
+        dirty = true
+        updateSession()
     }
 
     /// A deliberate no-credit end, distinct from ending early and counting.
-    func abandonSession() {
+    func abandonSession(reason: SkipReason = .notFeelingIt) {
         guard let active = session else { return }
         session = nil
         syncLiveSession()
         sessionSecondsRemaining = 0
         pendingConfirmation = nil
+        updateSessionTicker()
         resolveBreak(eventID: active.eventID, outcome: .skipped, verifiedBy: nil,
-                     minutes: 0, kind: active.kind, skipReason: .notFeelingIt,
+                     minutes: 0, kind: active.kind, skipReason: reason,
                      endedAt: now)
         // Snapshot the resolved event, not the `.planned` one, so undo restores
         // an activity that can actually be confirmed.
@@ -2323,7 +2528,9 @@ extension AppModel {
         notifications.clearStandingNotification(eventID: meeting.id)
         if endsSession {
             endSession()
-            if let message = toast { toast = "Meeting ended. " + message }
+            if let counted = countedSession {
+                toast = "Meeting ended. \(counted.title) · \(counted.amountText) counted."
+            }
         } else {
             toast = "Meeting ended. \(max(0, TimeRange.minutesBetween(now, meeting.end))) min given back."
         }
@@ -2363,6 +2570,10 @@ extension AppModel {
     /// "+5 min" moves the end and keeps the same session.
     func extendSession(minutes: Int = 5) {
         guard let active = session else { return }
+        guard active.script == nil else {
+            toast = "This one ends by itself, with the last step."
+            return
+        }
         let transition = SessionReducer.reduce(active.snapshot, .extend(minutes: minutes), now: now)
         guard transition.outcome == .extended, let endsAt = transition.snapshot.endsAt else { return }
         var extended = active
@@ -2384,7 +2595,6 @@ extension AppModel {
         }
         pendingConfirmation = nil
         confirmationsDeferredUntil = nil
-        countedReps = 0
         if done {
             completeBreak(eventID: pending.eventID, outcome: .done, verifiedBy: .confirm,
                           minutes: pending.minutes, kind: pending.kind,
@@ -2912,7 +3122,94 @@ extension AppModel {
 // MARK: - Session window plumbing
 
 extension AppModel {
+    /// Steps, reps and breathing are done away from the keyboard, so they
+    /// take the whole screen. Never in a call or while the screen is shared.
+    private var canUseStage: Bool {
+        guard state.settings.fullScreenSessions, let active = session, !isInCall,
+              !DisplayMirroring.isActive else { return false }
+        switch active.exercise.guidance {
+        case .breathingSquare, .intervalTimer: return true
+        default: return active.script != nil
+        }
+    }
+
+    /// The voice, unless someone else would hear it.
+    var canSpeak: Bool {
+        state.settings.sounds && state.settings.voiceCues && !isInCall
+    }
+
+    private var isInCall: Bool {
+        if media.isBlocking || media.callDetected || session?.meetingTitle != nil { return true }
+        return todayPlan?.currentMeeting(at: now).map(Meetings.isMeetingCandidate) ?? false
+    }
+
+    /// The tone at each corner of the breathing square, when no voice says it.
+    var breathTones: Bool {
+        state.settings.sounds && state.settings.breathingSound && !canSpeak
+    }
+
+    func toggleVoice() {
+        updateSettings { $0.voiceCues.toggle() }
+        if !state.settings.voiceCues { coach.quiet() }
+    }
+
+    func showStage() {
+        stageCloseTask?.cancel()
+        guard !stageShowing else { return }
+        stageShowing = true
+        onStageChanged?(true)
+    }
+
+    func closeStage() {
+        stageCloseTask?.cancel()
+        stageShowing = false
+        onStageChanged?(false)
+    }
+
+    /// Esc. A running session goes on in its window.
+    func leaveStage() {
+        closeStage()
+        if session != nil { requestWindow?(.session) }
+    }
+
+    /// Nobody has to walk back to the Mac to close it.
+    private func closeStageSoon() {
+        stageCloseTask?.cancel()
+        stageCloseTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 10_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.closeStage()
+        }
+    }
+
+    /// Says or ticks what has come due since the last look.
+    private func coachTick() {
+        guard let active = session, active.pausedAt == nil else { return }
+        let elapsed = active.guideSeconds(at: Date())
+        let total = active.endsAt.timeIntervalSince(active.startedAt)
+        if coachSessionID != active.id {
+            coachSessionID = active.id
+            // A session picked up again after a relaunch goes on from here.
+            coachedUntil = elapsed > 3 ? elapsed : -1
+            coachTotal = nil
+        }
+        if coachTotal != total {
+            coachTotal = total
+            coachCues = SessionCue.cues(for: active.exercise, script: active.script, total: total)
+        }
+        let due = SessionCue.due(coachCues, after: coachedUntil, upTo: elapsed)
+        coachedUntil = max(coachedUntil, elapsed)
+        guard !due.isEmpty else { return }
+        let words = due.compactMap(\.say)
+        if canSpeak, !words.isEmpty {
+            coach.say(words.joined(separator: " "))
+        } else if !isInCall, due.contains(where: \.tick) {
+            SoundPlayer.tick(enabled: state.settings.sounds)
+        }
+    }
+
     func closeSessionWindow() {
+        if stageShowing { closeStage() }
         NSApp.windows.first { $0.identifier?.rawValue == "dayline.session" }?.close()
     }
 
@@ -4093,8 +4390,7 @@ extension AppModel {
     /// exercise, appears at once. The model's answer replaces it when it lands.
     func pickSomethingElse() {
         // The menu already holds the alternatives.
-        breakAdvice = nil
-        showThreeMore()
+        showSomethingElse()
     }
 
     private func cachedAdvice(gap: TimeRange) -> BreakPlanItem? {
@@ -4514,7 +4810,13 @@ extension AppModel {
                                startedAt: live.startedAt, endsAt: live.endsAt,
                                plannedAt: live.plannedAt, meetingTitle: live.meetingTitle,
                                isLunch: live.isLunch, pausedAt: live.pausedAt,
-                               pausedSeconds: live.pausedSeconds)
+                               pausedSeconds: live.pausedSeconds,
+                               script: SessionScript.make(for: exercise,
+                                                          seconds: live.endsAt.timeIntervalSince(live.startedAt)))
+        if let active = session, !active.isPaused, active.effectiveEnd <= Date() {
+            askAboutEnd(of: active)
+            return
+        }
         sessionSecondsRemaining = session?.secondsRemaining(at: now) ?? 0
         updateSessionTicker()
     }

@@ -64,7 +64,7 @@ windows tracked by route, so a second click focuses the existing one.
 The break overlay is one borderless window per `NSScreen`, at `.screenSaver`
 level with `canJoinAllSpaces` and `fullScreenAuxiliary`, so it lands over full
 screens and on every Space. The overlay itself stays click-through-free because
-its only job is Start, Snooze or Skip.
+its only job is Start, Later or Skip, or Something Else.
 
 ## Time model
 
@@ -90,7 +90,11 @@ current time; `DaylineChecks` exercises it without a UI. Decisions are ordered:
 5. Focus mode: notification only.
 6. Otherwise: notification after `escalationNotificationAfter` minutes late,
    overlay after `escalationOverlayAfter`.
-7. Snoozes are capped; after the cap the only choices are start or skip.
+7. Snoozes are capped; after the cap the only choices are start or skip. They
+   are one button, "Later" and then "Skip This Break", never two side by side.
+   A skip gives no reason (`SkipReason.passed`), so it teaches nothing about
+   the hour or the activity. The next break is a full interval away.
+8. While I am away nothing escalates. See "Coming back".
 
 Lunch is protected: no break is booked over the lunch gap, and the lunch break
 gets its own timer. A long meeting or a long back-to-back run schedules a break
@@ -108,12 +112,19 @@ papered over with a permission request the app does not otherwise need.
 
 ## Confirmation
 
-Every session has two explicit edges. Clicking Start (or Start standing, or a
-notification action) records the start. When the timer runs out, the app asks
-for the end; nothing is credited until that confirmation. Clicking Done,
-"I'm sitting down" or "I'm back" is itself the end confirmation. "Decide later"
-keeps the session in a confirmation inbox that survives relaunch and midnight,
-so a prompt is never silently lost.
+What I start counts when it ends, by the timer or by Done, "I'm sitting down"
+or "I'm back". Changed in 1.3: a second question after every session was the
+most frequent prompt in the app, and the answer was nearly always yes. The
+counted card stays for half an hour with the amount and Undo, and Undo puts
+the seated timer back.
+
+Three things still ask, because I did not start them or Dayline did not see
+them end: a call taken standing or walking, time away from the Mac, and a
+session that ran out while Dayline was not running. "Decide later" keeps such a
+question in an inbox that survives relaunch and midnight.
+
+Reps are what the script reached, less any set I skipped ahead of. A session
+ended before anything was done counts as nothing.
 
 `SessionReducer` is a pure state machine (`start`, `pause`, `resume`, `extend`,
 `tick`, `finish`, `confirm`, `discard`) with no UI or clock dependency.
@@ -126,12 +137,44 @@ it while the timer keeps running.
 Suggested blocks are not sessions. A standing call keeps its suggestion while
 the call is running, but starting it late caps the timer at the end of the
 block. A 45-minute block started at 08:15 can only credit 08:15–08:45. Planned
-minutes are never used in place of the confirmed window, and closing the
-session window ends it with no credit.
+minutes are never used in place of the time that ran.
 
 This replaces the old auto/honor verification setting. Idle time and steps can
 still inform the break engine, but they cannot silently turn a suggestion into
 standing minutes.
+
+## Coming back
+
+Being away from the Mac ends the sitting, whatever it was for, so it always
+restarts the seated timer. Whether it counts is a question, because away is
+not always moving.
+
+- Away means locked or asleep for 5 minutes, or 10 minutes without input. The
+  second is longer because reading looks the same. A call is never away.
+- Counted time is half moving, capped at 30 minutes. In the lunch window, 15
+  minutes or more asks about lunch instead and counts in full.
+- Nothing is asked when a meeting covers most of the time or when a session I
+  started does. "I Was Here" puts the timer back, with the time as sitting.
+- The question leaves after 10 minutes. No answer means not counted.
+- This replaces the silent credit of up to 5 minutes per absence.
+
+`AwayTracker` and `AwayPolicy` are pure and checked in `DaylineChecks`.
+
+## Guided sessions
+
+`SessionScript` turns an activity into a timeline: get ready, then each step,
+set and rest. The screen and the voice read the same one, so they cannot
+disagree, and nothing needs a tap.
+
+- The timing is read from the step's own words: "20 s each side" is two
+  twenty-second steps. Steps are then stretched or repeated to fill the
+  session. Reps take 3 seconds each and grips 2, and a reps session ends with
+  its last rep, not on the minute.
+- The position is worked out from the time left, so pausing, skipping ahead
+  and a relaunch need no state of their own.
+- Voice and full screen are both on by default and both stay off in a call or
+  a meeting. The stage also stays off while a display is mirrored.
+- The voice is the system one, on this Mac. Nothing is sent anywhere.
 
 ## Meeting load
 
