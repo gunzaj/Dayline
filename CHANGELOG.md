@@ -6,7 +6,7 @@
 
 - Time away from the Mac starts the break timer over: 5 minutes locked or
   asleep, or 10 minutes untouched outside a call. No more full-screen prompt
-  right after coffee. It counts nothing toward your goals.
+  right after coffee. The restart itself counts nothing toward your goals.
 - A break overlay you close comes back after the next interval. One that a call
   took down comes back after the call. It used to stay silent until you acted.
 - Lunch sends a notification once your sitting timer runs out in the lunch
@@ -16,7 +16,7 @@
   break comes after half the usual time.
 - No prompts or sounds while you are away.
 
-## 1.2.4 — 2026-12-18
+## 1.2.4 — 2026-12-22
 
 ### A desk display
 
@@ -128,6 +128,7 @@
 - On Today, the list of what is not in the top three starts folded to one row, with Show Why to open it. A score bar's parts sit 1 pt apart, and its tooltip gives each part's points.
 - The coach can bold the one time or number that matters most in a reply, its turns carry a sparkles badge, and an empty conversation offers three starters that send with one tap.
 - Ask Your Own Question in Summaries offers three starter questions about the chosen range, such as "When do I skip breaks?".
+- Box breathing and other break sessions start when you click, not up to ten seconds earlier. The breathing square no longer opens partway into its first cycle.
 
 ### Symbols that answer back
 
