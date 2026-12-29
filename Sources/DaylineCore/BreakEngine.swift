@@ -455,7 +455,7 @@ public enum BreakEngine {
         // Lunch: within the protected window, not taken yet. The engine and
         // the goal use the same threshold; a lower target must not make lunch
         // impossible to finish.
-        let lunchDone = day.lunchMinutes >= settings.lunchTargetMinutes
+        let lunchDone = day.lunchMinutes >= settings.lunchTargetMinutes || day.lunchAwayAt != nil
         // A late lunch (22:00–01:00) belongs to the previous day's window for
         // its post-midnight tail; resolving only today's would miss it.
         let todayLunch = settings.lunchWindowStart.window(to: settings.lunchWindowEnd,
@@ -498,7 +498,15 @@ public enum BreakEngine {
             dueAt.map { candidate < $0 } ?? true
         }
         if lunchDue {
-            dueAt = now
+            // Lunch is offered quietly as soon as it fits. It gets louder only
+            // once the sitting timer has run out too, counted from when lunch
+            // became possible: a deadline that passed during the morning's
+            // calls must not open the window with a full-screen prompt. Not
+            // Now and a snooze move that timer, so they hold lunch back too.
+            // It stops at the notification, below.
+            let window = todayLunch.contains(now) ? todayLunch : yesterdayLunch
+            let opened = max(window.start, gap?.start ?? window.start)
+            dueAt = day.nextBreakDue.map { min(now, max($0, opened)) } ?? now
             reason = .lunchWindow
         }
         if let longBlockDue {
@@ -622,6 +630,8 @@ public enum BreakEngine {
         }
 
         var capped = false
+        // Lunch waits for me to be hungry, so it never takes over the screen.
+        if lunchDue, step > .notification { step = .notification }
         if let focus = day.focusUntil, focus > now {
             if step > .notification { step = .notification; capped = true }
         }

@@ -507,6 +507,7 @@ public enum AIPrompt {
         if let lunch = plan.lunchWindow {
             let taken = (state.day(key)?.lunchMinutes ?? 0) >= settings.lunchTargetMinutes
                 || (state.day(key)?.lunchSkipped ?? false)
+                || state.day(key)?.lunchAwayAt != nil
             lines.append("Lunch window \(Fmt.time24.string(from: lunch.start))-\(Fmt.time24.string(from: lunch.end)), "
                          + (taken ? "already handled." : "not taken yet."))
         }

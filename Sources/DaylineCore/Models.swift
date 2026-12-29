@@ -861,6 +861,9 @@ public struct WorkDay: Codable, Identifiable, Hashable, Sendable {
     public var meetingMinutes: Int
     public var longestBackToBackMinutes: Int
     public var lunchSkipped: Bool
+    /// When I left for a break long enough to be lunch. It stops the lunch
+    /// prompt and credits nothing: minutes still come from a logged lunch.
+    public var lunchAwayAt: Date?
 
     // Break engine runtime, persisted so a restart does not reset the day.
     public var nextBreakDue: Date?
@@ -904,6 +907,7 @@ public struct WorkDay: Codable, Identifiable, Hashable, Sendable {
         self.meetingMinutes = 0
         self.longestBackToBackMinutes = 0
         self.lunchSkipped = false
+        self.lunchAwayAt = nil
         self.nextBreakDue = nil
         self.escalationStep = 0
         self.snoozeCount = 0
@@ -942,6 +946,7 @@ public struct WorkDay: Codable, Identifiable, Hashable, Sendable {
         meetingMinutes = (try? c.decode(Int.self, forKey: .meetingMinutes)) ?? 0
         longestBackToBackMinutes = (try? c.decode(Int.self, forKey: .longestBackToBackMinutes)) ?? 0
         lunchSkipped = (try? c.decode(Bool.self, forKey: .lunchSkipped)) ?? false
+        lunchAwayAt = try? c.decode(Date.self, forKey: .lunchAwayAt)
         nextBreakDue = try? c.decode(Date.self, forKey: .nextBreakDue)
         escalationStep = (try? c.decode(Int.self, forKey: .escalationStep)) ?? 0
         snoozeCount = (try? c.decode(Int.self, forKey: .snoozeCount)) ?? 0

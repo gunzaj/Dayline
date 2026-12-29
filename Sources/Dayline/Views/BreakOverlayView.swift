@@ -124,8 +124,8 @@ struct BreakOverlayView: View {
                 }
                 .buttonStyle(PressableIconStyle())
                 .foregroundStyle(DL.muted)
-                .help("Hide until the next escalation (it will not snooze)")
-                .accessibilityLabel("Hide until the next escalation")
+                .help("Hide for now. It comes back after the next interval")
+                .accessibilityLabel("Hide for now")
             }
             .padding(Space.xs)
         }

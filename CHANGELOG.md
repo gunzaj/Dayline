@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### A break timer that notices you left
+
+- Time away from the Mac starts the break timer over: 5 minutes locked or
+  asleep, or 10 minutes untouched outside a call. No more full-screen prompt
+  right after coffee. The restart itself counts nothing toward your goals.
+- A break overlay you close comes back after the next interval. One that a call
+  took down comes back after the call. It used to stay silent until you acted.
+- Lunch sends a notification once your sitting timer runs out in the lunch
+  window. 25 minutes away in that window stops the lunch prompt; log the lunch
+  to count it.
+- Box breathing, grips and eye rest no longer reset the sitting clock. The next
+  break comes after half the usual time.
+- No prompts or sounds while you are away.
+
 ## 1.2.4 — 2026-12-22
 
 ### A desk display

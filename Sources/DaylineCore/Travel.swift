@@ -83,6 +83,7 @@ public enum Travel {
             existing.seatedSince = from.end == nil ? from.seatedSince : existing.seatedSince
             existing.longestSeatedMinutes = max(existing.longestSeatedMinutes, from.longestSeatedMinutes)
             existing.idleStandingMinutes = (existing.idleStandingMinutes ?? 0) + (from.idleStandingMinutes ?? 0)
+            existing.lunchAwayAt = existing.lunchAwayAt ?? from.lunchAwayAt
             existing.nextBreakDue = from.nextBreakDue ?? existing.nextBreakDue
             existing.lastBreakKind = from.lastBreakKind ?? existing.lastBreakKind
             existing.lastBreakEnd = [existing.lastBreakEnd, from.lastBreakEnd].compactMap { $0 }.max()
