@@ -92,6 +92,23 @@ current time; `DaylineChecks` exercises it without a UI. Decisions are ordered:
    overlay after `escalationOverlayAfter`.
 7. Snoozes are capped; after the cap the only choices are start or skip.
 
+Time away from the Mac starts a fresh interval (`AwayTracker`,
+`WorkDay.returned`). Locked or asleep takes 5 minutes, unlocked and untouched
+takes 10, since that may be reading. Listening to a call is never away. A
+meeting in a room restarts the interval, because I walked there and back, but it
+is not lunch and does not answer a long block of calls. Being away credits
+nothing, so the confirmation rule below still holds.
+
+A due break shows one notification and one overlay (`BreakPrompts`). An overlay
+closed without an answer returns after a whole interval, and one taken down by a
+call returns after it. Nothing is shown while I am away. Breathing, grips and
+eye rest are done in the chair: they answer the prompt and buy half an interval,
+and the sitting clock keeps running.
+
+Lunch is offered as a hint when its window opens and as a notification once the
+sitting timer has run out too. It never goes full screen, because when I eat is
+not something to be interrupted about.
+
 Lunch is protected: no break is booked over the lunch gap, and the lunch break
 gets its own timer. A long meeting or a long back-to-back run schedules a break
 in the next free gap. Standing-call rules match on title, length, attendee count

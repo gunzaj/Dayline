@@ -5737,6 +5737,196 @@ do {
     try? FileManager.default.removeItem(at: backupDir)
 }
 
+// MARK: - Break clock
+
+do {
+    let key = "2026-11-27"
+    let settings = AppSettings()
+    func t(_ h: Int, _ m: Int = 0) -> Date { at(key, h, m) }
+    func span(_ a: Date, _ b: Date) -> TimeRange { TimeRange(start: a, end: b) }
+
+    /// Feeds the tracker a sample a minute and returns what came back.
+    /// `input` says whether someone is at the keyboard that minute.
+    func track(from start: Date, to end: Date, locked: (Date) -> Bool = { _ in false },
+               onCall: (Date) -> Bool = { _ in false }, session: (Date) -> Bool = { _ in false },
+               asleep: (Date) -> Bool = { _ in false }, input: (Date) -> Bool) -> [TimeRange] {
+        var tracker = AwayTracker()
+        var found: [TimeRange] = []
+        var moment = start, lastInput = start
+        while moment <= end {
+            if input(moment) { lastInput = moment }
+            if !asleep(moment),
+               let absence = tracker.sample(now: moment, idleSeconds: moment.timeIntervalSince(lastInput),
+                                            locked: locked(moment), onCall: onCall(moment),
+                                            sessionRunning: session(moment)) {
+                found.append(absence)
+            }
+            moment = moment.adding(minutes: 1)
+        }
+        return found
+    }
+    let coffee: (Date) -> Bool = { $0 >= t(9, 40) && $0 < t(9, 55) }
+
+    equal(track(from: t(9), to: t(11), locked: coffee) { !coffee($0) },
+          [span(t(9, 39), t(9, 55))], "a locked Mac is one absence, from the last input to the first")
+    equal(track(from: t(9), to: t(11)) { !coffee($0) },
+          [span(t(9, 39), t(9, 55))], "so is an unlocked one nobody touches")
+    equal(track(from: t(9), to: t(11), asleep: coffee) { !coffee($0) },
+          [span(t(9, 39), t(9, 55))], "and a Mac that slept, where the app saw nothing")
+    equal(track(from: t(9), to: t(11)) { !($0 >= t(9, 40) && $0 < t(9, 48)) },
+          [], "eight quiet minutes on an unlocked Mac are reading, not leaving")
+    equal(track(from: t(9), to: t(11), onCall: { $0 >= t(9, 30) && $0 < t(10, 30) }) {
+        !($0 >= t(9, 32) && $0 < t(10, 30))
+    }, [], "listening to a call without touching the keyboard is not being away")
+    equal(track(from: t(9), to: t(11), onCall: { $0 >= t(9, 30) && $0 < t(10) }) {
+        !($0 >= t(9, 32) && $0 < t(10, 15))
+    }.map(\.minutes), [16], "staying away after a call counts from the end of the call")
+    equal(track(from: t(9), to: t(11), locked: coffee, session: { $0 >= t(9, 38) && $0 < t(10) }) {
+        !coffee($0)
+    }, [], "a running session keeps its own time")
+
+    func working(due: Date) -> WorkDay {
+        var day = makeDay()
+        day.seatedMinutes = 40
+        day.seatedSince = t(9)
+        day.nextBreakDue = due
+        day.snoozeCount = 1
+        return day
+    }
+    var rested = working(due: t(9, 52))
+    equal(rested.returned(from: span(t(9, 40), t(9, 55)), calls: [], interval: 45,
+                          settings: settings, now: t(9, 55)),
+          .rested(minutes: 15), "fifteen minutes away is a rest")
+    equal(rested.nextBreakDue, t(10, 40), "a rest starts a fresh interval")
+    equal(rested.seatedMinutes, 0, "and the sitting clock starts over")
+    equal(rested.snoozeCount, 0, "and the snoozes come back")
+    equal(rested.standingMinutes, 0, "being away credits no moving minutes")
+    check(!decide(t(10, 2), day: rested).isDue, "no prompt right after coffee")
+
+    var brief = working(due: t(9, 52))
+    let beforeBrief = brief
+    equal(brief.returned(from: span(t(9, 40), t(9, 44)), calls: [], interval: 45,
+                         settings: settings, now: t(9, 44)), .tooShort, "four minutes is not a rest")
+    equal(brief, beforeBrief, "and changes nothing")
+
+    // A meeting in a room, or leaving while a call is on the calendar.
+    let roomCall = meetingEvent("room", key, 10, 11)
+    var room = working(due: t(9, 52))
+    equal(room.returned(from: span(t(9, 58), t(11, 2)), calls: [roomCall.range], interval: 45,
+                        settings: settings, now: t(11, 2)),
+          .rested(minutes: 64), "walking to a meeting room and back is getting up")
+    equal(room.nextBreakDue, t(11, 47), "so the interval starts over")
+    equal(room.longBlockHandledAt, nil, "but it does not answer the long meeting itself")
+    if case .afterLongBlock = decide(t(11, 5), day: room, events: [roomCall]).reason {
+        check(true, "a long meeting in a room still asks for a break")
+    } else {
+        check(false, "a long meeting in a room still asks for a break")
+    }
+    var afterRoom = working(due: t(9, 52))
+    afterRoom.returned(from: span(t(9, 58), t(11, 10)), calls: [roomCall.range], interval: 45,
+                       settings: settings, now: t(11, 10))
+    check(!decide(t(11, 12), day: afterRoom, events: [roomCall]).isDue, "ten free minutes after it do answer it")
+    var noonRoom = working(due: t(12, 10))
+    equal(noonRoom.returned(from: span(t(11, 58), t(13, 2)), calls: [span(t(12), t(13))], interval: 45,
+                            settings: settings, now: t(13, 2)),
+          .rested(minutes: 64), "a meeting in a room at noon is not lunch")
+    check(noonRoom.lunchAwayAt == nil, "so lunch is still offered")
+
+    var early = makeDay()
+    equal(early.returned(from: span(t(7), t(9, 3)), calls: [], interval: 45, settings: settings,
+                         now: t(9, 3)), .tooShort, "time before the day started is not a rest")
+    var unstarted = WorkDay(dayKey: key, date: day(key))
+    equal(unstarted.returned(from: span(t(9), t(10)), calls: [], interval: 45, settings: settings,
+                             now: t(10)), .tooShort, "nor is anything on a day not started")
+
+    // Lunch out
+    var lunchOut = working(due: t(12, 10))
+    equal(lunchOut.returned(from: span(t(12), t(12, 50)), calls: [], interval: 45,
+                            settings: settings, now: t(12, 50)),
+          .lunch(minutes: 50), "a long absence in the lunch window is lunch")
+    equal(lunchOut.lunchMinutes, 0, "it credits no lunch minutes until it is logged")
+    check(decide(t(12, 51), day: lunchOut).kind != .lunch, "and lunch is not suggested again")
+    check(!decide(t(13), day: lunchOut).isDue, "nor is anything else right after it")
+    let reopened = try? JSONDecoder().decode(WorkDay.self, from: JSONEncoder().encode(lunchOut))
+    equal(reopened?.lunchAwayAt, lunchOut.lunchAwayAt, "a restart remembers the lunch")
+    var shortOut = working(due: t(12, 10))
+    equal(shortOut.returned(from: span(t(12), t(12, 20)), calls: [], interval: 45,
+                            settings: settings, now: t(12, 20)),
+          .rested(minutes: 20), "twenty minutes at noon is a rest, not lunch")
+    var lateOut = working(due: t(15))
+    equal(lateOut.returned(from: span(t(15), t(15, 50)), calls: [], interval: 45,
+                           settings: settings, now: t(15, 50)),
+          .rested(minutes: 50), "a long absence in the afternoon is not lunch")
+
+    // Lunch gets louder with the sitting timer
+    var noon = makeDay()
+    noon.nextBreakDue = t(12, 20)
+    equal(decide(t(12), day: noon).step, .hint, "lunch is a quiet offer while the timer runs")
+    equal(decide(t(12), day: noon).kind, .lunch, "but it is offered")
+    equal(decide(t(12, 25), day: noon).step, .notification, "it notifies once the timer is five minutes over")
+    equal(decide(t(12, 45), day: noon).step, .notification, "and never goes full screen")
+    equal(decide(t(14, 5), day: noon).step, .overlay, "once the window closes, the break it held back does")
+    noon.nextBreakDue = t(10)
+    equal(decide(t(11, 30), day: noon).step, .hint, "a deadline from the morning does not open the window loudly")
+    equal(decide(t(11, 35), day: noon).step, .notification, "it counts from when lunch became possible")
+    let lateCall = [meetingEvent("late", key, 11, 12)]
+    equal(decide(t(12), day: noon, events: lateCall).step, .hint, "or from the end of the call before it")
+
+    // Breaks taken in the chair
+    var chair = working(due: t(9, 52))
+    chair.finishedBreak(kind: .boxBreathing, inChair: true, endedAt: t(9, 55), interval: 45, now: t(9, 55))
+    equal(chair.seatedMinutes, 40, "breathing leaves the sitting clock running")
+    equal(chair.nextBreakDue, t(10, 17), "and buys half an interval")
+    chair.nextBreakDue = t(10, 50)
+    chair.finishedBreak(kind: .gripSets, inChair: true, endedAt: t(10), interval: 45, now: t(10))
+    equal(chair.nextBreakDue, t(10, 50), "it never brings the next break forward")
+    chair.finishedBreak(kind: .squats, inChair: false, endedAt: t(10, 5), interval: 45, now: t(10, 5))
+    equal(chair.seatedMinutes, 0, "getting up starts the sitting clock over")
+    equal(chair.nextBreakDue, t(10, 50), "with a whole interval")
+    if var breathing = settings.activity("breathing-box") {
+        check(breathing.isDoneInChair, "box breathing is done in the chair")
+        breathing.posture = .standing
+        check(!breathing.isDoneInChair, "unless I set it to standing")
+    } else {
+        check(false, "box breathing exists")
+    }
+    check(!BreakKind.squats.isDoneInChair && !BreakKind.water.isDoneInChair, "squats and water get me up")
+
+    // Prompts
+    var sitting = makeDay()
+    sitting.nextBreakDue = t(15)
+    func due(_ now: Date, media: MediaState = .clear) -> BreakDecision {
+        decide(now, day: sitting, media: media)
+    }
+    var prompts = BreakPrompts()
+    typealias Show = BreakPrompts.Show
+    equal(prompts.next(for: due(t(15, 1)), now: t(15, 1), away: false), Show(), "a hint shows nothing")
+    equal(prompts.next(for: due(t(15, 5)), now: t(15, 5), away: false),
+          Show(notification: true, overlay: false), "one notification")
+    equal(prompts.next(for: due(t(15, 6)), now: t(15, 6), away: false), Show(), "and only one")
+    equal(prompts.next(for: due(t(15, 10)), now: t(15, 10), away: true), Show(),
+          "nothing is shown to an empty chair")
+    equal(prompts.next(for: due(t(15, 11)), now: t(15, 11), away: false),
+          Show(notification: false, overlay: true), "then the overlay")
+    equal(prompts.next(for: due(t(15, 30)), now: t(15, 30), away: false), Show(),
+          "an overlay still on screen is not shown again")
+    prompts.overlayHidden(now: t(15, 12), interval: 45)
+    equal(prompts.next(for: due(t(15, 56)), now: t(15, 56), away: false), Show(),
+          "closed by hand, it stays away for the interval")
+    equal(prompts.next(for: due(t(15, 57)), now: t(15, 57), away: false),
+          Show(notification: false, overlay: true), "and then comes back")
+    prompts.overlayInterrupted(now: t(16))
+    equal(prompts.next(for: due(t(16, 5)), now: t(16, 5), away: false), Show(),
+          "a camera that flickers cannot flash the overlay")
+    equal(prompts.next(for: due(t(16, 30), media: MediaState(cameraInUse: true)), now: t(16, 30), away: false),
+          Show(), "nor does it return during a call")
+    equal(prompts.next(for: due(t(16, 40)), now: t(16, 40), away: false),
+          Show(notification: false, overlay: true), "an overlay a call took down returns after it")
+    prompts.reset()
+    equal(prompts.next(for: due(t(16, 41)), now: t(16, 41), away: false),
+          Show(notification: true, overlay: true), "an answer starts the next break from nothing")
+}
+
 // MARK: - Result
 
 print("Ran \(checks) checks.")

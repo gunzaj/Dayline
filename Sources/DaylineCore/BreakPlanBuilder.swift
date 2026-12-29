@@ -105,7 +105,7 @@ public enum BreakPlanBuilder {
         let available = ExerciseLibrary.plannable(settings: settings)
         let day = state.day(dayKey)
         let lunchUntaken = (day?.lunchMinutes ?? 0) < settings.lunchTargetMinutes
-            && !(day?.lunchSkipped ?? false)
+            && !(day?.lunchSkipped ?? false) && day?.lunchAwayAt == nil
 
         var kept: [BreakPlanItem] = []
         var order: [Date: Int] = [:]
@@ -171,7 +171,7 @@ public enum BreakPlanBuilder {
         let settings = state.settings
         let day = state.day(DayKey.make(now))
         let lunchUntaken = (day?.lunchMinutes ?? 0) < settings.lunchTargetMinutes
-            && !(day?.lunchSkipped ?? false)
+            && !(day?.lunchSkipped ?? false) && day?.lunchAwayAt == nil
         return validate(item: rawItem, gap: gap, plan: plan,
                         available: ExerciseLibrary.plannable(settings: settings),
                         lunchUntaken: lunchUntaken, startDate: gap.start, order: 0)

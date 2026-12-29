@@ -1,6 +1,6 @@
 # From asking to noticing
 
-Dec 28, 2026 · Gunther · Status: proposal, three decisions open
+Dec 28, 2026 · Gunther · Status: approved Dec 29, step 1 built
 
 ## Problem
 
@@ -45,25 +45,21 @@ only when it matters, so I move enough without managing an app.
 
 ### 1. Fix the clock
 
-Four defects in the core promise. Do this before anything else.
+Built, not yet run on the Mac. Four defects in the core promise.
 
-- **Being away doesn't reset the break timer.** The deadline is a fixed time.
-  Idle and lock only pause the seated count. Five minutes away should start a
-  fresh interval.
-- **One closed or missed overlay silences the day.** The app prompts once per
-  deadline, and that deadline never changes until I act. An unanswered overlay
-  should come back after the next interval.
-- **Lunch never gets louder.** Its due time is always "now", so it stays a menu
-  bar hint. It also holds back every other break from 11:30 until it's logged.
-  The exception is right after a long block of calls.
-- **Sitting still counts as getting up.** Breathing and grips reset the sitting
-  clock. They should count as breaks, NOT as movement.
+- **Being away didn't reset the break timer.** Now 5 minutes with the Mac
+  locked or asleep starts a fresh interval. An unlocked Mac nobody touches
+  takes 10, because I could be reading. Listening to a call is not being away.
+- **One closed or missed overlay silenced the day.** Now it comes back after
+  the next interval, or once the call that took it down is over.
+- **Lunch never got louder.** Now it sends a notification when the sitting
+  timer runs out inside the lunch window. NOT full screen: in the simulation,
+  answering Not Now each time brought up to five lunch overlays in one day.
+- **Sitting counted as getting up.** Breathing, grips and eye rest no longer
+  reset the sitting clock. They buy half an interval.
 
-I simulated the first fix. The false overlay after coffee goes away, and the
-typical day drops to two prompted breaks, at 13:40 and 16:10.
-
-The first two live in `AppModel`, where no check reaches them. Move prompting
-into `DaylineCore` as part of the fix.
+25 minutes away in the lunch window stops the lunch prompt. Nothing is credited
+in this step: no break, no lunch minutes, no moving minutes.
 
 ### 2. Credit what it can see
 
@@ -80,6 +76,10 @@ Evidence counts by itself. A plan alone still doesn't.
 Risk: away isn't always moving. I could be on the sofa with my phone. Call it
 "away", not "walked", and only give moving minutes when steps back it up.
 
+Two old rules to replace here. Ten idle minutes earn up to 5 moving minutes,
+even while I sit and listen to a call. And breathing and grips still earn half
+their length as moving minutes.
+
 ### 3. Make calls the main event
 
 - In the morning, one question: "Which calls on your feet today?" It's already
@@ -88,13 +88,12 @@ Risk: away isn't always moving. I could be on the sofa with my phone. Call it
   the call and ends with it.
 - Breaks fill what's left, instead of carrying the goal.
 
-### 4. One screen, one suggestion
+### 4. One screen, less noise
 
 - Today, Journal and Review replace the seven sections. Overview, Plan and
   Coach answer the same question, so they become Today. Activities, Summaries
   and Meetings become Review.
-- A break shows ONE suggestion and "Something else". No score, no bar, no
-  legend. The scorer stays, behind the scenes.
+- A break keeps its three cards. I use them.
 - At most two full-screen overlays a day. After two Not Nows, go quiet for two
   hours.
 - Ten settings panes become five.
@@ -122,15 +121,14 @@ says whether it worked. This gives Coach, Patterns and weekly insights one job.
 - More AI features outside step 5.
 - A rewrite. The planning engine and the design system are good.
 
-## Decisions I need to make
+## Decisions, Dec 29
 
-1. **Can evidence count without a tap?** Recommended: yes. It reverses the
-   "Confirmation" rule in `DECISIONS.md`.
-2. **One suggestion instead of three?** Recommended: yes. It reverses the menu
-   from `SPEC-ACTIVITIES.md`, built two weeks ago. Check my own data first: how
-   often do I start card 2 or 3? If it's more than 1 in 4, keep three.
-3. **Is this for me or for others?** Recommended: for me until step 3 has run
-   for two weeks. Then decide on the $99, onboarding and an iPhone app.
+1. **Can evidence count without a tap?** Yes, starting with step 2. It will
+   replace the "Confirmation" rule in `DECISIONS.md`.
+2. **One suggestion instead of three?** No. The three cards stay, I got good
+   use out of them.
+3. **Is this for me or for others?** For me, for now. So no $99 Developer ID,
+   no onboarding work and no iPhone app.
 
 ## Not verified
 

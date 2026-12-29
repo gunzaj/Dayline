@@ -145,8 +145,9 @@ final class AppModel: ObservableObject {
     /// Bumped whenever the Garmin account changes. A sync that started under
     /// the previous account must not write its tokens or results back.
     private var garminEpoch = 0
-    private var lastPromptedDue: Date?
-    private var lastOverlayDue: Date?
+    /// Which prompts the due break has shown. See `BreakClock.swift`.
+    private var breakPrompts = BreakPrompts()
+    private var awayTracker = AwayTracker()
     private var lastStandingNoticeEventID: String?
     private var lastSaved = Date()
     private var dirty = false
@@ -641,6 +642,7 @@ final class AppModel: ObservableObject {
             // at 60 s silently dropped half of every 90 s tick.
             accumulateSeated(delta: rawDelta)
         }
+        noticeAbsence()
         refreshMedia()
         updateSession()
         if forceTick || now.timeIntervalSince(lastCalendarRefresh) > 180 {
@@ -719,8 +721,7 @@ final class AppModel: ObservableObject {
         Fmt.useTimeZone(zone)
         // Every cached plan, metric and prompt was computed for the old day
         // boundaries, exactly as at midnight.
-        lastPromptedDue = nil
-        lastOverlayDue = nil
+        breakPrompts.reset()
         lastLunchReminderDay = nil
         windDownPrompt = false
         lunchReminder = false
@@ -743,8 +744,7 @@ final class AppModel: ObservableObject {
         dayStartQuestion = nil
         dayStartSnoozedUntil = nil
         planReadyNotice = nil
-        lastPromptedDue = nil
-        lastOverlayDue = nil
+        breakPrompts.reset()
         lastStandingNoticeEventID = nil
         lastAwayCreditAt = nil
         lastLunchReminderDay = nil
@@ -779,6 +779,37 @@ final class AppModel: ObservableObject {
         // rewrote the whole state every 20 seconds all night, for a value that
         // cannot be observed until the user is back.
         updateDay(day, markDirty: false)
+    }
+
+    /// Time away from the Mac starts a fresh break interval, so coffee is not
+    /// followed by "48 min seated". It credits nothing; see `AwayTracker`.
+    private func noticeAbsence() {
+        let calls = state.events(on: todayKey()).filter(Meetings.isMeetingCandidate)
+        let onCall = media.callDetected || media.cameraInUse || media.screenSharing
+            || (media.microphoneInUse && !media.microphoneIgnored)
+            || calls.contains { $0.isActive(at: now) }
+        guard let absence = awayTracker.sample(now: now, idleSeconds: idleMonitor.idleSeconds(),
+                                               locked: idleMonitor.isLockedOrAsleep, onCall: onCall,
+                                               sessionRunning: session != nil),
+              var day = today, !day.isOff else { return }
+        let outcome = day.returned(from: absence, calls: calls.map(\.range),
+                                   interval: nextBreakInterval(), settings: state.settings, now: now)
+        guard outcome != .tooShort else { return }
+        seatedRemainder = 0
+        updateDay(day)
+        breakPrompts.reset()
+        notifications.clearNotifications(prefix: "break-")
+        let next = day.nextBreakDue.map { " Next break at \(Fmt.time.string(from: $0))." } ?? ""
+        switch outcome {
+        case .lunch(let minutes):
+            notifications.clearNotifications(prefix: "lunch-")
+            lunchReminder = false
+            toast = "Away \(minutes) min, so lunch won't prompt again. Log it to count it."
+        case .rested(let minutes):
+            toast = "Away \(minutes) min. The break timer started over.\(next)"
+        case .tooShort:
+            break
+        }
     }
 
     /// The day never starts on its own. Sustained activity inside the ask
@@ -1096,25 +1127,15 @@ final class AppModel: ObservableObject {
 
     private func escalateIfNeeded() {
         guard decision.isDue else { return }
-        guard decision.dueAt != lastPromptedDue else {
-            if decision.step == .overlay, lastOverlayDue != decision.dueAt {
-                lastOverlayDue = decision.dueAt
-                showOverlay()
-            }
-            return
-        }
-        if decision.step >= .notification {
-            lastPromptedDue = decision.dueAt
+        let show = breakPrompts.next(for: decision, now: now, away: awayTracker.isAway)
+        if show.notification {
             let title = decision.exercise?.displayTitle ?? "Time to move"
             notifications.postBreak(title: title,
                                     body: decision.why.isEmpty ? "You have been seated for a while." : decision.why,
                                     dueAt: decision.dueAt ?? now)
             SoundPlayer.breakStart(enabled: state.settings.sounds)
         }
-        if decision.step == .overlay, decision.dueAt != lastOverlayDue {
-            lastOverlayDue = decision.dueAt
-            showOverlay()
-        }
+        if show.overlay { showOverlay() }
     }
 
     private func checkWindDown() {
@@ -1138,7 +1159,8 @@ final class AppModel: ObservableObject {
 
     private func checkLunchReminder() {
         guard let day = today, day.start != nil, day.end == nil, !day.isOff else { return }
-        guard !day.lunchSkipped, day.lunchMinutes < state.settings.lunchTargetMinutes else { return }
+        guard !day.lunchSkipped, day.lunchAwayAt == nil,
+              day.lunchMinutes < state.settings.lunchTargetMinutes else { return }
         guard lastLunchReminderDay != day.dayKey else { return }
         let windowStart = state.settings.lunchWindowStart.date(on: now)
         var windowEnd = state.settings.lunchWindowEnd.date(on: now)
@@ -1540,8 +1562,7 @@ extension AppModel {
                                isLunch: kind == .lunch)
         syncLiveSession()
         sessionSecondsRemaining = max(0, Int(endsAt.timeIntervalSince(now).rounded()))
-        lastPromptedDue = nil
-        lastOverlayDue = nil
+        breakPrompts.reset()
         SoundPlayer.breakStart(enabled: state.settings.sounds)
         if state.settings.compactSessions,
            kind.isAwayFromMac || (state.settings.activity(exercise.id)?.resolvedPosture ?? .other) != .other {
@@ -2111,8 +2132,7 @@ extension AppModel {
         closePopover?()
         notifications.clearNotifications(prefix: "break-")
         save()
-        lastPromptedDue = nil
-        lastOverlayDue = nil
+        breakPrompts.reset()
         toast = "Snoozed \(state.settings.snoozeMinutes) min. \(left - 1) left."
         recomputeDecision()
     }
@@ -2163,8 +2183,7 @@ extension AppModel {
         }
         armUndo(UndoState(kind: .skipped(event), event: event))
         save()
-        lastPromptedDue = nil
-        lastOverlayDue = nil
+        breakPrompts.reset()
         toast = "Skipped. \(reason.label.lowercased()) noted."
         recomputeDecision()
     }
@@ -2533,14 +2552,11 @@ extension AppModel {
             BreakAccount.rebuild(day: &day, breaks: state.breaks(on: eventKey))
             day.lastExerciseID = state.breaks.first { $0.id == eventID }?.exerciseID
             if eventKey == todayKey() {
-                day.seatedMinutes = 0
-                day.seatedSince = now
-                seatedRemainder = 0
-                day.lastBreakEnd = resolvedAt
-                day.lastBreakKind = eventKind
-                day.longBlockHandledAt = now
-                day.clearSnooze()
-                day.nextBreakDue = now.adding(minutes: nextBreakInterval())
+                let inChair = state.settings.activity(state.breaks[idx].exerciseID)?.isDoneInChair
+                    ?? eventKind.isDoneInChair
+                day.finishedBreak(kind: eventKind, inChair: inChair, endedAt: resolvedAt,
+                                  interval: nextBreakInterval(), now: now)
+                if !inChair { seatedRemainder = 0 }
             }
             updateDay(day, markDirty: true)
             if eventKind == .lunch && eventKey == todayKey()
@@ -2561,8 +2577,7 @@ extension AppModel {
         }
         save()
         invalidateMetricsCache()
-        lastPromptedDue = nil
-        lastOverlayDue = nil
+        breakPrompts.reset()
     }
 
     // MARK: Activities
@@ -2736,8 +2751,13 @@ extension AppModel {
         updateActivity(id: id) { $0.minutes = max(1, minutes) }
     }
 
+    /// Closed without an answer: the break is still due, and the overlay
+    /// comes back after a whole interval instead of never. An answer has
+    /// already taken the overlay down by the time this runs.
     func dismissBreakPrompt() {
+        let unanswered = overlayShowing
         dismissOverlay()
+        if unanswered { breakPrompts.overlayHidden(now: now, interval: nextBreakInterval()) }
     }
 }
 
@@ -2919,7 +2939,12 @@ extension AppModel {
     /// Always closes the windows, whatever the flag says. They can be up
     /// without it (the DAYLINE_SHOW route), and a close that does nothing
     /// leaves the user stuck behind a full-screen window.
+    ///
+    /// An overlay that goes away may come back. An answer clears that by
+    /// resetting `breakPrompts`; a call that took it down, or a start that was
+    /// refused, does not, and must not leave the day silent.
     func dismissOverlay() {
+        if overlayShowing { breakPrompts.overlayInterrupted(now: now) }
         overlayShowing = false
         NotificationCenter.default.post(name: .daylineHideOverlay, object: nil)
     }
