@@ -1506,19 +1506,24 @@ extension AppModel {
         notifications.clearNotifications(prefix: "break-")
         notifications.clearNotifications(prefix: "lunch-")
         let requested = max(1, minutes ?? suggestedMinutes(for: exercise))
-        let endsAt = SessionTiming.end(start: now, requestedMinutes: requested, hardEnd: endAt)
-        guard endsAt.timeIntervalSince(now) >= 60 else {
+        // The session starts at the click, not at the last ten-second tick.
+        // `now` can lag the wall clock by a whole tick, and the session window
+        // measures from the real clock, so a stale start opened box breathing
+        // up to ten seconds into its first cycle.
+        let start = Date()
+        let endsAt = SessionTiming.end(start: start, requestedMinutes: requested, hardEnd: endAt)
+        guard endsAt.timeIntervalSince(start) >= 60 else {
             toast = "Not enough time left for this block."
             return
         }
         // The timer can be shorter than the requested block when a standing
         // call is started late. Only the confirmed window can be credited.
-        let length = SessionTiming.confirmedMinutes(startedAt: now, endedAt: endsAt,
+        let length = SessionTiming.confirmedMinutes(startedAt: start, endedAt: endsAt,
                                                     plannedMinutes: requested)
-        let event = BreakEvent(dayKey: DayKey.make(now), exerciseID: exercise.id, kind: kind,
+        let event = BreakEvent(dayKey: DayKey.make(start), exerciseID: exercise.id, kind: kind,
                                plannedAt: plannedAt,
                                escalationStep: decision.step.rawValue,
-                               startedAt: now,
+                               startedAt: start,
                                outcome: .planned,
                                minutes: length,
                                needsConfirmation: true,
@@ -1535,11 +1540,11 @@ extension AppModel {
         adviceCache.removeAll()
         dirty = true
         session = BreakSession(id: event.id, eventID: event.id, exercise: exercise, kind: kind,
-                               startedAt: now, endsAt: endsAt,
+                               startedAt: start, endsAt: endsAt,
                                plannedAt: plannedAt, meetingTitle: meetingTitle,
                                isLunch: kind == .lunch)
         syncLiveSession()
-        sessionSecondsRemaining = max(0, Int(endsAt.timeIntervalSince(now).rounded()))
+        sessionSecondsRemaining = max(0, Int(endsAt.timeIntervalSince(start).rounded()))
         lastPromptedDue = nil
         lastOverlayDue = nil
         SoundPlayer.breakStart(enabled: state.settings.sounds)
@@ -2328,12 +2333,15 @@ extension AppModel {
 
     func pauseSession() {
         guard var active = session else { return }
-        let transition = SessionReducer.reduce(active.snapshot, .pause, now: now)
+        // The wall clock, not the ten-second tick: a stale pause moment would
+        // pull the breathing square and the countdown backwards.
+        let moment = Date()
+        let transition = SessionReducer.reduce(active.snapshot, .pause, now: moment)
         guard transition.outcome == .paused else { return }
-        active.pausedAt = now
+        active.pausedAt = moment
         session = active
         syncLiveSession()
-        sessionSecondsRemaining = active.secondsRemaining(at: now)
+        sessionSecondsRemaining = active.secondsRemaining(at: moment)
         toast = "Paused. The clock is stopped."
     }
 
@@ -2341,13 +2349,14 @@ extension AppModel {
         guard var active = session, active.pausedAt != nil else { return }
         // Route through the same state machine the checks exercise, so the
         // pause is credited once and the transition is not a no-op.
-        let transition = SessionReducer.reduce(active.snapshot, .resume, now: now)
+        let moment = Date()
+        let transition = SessionReducer.reduce(active.snapshot, .resume, now: moment)
         guard transition.outcome == .resumed else { return }
         active.pausedSeconds = transition.snapshot.pausedSeconds
         active.pausedAt = nil
         session = active
         syncLiveSession()
-        sessionSecondsRemaining = active.secondsRemaining(at: now)
+        sessionSecondsRemaining = active.secondsRemaining(at: moment)
         toast = "Resumed."
     }
 
